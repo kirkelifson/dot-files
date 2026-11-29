@@ -6,15 +6,19 @@ set -e
 CONFIG_DIR=/root/archinstall-config
 CONFIG="$CONFIG_DIR/user_configuration.json"
 
-# Auto-detect the Crucial P3 by model — printed as a HINT only. The user
-# still types the target explicitly below (bare Enter never proceeds).
-P3_DEVS=$(lsblk -d -n -o NAME,MODEL | awk 'tolower($0) ~ /crucial.*p3/ {print "/dev/"$1}')
-if [[ "$(echo "$P3_DEVS" | grep -c .)" -eq 1 ]]; then
-  DETECTED="$(echo "$P3_DEVS" | head -1)"
-  echo "Detected Crucial P3 at $DETECTED — suggested target (you still type it below)."
+
+# Hint the likely Arch target: disks WITHOUT a BitLocker partition
+# (BitLocker = a Windows system disk). Hardware-blind; only a HINT —
+# the user still types the target explicitly below.
+CANDIDATES=$(comm -23 \
+  <(lsblk -drno PATH,TYPE | awk '$2 == "disk" { print $1 }' | sort -u) \
+  <(lsblk -rno PATH,TYPE,FSTYPE,PKNAME | awk '$3 == "BitLocker" && $4 != "" { print "/dev/" $4 }' | sort -u))
+if [[ "$(echo "$CANDIDATES" | grep -c .)" -eq 1 ]]; then
+  DETECTED="$CANDIDATES"
+  echo "Detected $DETECTED as the only disk without a Windows (BitLocker) install — suggested target (you still type it below)."
 else
   DETECTED=""
-  echo "NOTE: could not uniquely identify the Crucial P3 (candidates: '$P3_DEVS')."
+  echo "NOTE: could not uniquely identify the Arch target disk (candidates: '$CANDIDATES')."
   echo "      Pick the target from the inventory below by MODEL/SERIAL."
 fi
 
@@ -28,11 +32,29 @@ echo "--- stable /dev/disk/by-id paths (whole disks only) ---"
 ls -l /dev/disk/by-id/ | awk '/nvme|mmcblk|sd[a-z]+$/ && !/part/'
 echo "==============================================="
 echo ""
-echo "Reference (from arch/README.md): Samsung 980 Pro = Windows (NEVER touch),"
-echo "Crucial P3 = Arch target — on this machine expected at /dev/nvme0n1."
-echo "Verify against the MODEL/SERIAL columns above: device enumeration is"
-echo "NOT guaranteed, so the inventory is the source of truth, not the path."
+echo "Nothing about the target layout is assumed: check the MODEL/SERIAL"
+echo "columns above yourself — device enumeration is NOT guaranteed, so the"
+echo "inventory is the source of truth, not the path. A disk containing a"
+echo "BitLocker partition is a Windows system disk and will be refused."
 echo ""
+
+# Boot-time protect list: mark disks that must NEVER be wiped this boot.
+# Reconfigure on every install — nothing about it is baked into the ISO.
+# The automatic BitLocker guard below complements this (a disk WITH a
+# BitLocker partition is refused regardless of this list).
+PROTECTED=""
+while true; do
+  read -r -p "Disks to PROTECT from wiping (space-separated device paths, Enter = none): " PROTECTED
+  if [[ -z $PROTECTED ]]; then break; fi
+  ok=1
+  for d in $PROTECTED; do
+    if [[ ! -b $d ]]; then
+      echo "  '$d' is not a block device — re-enter the list."
+      ok=0
+    fi
+  done
+  if [[ $ok == 1 ]]; then break; fi
+done
 
 # Require explicit input: bare Enter NEVER proceeds with any default, so a
 # wrong proposal cannot be accepted by accident. Target is confirmed by
@@ -47,15 +69,27 @@ while true; do
     echo "  '$TARGET' is not a block device — try again."
     continue
   fi
+  # Protected-list guard (boot-time, user-set) — the disk itself or any of
+  # its partitions is refused.
+  for d in $PROTECTED; do
+    if [[ $TARGET == "$d" || $TARGET == "$d"* ]]; then
+      echo "  *** '$d' IS ON YOUR PROTECTED LIST — refusing to wipe it. ***"
+      continue 2
+    fi
+  done
+  # Hardware-blind guard (works on ANY machine — no model names in the kit):
+  # a disk with a BitLocker partition is a Windows system disk. Hard refusal;
+  # to REALLY wipe one, booted ISO users can run plain `archinstall` instead.
+  if lsblk -r -o FSTYPE "$TARGET" 2> /dev/null | grep -q BitLocker; then
+    echo "  *** THIS DISK CONTAINS A BitLocker PARTITION — refuses as a WINDOWS SYSTEM DISK (root users may run plain 'archinstall' manually in emergencies). ***"
+    continue
+  fi
   TARGET_MODEL=$(lsblk -d -n -o MODEL "$TARGET")
   TARGET_SERIAL=$(lsblk -d -n -o SERIAL "$TARGET")
   # -b for bytes (plain integer for numfmt; human units like '40G' need --from)
   TARGET_SIZE_H=$(lsblk -b -d -n -o SIZE "$TARGET" 2>/dev/null | numfmt --to=iec --suffix=B 2>/dev/null || echo "?")
   echo ""
   echo "  $TARGET = ${TARGET_MODEL:-unknown model} / serial ${TARGET_SERIAL:-?} / ${TARGET_SIZE_H:-?}"
-  if [[ "$TARGET_MODEL" == *980*Pro* ]]; then
-    echo "  *** THIS IS THE SAMSUNG 980 PRO — THE WINDOWS DRIVE. DO NOT INSTALL HERE. ***"
-  fi
   read -r -p "  Retype the device path exactly to confirm wiping it: " CONFIRM
   if [[ "$CONFIRM" == "$TARGET" ]]; then
     break
@@ -63,8 +97,8 @@ while true; do
   echo "  Confirmation did not match — starting over."
 done
 
-# Patch the config for the chosen target: device path, and the root partition
-# sized to "rest of disk" (ESP is 1 GiB starting at 1 MiB; leave 1 MiB GPT tail).
+# Patch the config for the chosen target: device path, and the root partition sized to "rest of disk" (ESP is 1 GiB starting
+# at 1 MiB; leave 1 MiB GPT tail).
 python3 - "$CONFIG" "$TARGET" <<'PYEOF'
 import json, subprocess, sys
 

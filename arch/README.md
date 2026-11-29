@@ -349,8 +349,10 @@ and the stick is ejected when done. Boot via F12 on the Gigabyte board.
 2. Nothing to set by hand — the target drive is picked at boot: the installer
    lists all drives, proposes the Crucial P3 (auto-detected by model), and you
    confirm or type another device before anything is wiped.
-3. Boot the USB. It shows the drive inventory, waits for you to confirm the
-   target (Ctrl+C cancels), then wipes the target disk and installs: ESP at
+3. Boot the USB. It shows the drive inventory, asks once which disks to
+   PROTECT from wiping this boot (reconfigure every install; a disk with a
+   BitLocker partition is refused automatically), waits for you to confirm
+   the target (Ctrl+C cancels), then wipes the target disk and installs: ESP at
    /boot, btrfs root, the packages, fish, zram, your user — with live log
    progress on the console.
 4. Reboot into Arch, then:
