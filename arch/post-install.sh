@@ -519,6 +519,68 @@ fi
 pacman -Q fuse2 >/dev/null 2>&1 \
   || warn "fuse2 not installed — Plexamp won't launch (it is in packages/pacman.txt)"
 
+step "YubiKey sudo (pam_u2f) — guided, skip with Enter"
+# Packages (libfido2/pam-u2f/yubikey-manager) came with the pacman batch.
+# Everything here needs the key PLUGGED IN and a fingerprint prompt
+# answered, so it is opt-in — nothing on this machine changes unless the
+# answer is y. Re-runs are no-ops once /etc/pam.d/sudo has pam_u2f.
+# Full notes (both platforms): ~/dot-files/YUBIKEY.md
+YK_HOST="$(cut -d. -f1 /etc/hostname)"
+PAM_SUDO=/etc/pam.d/sudo
+PAM_SDDM=/etc/pam.d/sddm
+ykline() {
+  printf 'auth       sufficient   pam_u2f.so cue userverification=required origin=pam://%s appid=pam://%s [cue_prompt=%s]' \
+    "$YK_HOST" "$YK_HOST" "$1"
+}
+if ! command -v ykman >/dev/null 2>&1; then
+  warn "ykman missing — YubiKey setup skipped (YUBIKEY.md covers manual setup)"
+elif ! ykman fido info >/dev/null 2>&1; then
+  warn "no YubiKey detected — fingerprint-sudo left OFF (plug in + re-run, or YUBIKEY.md)"
+else
+  read -r -p "YubiKey detected — fingerprint-sudo for $TARGET_USER? [y/N] " yk_answer
+  if [[ ${yk_answer:-} =~ ^[Yy]$ ]]; then
+    AUTHFILE="/home/$TARGET_USER/.config/Yubico/u2f_keys"
+    if [[ ! -s $AUTHFILE ]]; then
+      sudo -u "$TARGET_USER" mkdir -p "/home/$TARGET_USER/.config/Yubico"
+      echo "  Touch + scan your fingerprint when the key blinks (timeout = just re-run):"
+      if sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" pamu2fcfg -V \
+        -o "pam://$YK_HOST" -i "pam://$YK_HOST" \
+        | sudo -u "$TARGET_USER" tee "$AUTHFILE" >/dev/null; then
+        echo "  Key registered for $TARGET_USER."
+      else
+        warn "key registration failed — PAM untouched (re-run and complete the scan)"
+        rm -f "$AUTHFILE"
+      fi
+    else
+      echo "  Key already registered for $TARGET_USER ($AUTHFILE)."
+    fi
+    if [[ -s $AUTHFILE ]] && ! grep -q pam_u2f.so "$PAM_SUDO"; then
+      # 3-attempt stack: each line is one fingerprint window; the trailing
+      # "include system-auth" is the password fallback (remote sudo needs it).
+      cp -f -- "$PAM_SUDO" "$PAM_SUDO.yubikey.bak"
+      { ykline "Scan your finger — attempt 1 of 3"; echo
+        ykline "Try again — attempt 2 of 3"; echo
+        ykline "Last chance — attempt 3 of 3"; echo
+        cat -- "$PAM_SUDO.yubikey.bak"; } > "$PAM_SUDO"
+      chmod 644 -- "$PAM_SUDO"
+      echo "  sudo accepts fingerprint (3 attempts) with password fallback."
+      echo "  TEST in a NEW terminal before closing this one: sudo -k && sudo true"
+    elif grep -q pam_u2f.so "$PAM_SUDO"; then
+      echo "  /etc/pam.d/sudo already has pam_u2f — leaving it alone."
+    fi
+    if [[ -s $AUTHFILE ]] && ! grep -q pam_u2f.so "$PAM_SDDM" 2>/dev/null; then
+      read -r -p "Also require the key at the sddm login (password AND fingerprint)? [y/N] " yk_sddm
+      if [[ ${yk_sddm:-} =~ ^[Yy]$ ]]; then
+        cp -f -- "$PAM_SDDM" "$PAM_SDDM.yubikey.bak"
+        sed -i '1a auth       required     pam_u2f.so nouserok cue userverification=required origin=pam://'"$YK_HOST"' appid=pam://'"$YK_HOST" "$PAM_SDDM"
+        echo "  sddm login now needs password AND fingerprint (nouserok = only users with an authfile)."
+      fi
+    fi
+  else
+    echo "  skipped — see YUBIKEY.md for the manual path"
+  fi
+fi
+
 step "Display manager (sddm) — installs with the desktop batch, enable now"
 systemctl enable sddm.service 2>/dev/null \
   || warn "sddm not enabled — check: systemctl enable sddm"

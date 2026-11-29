@@ -118,6 +118,12 @@ qrencode
 age
 openssh
 
+# YubiKey (C Bio, FIDO2-only): pam_u2f sudo touch/fingerprint auth —
+# userspace-side of the enrollment is per-user (~/.config/Yubico/u2f_keys)
+libfido2
+pam-u2f
+yubikey-manager
+
 # Bluetooth (game controllers — arch/README.md §7)
 bluez
 bluez-utils

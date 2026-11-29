@@ -66,6 +66,7 @@ window#waybar {
 #custom-somafm,
 #custom-net-rate,
 #custom-bluetooth,
+#custom-yubikey,
 #custom-nightlight,
 #pulseaudio,
 #network,
@@ -83,6 +84,7 @@ window#waybar {
 #custom-somafm,
 #custom-net-rate,
 #custom-bluetooth,
+#custom-yubikey,
 #custom-nightlight,
 #pulseaudio,
 #network,
@@ -185,6 +187,21 @@ window#waybar {
 
 #custom-keepawake.off {
     color: #8899cc;
+}
+
+/* yubikey (bin/waybar-yubikey): off = no key plugged in (dimmed),
+   ok = biometrics healthy, blocked = the 3-scan throttle is up. The emoji
+   itself is a fixed-color glyph; the tints frame the module (bluetooth-style) */
+#custom-yubikey.off {
+    color: #666670;
+}
+
+#custom-yubikey.ok {
+    color: #88bb88;
+}
+
+#custom-yubikey.blocked {
+    color: #ff8888;
 }
 
 /* SomaFM radio (bin/somafm): ♪ glyph + state; playing shows station + player

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# waybar-yubikey — waybar module for the YubiKey Bio (fingerprint sudo).
+#
+# Always visible, three states:
+#   🔑 class=off      no key on the host (dimmed; sudo falls back to password)
+#   🔑 class=ok       key present, biometrics healthy — tooltip shows the
+#                     key's own live status line (attempts remaining)
+#   🔐 class=blocked  the key's 3-failed-scans throttle is active ("blocked
+#                     until PIN is verified") — entering that state sends
+#                     ONE sticky mako notification (dismiss at will; marker
+#                     in ~/.local/state/yubikey-blocked prevents re-spam),
+#                     and a click opens a foot window running
+#                     `ykman fido access verify-pin` (3 wrong PINs closes it)
+#
+# Clicks on healthy/off states don't open the PIN window — they show a
+# short toast with the live state instead, so the button always responds.
+#
+# Poll budget: ykman is a Python app (~0.5-1s) and the interval is 60s —
+# the always-visible design means it polls even when the key is away; that
+# is the cost of never hiding the widget. ykman's stderr (its human
+# "ERROR: Unable to list devices" line) is dropped.
+#
+# Usage: waybar-yubikey status     emit waybar JSON (module exec)
+#        waybar-yubikey verify     click handler: state-aware (PIN window
+#                                  only in the blocked state)
+#        waybar-yubikey pin-window internal: runs inside the foot window
+set -u
+
+MARK="$HOME/.local/state/yubikey-blocked"
+
+keyinfo() {          # echoes ykman's info block, "" when nothing responds
+    local _out="" attempt
+    # One probe failure is NOT "unplugged": a just-replugged key is invisible
+    # to ykman for a few seconds while udev settles. Retry once before
+    # giving the poll an empty block (renders as the dimmed off state).
+    for attempt in 1 2; do
+        if _out="$(ykman fido info 2>/dev/null)"; then
+            break
+        fi
+        [[ $attempt -eq 1 ]] && sleep 2
+        _out=""
+    done
+    printf '%s\n' "$_out"
+}
+
+notify_block() {
+    mkdir -p -- "${MARK%/*}"
+    notify-send -t 0 -u normal 'YubiKey fingerprint blocked' \
+        'Too many failed scans — click the 🔐 in waybar to enter your PIN (ykman fido access verify-pin works too).'
+    touch "$MARK"
+}
+
+fp_status() {        # the "Fingerprints:" line, trimmed (ykman output is
+                     # plain ASCII + spaces — JSON-safe for this purpose)
+    grep -F 'Fingerprints:' <<<"$1" | sed -e 's/^Fingerprints:[[:space:]]*//'
+}
+
+status() {
+    # machines without the yk tooling hide the module (hide-empty-text)
+    command -v ykman >/dev/null 2>&1 || exit 0
+    local info
+    info="$(keyinfo)"
+    if [[ $info != *'AAGUID:'* ]]; then          # no key on the host
+        rm -f "$MARK"
+        printf '{"text":"🔑","class":"off","tooltip":"YubiKey not plugged in — sudo falls back to your password"}\n'
+    elif [[ $info == *'blocked until PIN is verified'* ]]; then
+        [[ -e $MARK ]] || notify_block
+        printf '{"text":"🔐","class":"blocked","tooltip":"Fingerprints blocked after repeated failures — click to verify your PIN"}\n'
+    else                                          # key present, healthy
+        rm -f "$MARK"
+        printf '{"text":"🔑","class":"ok","tooltip":"YubiKey biometrics: %s"}\n' "$(fp_status "$info")"
+    fi
+}
+
+verify() {
+    local info
+    info="$(keyinfo)"
+    if [[ $info != *'AAGUID:'* ]]; then
+        notify-send -t 2500 'YubiKey' 'Not plugged in — sudo falls back to your password.'
+    elif [[ $info == *'blocked until PIN is verified'* ]]; then
+        exec foot --app-id=yubikey-pin --title='YubiKey — verify PIN' "$0" pin-window
+    else
+        notify-send -t 2500 'YubiKey' "Biometrics fine — $(fp_status "$info")"
+    fi
+}
+
+pinwindow() {
+    printf 'ykman will ask for your FIDO PIN. Three wrong tries closes this window.\n\n'
+    local tries=0
+    until ykman fido access verify-pin; do
+        tries=$((tries + 1))
+        if [[ $tries -ge 3 ]]; then
+            printf 'Three failed PIN attempts — closing. Click the bar icon again when ready.\n'
+            exit 1
+        fi
+        printf 'PIN wrong or timed out — try again (attempt %d/3).\n' "$tries"
+    done
+    rm -f "$MARK"
+    notify-send -t 4000 'YubiKey' 'Biometrics unblocked ✓'
+}
+
+case ${1:-status} in
+    status) status ;;
+    verify) verify ;;
+    pin-window) pinwindow ;;
+    *) echo "usage: $0 [status|verify|pin-window]" >&2; exit 2 ;;
+esac

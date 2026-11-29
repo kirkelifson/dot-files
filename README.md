@@ -33,6 +33,7 @@ The install script is idempotent — safe to run multiple times. It will:
 | `.gitconfig` | Git aliases and settings |
 | `bin/` | Utility scripts (tmux-sessionizer, password, etc.) |
 | `Brewfile` | Homebrew packages (macOS) |
+| `YUBIKEY.md` | YubiKey (C Bio) notes: fingerprint sudo (Arch + macOS), 1Password security-key 2FA, recovery/troubleshooting |
 | `packages/` | Package lists: apt, pacman (+gaming), AUR, FreeBSD |
 | `arch/` | Unattended Arch install kit — see `arch/README.md`; tools/scripts catalogue at `arch/USAGE.md`, keybindings at `arch/KEYBOARD.md` |
 | `.config/mise/config.toml` | mise language versions |
