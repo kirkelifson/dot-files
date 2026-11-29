@@ -78,8 +78,11 @@ exec wl-paste --watch cliphist store
 # copy-on-select: mirror the Wayland primary selection (select text in any
 # terminal → it lands on the system clipboard for Ctrl+V elsewhere)
 exec wl-paste -p -n --watch wl-copy
-# autotile     — dwm-style dynamic splits (wide→horizontal, tall→vertical);
-#                toggle with $mod+a. Manual b/v still works per-container.
+# autotile     — smart tiling: browser workspaces get a browser column
+#                (1/2, or 1/3 with two terminals) and the other side holds
+#                a row grid of terminals (2x2 for four); terminal-only
+#                workspaces get a row grid (2+1, 2x2, 3+2, 3+3...).
+#                Mod+Shift+e swaps the halves. Toggle with $mod+a.
 exec /usr/bin/python3 ~/.config/sway/scripts/autotile
 # foot server  — foot terminal: pre-forked server makes new windows instant
 exec foot --server
@@ -177,9 +180,10 @@ bindsym $mod+u layout stacking
 #   back to auto/manual tiling
 #   default tiling (splith) — NOTE: sway 1.12 dropped `layout default`
 bindsym $mod+g layout splith
-# retile now — group the workspace's terminals into one vertical stack,
-# other apps beside them (one-shot; autotile daemon untouched)
+# retile now — re-arrange with autotile's rules (one-shot; daemon untouched)
 bindsym $mod+Shift+t exec /usr/bin/python3 ~/.config/sway/scripts/autotile retile
+# swap the two halves/thirds of the focused workspace (browser ↔ others)
+bindsym $mod+Shift+e exec /usr/bin/python3 ~/.config/sway/scripts/autotile swap
 
 ######## Scratchpad (hidden stash for windows) ########
 # Move focused window to scratchpad (hidden)

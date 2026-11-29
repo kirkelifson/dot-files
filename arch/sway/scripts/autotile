@@ -1,13 +1,35 @@
 #!/usr/bin/python3
-"""autotile — dwm-style dynamic tiling for sway.
+"""autotile — browser-first tiling for sway.
 
-Listens for window open/close and re-splits the focused container to match
-its shape (wide container splits horizontally, tall one vertically), like
-dwm's spiral. Simple, predictable, and removes 90% of manual b/v presses.
+Policy:
+- Workspaces with a browser: master/stack. Browsers keep one side; every
+  other window (terminals, etc.) shares the opposite side as a row grid of
+  pairs (1 terminal -> full half, 2 -> one row of two, 3 -> 2+1, 4 -> 2x2,
+  5 -> 2+2+1, ...). Browser width follows the stack: 1/2 with one terminal,
+  1/3 with two (three 1/3-wide columns), 1/2 with three or more.
+- Workspaces without a browser: a row grid — 2 side-by-side, 3 -> 2 top +
+  1 bottom, 4 -> 2x2, 5 -> 3 top + 2 bottom, 6 -> 3 + 3.
+- The browser's side is never forced: it stays wherever it is. Mod+Shift+e
+  swaps the two halves/thirds in one press; Mod+Shift+t re-arranges now;
+  Mod+a toggles the daemon. Hand-set column ratios survive until a rebuild
+  is actually needed.
+
+sway 1.12 IPC facts this relies on (verified headless):
+- `move container to mark M` inserts the moved window beside the marked one
+  (inside the marked window's parent wrapper), ids survive moves.
+- `move container to workspace X` inserts next to the focused window of X;
+  with X empty it lands at top level. Same-workspace moves never lift a
+  window out of nested containers, hence the temp-workspace escape.
+- `layout <x>` re-wraps existing containers and is rejected on workspaces —
+  wrappers are always born from `split vertical`/`split horizontal`.
+- a workspace left EMPTY dissolves and is recreated on demand.
 
 Run from sway config:  exec /usr/bin/python3 ~/.config/sway/scripts/autotile
 Stop with:             pkill -f autotile
+One-shot commands:     autotile [retile|swap]
 """
+import math
+import os
 import sys
 
 import i3ipc
@@ -18,63 +40,366 @@ TERMINALS = {
     "xterm-256color", "URxvt", "urxvt", "terminator", "konsole",
 }
 
+BROWSER_IDS = {
+    "firefox", "org.mozilla.firefox", "firefox-esr", "librewolf", "waterfox",
+    "floorp", "chromium", "Chromium", "org.chromium.Chromium",
+    "google-chrome", "chrome", "Chromium-browser", "brave", "brave-browser",
+    "vivaldi", "vivaldi-stable", "opera", "thorium-browser", "zen",
+    "zen-browser", "zen-alpha", "microsoft-edge", "edge",
+}
+BROWSER_WORDS = ("firefox", "chromium", "chrome", "librewolf", "vivaldi",
+                 "brave", "thorium", "waterfox", "floorp")
+
+MARK_MASTER = "autotile_master"
+MARK_STACK = "autotile_stack"
+MARK_ROW = "autotile_row"
+TMP_WS = "autotile_tmp"
+
+_BUSY = False
+
+
+def app_of(con):
+    props = getattr(con, "window_properties", None) or {}
+    return con.app_id or props.get("class") or props.get("instance") or ""
+
 
 def is_terminal(con):
-    props = getattr(con, "window_properties", None) or {}
-    app = con.app_id or props.get("class") or props.get("instance") or ""
+    app = app_of(con)
     return bool(app) and (app in TERMINALS or "term" in app.lower())
 
 
-def retile(i3):
-    """One-shot rearrange of the focused workspace: all terminals grouped
-    into one vertically-stacked container, everything else beside them
-    (side by side). Idempotent — safe to press repeatedly."""
+def is_browser(con):
+    app = app_of(con).lower()
+    return bool(app) and (app in BROWSER_IDS or any(w in app for w in BROWSER_WORDS))
+
+
+def windows_in(ws):
+    return [c for c in ws.descendants()
+            if c.type == "con" and (c.app_id or getattr(c, "window_properties", None))]
+
+
+def ws_of(con):
+    node = con
+    while node is not None and node.type != "workspace":
+        node = node.parent
+    return node
+
+
+def find_ws(i3, name):
+    def walk(node):
+        if node.type == "workspace" and node.name == name:
+            return node
+        for child in node.nodes:
+            hit = walk(child)
+            if hit is not None:
+                return hit
+        return None
+    return walk(i3.get_tree())
+
+
+def row_sizes(n, per_row):
+    """Row layout for a grid of n windows, `per_row` per row; earlier rows
+    absorb the remainder. 3 -> [2, 1], 4 -> [2, 2], 5 -> [3, 2], 6 -> [3, 3]."""
+    rows = max(1, math.ceil(n / per_row))
+    base, rem = divmod(n, rows)
+    return [base + (1 if i < rem else 0) for i in range(rows)]
+
+
+def make_cmd(i3, debug):
+    def cmd(c):
+        r = i3.command(c)
+        if debug:
+            for x in r:
+                print(f"[autotile] {c} -> ok={getattr(x, 'success', '?')}",
+                      file=sys.stderr)
+    return cmd
+
+
+def flatten_to_ws(cmd, i3, ws, wins, order=None):
+    """Move every window out to a temp workspace and back to ws's top level.
+    The return lands next to whatever is focused in the target, so the view
+    is focused back first (an emptied ws dissolves and is recreated fresh)
+    and every arrival is focused to keep the insertion point top-level.
+    `order` chooses the return sequence, which becomes the flat left-to-right
+    window order the rebuild then wraps columns around."""
+    for w in wins:
+        cmd(f"[con_id={w.id}] move container to workspace {TMP_WS}")
+    cmd(f'workspace "{ws.name}"')
+    for w in (order if order is not None else wins):
+        cmd(f'[con_id={w.id}] move container to workspace "{ws.name}"')
+        cmd(f"[con_id={w.id}] focus")
+
+
+def append_ordered(cmd, first, rest, mark):
+    """Move each of `rest` directly after the previous member (marks travel
+    along), so the wrapper's children end up in `rest`'s given order rather
+    than reversed around the pivot."""
+    prev = first
+    for w in rest:
+        cmd(f"[con_id={prev.id}] mark {mark}")
+        cmd(f"[con_id={w.id}] move container to mark {mark}")
+        cmd(f"[con_id={prev.id}] unmark")
+        prev = w
+    cmd(f"[con_id={prev.id}] unmark")
+
+
+def build_rows(cmd, members, per_row=2):
+    """Turn a vertical run of `members` (children of a splitv wrapper) into
+    a row grid: row r's pivot gets a splith wrapper and its row members
+    join it, so the wrapper ends up holding equal-height rows."""
+    sizes = row_sizes(len(members), per_row)
+    start = 0
+    for r, size in enumerate(sizes):
+        row = members[start:start + size]
+        pivot = row[0]
+        if r > 0 or size > 1:
+            cmd(f"[con_id={pivot.id}] mark {MARK_ROW}")
+            cmd(f"[con_id={pivot.id}] split horizontal")
+        append_ordered(cmd, pivot, row[1:], MARK_ROW)
+        start += size
+
+
+def arrange(i3, tree, focused, ws, force_left=None):
+    """Master/stack for browser workspaces (see module docstring).
+
+    force_left pins the browser column to a side instead of keeping it
+    where it currently sits (used by the swap binding)."""
+    debug = os.environ.get("AUTOTILE_DEBUG") == "1"
+    cmd = make_cmd(i3, debug)
+
+    wins = windows_in(ws)
+    browsers = [w for w in wins if is_browser(w)]
+    others = [w for w in wins if not is_browser(w)]
+    if not browsers or not others or len(wins) < 2:
+        return
+
+    master = focused if (focused.type == "con"
+                         and is_browser(focused)) else browsers[0]
+    focus_after = focused.id
+
+    def col_of(leaf):
+        """Direct child of the workspace the leaf lives in (may be the leaf
+        itself when it sits bare at workspace level)."""
+        node = leaf
+        while node is not None and node.parent is not None \
+                and node.parent.id != ws.id:
+            node = node.parent
+        return node if node is not None and node.parent is not None else None
+
+    # Fast path: two columns, every browser on one side, nothing but
+    # browsers in the browser column, AND the stack already shaped like the
+    # current pair-grid -> user's arrangement is intact.
+    def row_counts_of(col):
+        return [len(c.nodes) if c.nodes else 1 for c in col.nodes]
+
+    def stack_in_shape(col):
+        try:
+            return row_counts_of(col) == row_sizes(len(others), 2)
+        except Exception:
+            return False
+
+    if len(ws.nodes) == 2:
+        master_col = col_of(master)
+        if master_col is not None:
+            stack_col = next(c for c in ws.nodes if c.id != master_col.id)
+            bcols = {col_of(b).id for b in browsers if col_of(b) is not None}
+            if bcols == {master_col.id} and not any(
+                    (col_of(o) is None or col_of(o).id == master_col.id)
+                    for o in others):
+                share = 33 if len(others) == 2 else 50
+                ratio = master_col.rect.width / ws.rect.width
+                side_ok = (force_left is None or
+                           (master_col.rect.x
+                            + master_col.rect.width / 2 < ws.rect.x + ws.rect.width / 2)
+                           == force_left)
+                if stack_in_shape(stack_col) and side_ok \
+                        and abs(ratio - share) < 4:
+                    return
+                # rows, share or pinned side off-policy — rebuild
+
+    if force_left is not None:
+        master_wants_left = force_left
+    else:
+        master_wants_left = (master.rect.x + master.rect.width / 2) < (
+            ws.rect.x + ws.rect.width / 2)
+
+    # Return order fixes the browser's side: browsers returned first end up
+    # in the leftmost column, last in the rightmost one.
+    order = (browsers + others) if master_wants_left else (others + browsers)
+    flatten_to_ws(cmd, i3, ws, wins, order=order)
+
+    # Column 1: the browsers in their own (rows) wrapper.
+    cmd(f"[con_id={master.id}] mark {MARK_MASTER}")
+    cmd(f"[con_id={master.id}] split vertical")
+    append_ordered(cmd, master, [b for b in browsers if b.id != master.id],
+                   MARK_MASTER)
+    # Column 2: everything else, then the pair-grid inside it.
+    stack_pivot = others[0]
+    cmd(f"[con_id={stack_pivot.id}] mark {MARK_STACK}")
+    cmd(f"[con_id={stack_pivot.id}] split vertical")
+    append_ordered(cmd, stack_pivot, others[1:], MARK_STACK)
+    build_rows(cmd, [stack_pivot] + others[1:], per_row=2)
+
+    # Column layout; the check tolerates a collapsed (bare-leaf) column.
+    tree2 = i3.get_tree()
+    wsf = find_ws(i3, ws.name)
+    ml = tree2.find_by_id(master.id)
+    sp = tree2.find_by_id(stack_pivot.id)
+
+    def column_of(leaf):
+        if leaf is None or leaf.parent is None or wsf is None:
+            return None
+        return leaf if leaf.parent.id == wsf.id else leaf.parent
+
+    ok = (wsf is not None and ml is not None and sp is not None
+          and len(wsf.nodes) == 2
+          and column_of(ml) is not None and column_of(sp) is not None
+          and column_of(ml).id != column_of(sp).id)
+    if ok:
+        mcol = column_of(ml)
+        # Rebuilt layouts only: a ratio you set by hand survives until a
+        # rebuild is actually needed.
+        cmd(f"[con_id={mcol.id}] focus")
+        # Browser share follows the stack: 1/3 with two terminals (three
+        # 1/3 columns), 1/2 otherwise.
+        share = 33 if len(others) == 2 else 50
+        cmd(f"resize set width {share} ppt")
+    else:
+        # Bail: never strand the user's windows in the temp workspace —
+        # scatter them home flat at the top level.
+        for w in wins:
+            cmd(f'[con_id={w.id}] move container to workspace "{ws.name}"')
+    cmd(f"[con_id={focus_after}] focus")
+    for c in (master, stack_pivot):
+        cmd(f"[con_id={c.id}] unmark")
+
+
+def grid(i3, tree, focused, ws):
+    """Row grid for browser-free workspaces (see module docstring)."""
+    debug = os.environ.get("AUTOTILE_DEBUG") == "1"
+    cmd = make_cmd(i3, debug)
+    wins = windows_in(ws)
+    n = len(wins)
+    if n < 2:
+        return
+    sizes = row_sizes(n, 2 if n <= 4 else 3)
+
+    # Fast path: the grid already matches (cheap window::move events).
+    if len(ws.nodes) == 1:
+        rows = ws.nodes[0].nodes
+        if [len(r.nodes) for r in rows] == sizes:
+            return
+
+    flatten_to_ws(cmd, i3, ws, wins)
+    first = wins[0]
+    cmd(f"[con_id={first.id}] mark {MARK_STACK}")
+    cmd(f"[con_id={first.id}] split vertical")
+    append_ordered(cmd, first, wins[1:], MARK_STACK)
+    build_rows(cmd, wins, per_row=2 if n <= 4 else 3)
+    # Verify the grid took; bail flat instead of leaving a broken nest.
+    fresh = i3.get_tree().find_by_id(ws.id) or find_ws(i3, ws.name)
+    rows = fresh.nodes[0].nodes if (fresh is not None
+                                    and len(fresh.nodes) == 1) else []
+    if [len(r.nodes) for r in rows] != sizes:
+        for w in wins:
+            cmd(f'[con_id={w.id}] move container to workspace "{ws.name}"')
+
+
+def leaves_under(node):
+    """Tiled leaf windows beneath `node` (floating lives elsewhere)."""
+    if not node.nodes:
+        if node.app_id or getattr(node, "window_properties", None):
+            return [node]
+        return []
+    out = []
+    for child in node.nodes:
+        out.extend(leaves_under(child))
+    return out
+
+
+def swap(i3):
+    """Exchange the two halves/thirds of a two-column workspace.
+
+    Whole-column moves are not an option: moving a wrapper to another
+    workspace dissolves it (children scatter bare), and directional moves
+    nest a column inside a splitv neighbor. So: browser workspaces rebuild
+    with the browser pinned to the opposite side; browser-free two-column
+    workspaces round-trip the right column's windows first (they land
+    left), then the left column's."""
     tree = i3.get_tree()
     focused = tree.find_focused()
-    ws = focused
-    while ws is not None and ws.type != "workspace":
-        ws = ws.parent
-    if ws is None:
+    if focused is None:
         return
-    wins = [c for c in ws.descendants()
-            if c.type == "con" and (c.app_id or getattr(c, "window_properties", None))]
-    if len(wins) < 2:
+    ws = ws_of(focused)
+    if ws is None or len(ws.nodes) != 2:
         return
-    terms = [c for c in wins if is_terminal(c)]
-    pivot = terms[0] if terms else wins[0]
+    wins = windows_in(ws)
+    browsers = [w for w in wins if is_browser(w)]
+    if browsers:
+        master = focused if (focused.type == "con"
+                             and is_browser(focused)) else browsers[0]
+        now_left = (master.rect.x + master.rect.width / 2) < (
+            ws.rect.x + ws.rect.width / 2)
+        arrange(i3, tree, focused, ws, force_left=not now_left)
+        return
+    left = leaves_under(ws.nodes[0])
+    right = leaves_under(ws.nodes[1])
+    if not left or not right:
+        return
     focus_after = focused.id
-    i3.command(f"[con_id={pivot.id}] mark retile_pivot")
-    for c in terms:
-        if c.id != pivot.id:
-            i3.command(f"[con_id={c.id}] move container to mark retile_pivot")
-    i3.command(f"[con_id={pivot.id}] layout splitv")
-    i3.command(f"[con_id={ws.id}] layout splith")
-    i3.command(f"[con_id={pivot.id}] unmark retile_pivot")
-    i3.command(f"[con_id={focus_after}] focus")
+    cmd = make_cmd(i3, False)
+    for w in left + right:
+        cmd(f"[con_id={w.id}] move container to workspace {TMP_WS}")
+    cmd(f'workspace "{ws.name}"')
+    for w in right + left:
+        cmd(f'[con_id={w.id}] move container to workspace "{ws.name}"')
+        cmd(f"[con_id={w.id}] focus")
+    cmd(f"[con_id={focus_after}] focus")
 
 
-def toggle_split(i3, _e):
-    focused = i3.get_tree().find_focused()
-    if focused is None or focused.type != "con":
+def handle(i3, _e=None):
+    global _BUSY
+    if _BUSY:
         return
-    # Only retile plain containers, never tabbed/stacked/nested special ones
-    if focused.layout not in ("splith", "splitv"):
-        return
-    w = focused.rect.width + (focused.rect.x * 2)  # treat gaps as part of shape
-    h = focused.rect.height + (focused.rect.y * 2)
-    want = "splith" if w >= h else "splitv"
-    if focused.layout != want:
-        i3.command("split " + ("horizontal" if want == "splith" else "vertical"))
+    _BUSY = True
+    try:
+        tree = i3.get_tree()
+        focused = tree.find_focused()
+        if focused is None:
+            return
+        ws = ws_of(focused)
+        if ws is None:
+            return
+        wins = windows_in(ws)
+        if any(is_browser(w) for w in wins):
+            arrange(i3, tree, focused, ws)
+        else:
+            grid(i3, tree, focused, ws)
+    finally:
+        _BUSY = False
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "retile":
-        retile(i3ipc.Connection())
-        return
     i3 = i3ipc.Connection()
-    i3.on("window::new", toggle_split)
-    i3.on("window::close", toggle_split)
-    i3.on("window::move", toggle_split)
+    if len(sys.argv) > 1:
+        tree = i3.get_tree()
+        focused = tree.find_focused()
+        if focused is None:
+            return
+        ws = ws_of(focused)
+        if ws is None:
+            return
+        wins = windows_in(ws)
+        if sys.argv[1] == "swap":
+            swap(i3)
+        elif any(is_browser(w) for w in wins):
+            arrange(i3, tree, focused, ws)
+        else:
+            grid(i3, tree, focused, ws)
+        return
+    i3.on("window::new", handle)
+    i3.on("window::close", handle)
+    i3.on("window::move", handle)
     i3.main()
 
 

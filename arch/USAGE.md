@@ -20,7 +20,7 @@ post-install.
 | `sway-keys` | Mod+/ searchable cheat sheet of every sway binding; can run `exec` bindings from the menu |
 | `screensaver` | The idle chain's control point: `start` (aquarium), `should-lock`, `lock`, `start-force` (Mod+Shift+l). Consults `idle-gate` so fullscreen/mic-live windows suppress idle |
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire; resume covers return-to-desk lock-on-input |
-| `autotile` | dwm-style dynamic splits (wide→horizontal, tall→vertical); toggle with Mod+a; `autotile retile` = Mod+Shift+t one-shot regroup |
+| `autotile` | smart dynamic tiling: browser workspaces → browser column (1/2, or 1/3 with two terminals) + row grid of terminals opposite; terminal-only → row grids (2x2, 3+2, 3+3...). Mod+a toggle; Mod+Shift+e swap halves; `retile` = Mod+Shift+t one-shot |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus |
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |
 | `generate-wallpapers` | Regenerates the wallpaper tiles in `~/.config/sway/wallpapers/` |
