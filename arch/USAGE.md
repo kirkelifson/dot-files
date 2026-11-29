@@ -28,6 +28,9 @@ post-install.
 | `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper |
 | `toggle-nightlight` | Mod+n — single toggle for gammastep; writes the state file the waybar module reads |
 
+File browsing: yazi (terminal) via Mod+Shift+f or the `y` fish alias — the
+session ships no GUI file manager by design.
+
 ## Waybar modules and their helpers
 
 All modules live in `~/dot-files/.config/waybar/config` (JSONC); helpers

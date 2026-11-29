@@ -30,6 +30,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
+| `$mod+Shift+f` | file manager — yazi in its own foot window (`y` alias in fish too) |
 | `$mod+slash` | searchable keybinding cheat sheet (`bin/sway-keys`) |
 | `$mod+Shift+r` | reload sway config in place |
 

@@ -194,6 +194,9 @@ qemu-desktop
 # `strings <AppImage> | grep -oE 'fusermount[0-9]?'`).
 fuse2
 
+# terminal file manager (the desktop has no GUI file explorer — yazi IS it;
+# foot renders its kitty-protocol image previews; Mod+Shift+f opens it)
+yazi
 
 # System tuning (arch/README.md §11 — CPU/GPU control, fan curves)
 corectrl

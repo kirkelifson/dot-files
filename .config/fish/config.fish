@@ -219,6 +219,11 @@ if status is-interactive
         alias ls='eza -l --git --time-style=relative'
     end
 
+    # terminal file manager (Mod+Shift+f opens it in a dedicated foot window)
+    if type -q yazi
+        alias y='yazi'
+    end
+
     # Platform-specific ps aliases
     switch $os
         case Linux

@@ -184,6 +184,7 @@ bindsym $mod+g layout splith
 bindsym $mod+Shift+t exec /usr/bin/python3 ~/.config/sway/scripts/autotile retile
 # swap the two halves/thirds of the focused workspace (browser ↔ others)
 bindsym $mod+Shift+e exec /usr/bin/python3 ~/.config/sway/scripts/autotile swap
+bindsym $mod+Shift+f exec foot --app-id=filemanager -e yazi
 
 ######## Scratchpad (hidden stash for windows) ########
 # Move focused window to scratchpad (hidden)
