@@ -2,8 +2,10 @@
 # waybar-nightlight — waybar module for the blue-light filter (gammastep).
 #
 # Shows on/off as 🌇 (warm filter active, gammastep at 3400K) / 🔅 (normal
-# colors). Both are Noto Color Emoji glyphs, same approach as the keepawake
-# module's ☀️/🌙 (on_class color notes in style.css do not recolor emoji).
+# colors). Both are Noto Color Emoji glyphs (per user: keep the sun, no
+# rainbow); the keepawake module is ⚡/🌙, so the two sun-family icons no
+# longer sit side by side on the bar (on_class color notes in style.css
+# do not recolor emoji).
 #
 # State is read from the same $XDG_RUNTIME_DIR file
 # arch/sway/scripts/toggle-nightlight maintains — so the Mod+n keybinding and

@@ -10,7 +10,7 @@
 #   2. the microphone is being captured — voice/video calls
 set -u
 
-# 0) manual keep-awake toggle (bin/keepawake — the waybar ☕ module): inhibit
+# 0) manual keep-awake toggle (bin/keepawake — the waybar ⚡ module): inhibit
 #    ALL idle actions while the flag exists. Checked first so it overrides the
 #    checks below. Lives in XDG_RUNTIME_DIR, so it can't survive a logout.
 if [[ -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/keepawake.inhibit" ]]; then

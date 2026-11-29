@@ -177,7 +177,7 @@ window#waybar {
     color: #ff4444;
 }
 
-/* keep-awake toggle (bin/keepawake): ☀️ emoji = inhibiting idle, 🌙 = normal.
+/* keep-awake toggle (bin/keepawake): ⚡ emoji = inhibiting idle, 🌙 = normal.
    Both are Noto Color Emoji glyphs (fixed colors, no CSS state color applies) */
 #custom-keepawake.on {
     color: #ffd75f;

@@ -29,11 +29,13 @@ notify_waybar() {
 is_on() { [[ -f $FLAG ]]; }
 
 json() {
-    # ON: ☀️ (U+2600 + U+FE0F), OFF: 🌙 (U+1F319) — color-emoji presentation so
-    # Noto Color Emoji renders them as its bright chunky glyphs. Monochrome
-    # text forms (U+FE0E) were too thin/faint at 16px to read at a glance.
+    # ON: ⚡ (U+26A1, bolt = powered/stay awake), OFF: 🌙 (U+1F319, moon =
+    # normal idle chain). Both render as bright Noto Color Emoji glyphs
+    # (the bolt replaces the old ☀️, which sat right next to the nightlight
+    # module's 🔅/🌇 sun-family icons on the bar). Monochrome text forms
+    # (U+FE0E) were too thin/faint at 16px to read at a glance.
     if is_on; then
-        printf '{"text":"☀️","class":"on","tooltip":"keep awake ON — screensaver, auto-lock and DPMS off are inhibited"}\n'
+        printf '{"text":"⚡","class":"on","tooltip":"keep awake ON — screensaver, auto-lock and DPMS off are inhibited"}\n'
     else
         printf '{"text":"🌙","class":"off","tooltip":"keep awake off — normal idle chain (screensaver 5m, lock 10m, DPMS 15m)"}\n'
     fi

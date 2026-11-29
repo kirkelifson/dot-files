@@ -43,7 +43,7 @@ are the `exec` targets in `bin/`.
 | `somafm` + `waybar-somafm-menu` | `custom/somafm` | SomaFM radio: click play/pause, scroll volume, right = channel picker, middle = stop |
 | `waybar-calendar` | `clock` click | Month-calendar popup |
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |
-| `keepawake` | `custom/keepawake` | ☀️/🌙 idle-inhibit toggle (screensaver + lock + DPMS); resets on logout/reboot |
+| `keepawake` | `custom/keepawake` | ⚡/🌙 idle-inhibit toggle (screensaver + lock + DPMS); resets on logout/reboot |
 | `waybar-alerts` | (systemd user `waybar-alerts.service`) | Toasts when spark alert states persist |
 
 Waybar configs are JSONC — validate by stripping `//` lines before
@@ -56,7 +56,7 @@ Waybar configs are JSONC — validate by stripping `//` lines before
 | `audio-dev` | Cycle or set the default sink/source through WirePlumber (persists across reboots); waybar VOL right/middle-click |
 | `somafm` | SomaFM player CLI: `somafm toggle|stop|vol ±N|watch`, `somafm channel <id>` |
 | `cava-spectrogram` | Scrolling heat-map spectrogram (feeds from `cava` raw output); `cspec` alias |
-| `keepawake` | ☀️/🌙 idle-inhibit toggle. ⚠️ While ON the screensaver, auto-lock and DPMS-off chain are all inhibited — the machine stays unlocked indefinitely; switch it off before walking away. Resets on logout/reboot |
+| `keepawake` | ⚡/🌙 idle-inhibit toggle. ⚠️ While ON the screensaver, auto-lock and DPMS-off chain are all inhibited — the machine stays unlocked indefinitely; switch it off before walking away. Resets on logout/reboot |
 
 `~/.config/fish/local.fish` (gitignored) is the place for machine-local
 audio or other overrides.
