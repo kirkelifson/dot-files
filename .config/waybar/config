@@ -68,8 +68,8 @@
         "return-type": "json",
         "format": "{text}",
         "hwmon-path": "/sys/class/hwmon/hwmon4/temp1_input",
-        "warning-threshold": 75,
-        "critical-threshold": 85
+        "warning-threshold": 80,
+        "critical-threshold": 90
     },
 
     "custom/spark-gpu": {
