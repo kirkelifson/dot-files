@@ -1,0 +1,294 @@
+#!/bin/bash
+# local-drives — automount data HDDs/SSDs from a machine-local drive list.
+#
+#   sudo local-drives template [--uid N --gid N] [file]
+#       Scan the attached disks and write a candidate list to
+#       /etc/dot-files/drives.tsv (never overwrites an existing list).
+#   sudo local-drives apply [file]
+#       Merge the list into the managed block in /etc/fstab, create the
+#       mountpoints and activate the mounts. Safe to re-run any time:
+#       rows are appended/replaced by spec and row deletions remove their
+#       fstab entry. Nothing outside the managed block is touched.
+#   local-drives list [file]
+#       Show the list next to live mount state.
+#
+# The list file is the single source of truth, lives on the machine only
+# (never commit it to dot-files). post-install runs `template` only while
+# it does not exist — one set up, the whole thing is opt-in and later
+# post-install runs leave it alone. Report a removed/bad drive by deleting
+# (or replacing) its row, then re-running apply. DRIVES_FILE/FSTAB_FILE
+# env overrides exist for offline testing only.
+set -euo pipefail
+
+DRIVES_FILE="${DRIVES_FILE:-/etc/dot-files/drives.tsv}"
+FSTAB_FILE="${FSTAB_FILE:-/etc/fstab}"
+BLOCK_BEGIN='# >>> local-drives managed block (source of truth: /etc/dot-files/drives.tsv) — edit the tsv, not this block'
+BLOCK_END='# <<< local-drives'
+DEFAULT_OPTS="rw,nofail,x-systemd.automount,x-systemd.idle-timeout=600"
+REVIEW_TAG='# REVIEW'
+
+warn() { printf '[!] %s\n' "$*" >&2; }
+die()  { printf '[x] %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+local-drives — automount data drives from /etc/dot-files/drives.tsv
+
+  sudo local-drives template [--uid N --gid N] [file]
+        Generate a candidate drive list (never overwrites an existing one).
+  sudo local-drives apply [file]
+        Merge the list into /etc/fstab's managed block and mount.
+  local-drives list [file]
+        List rows with live mount state.
+USAGE
+  exit "${1:-0}"
+}
+
+cmd="${1:-help}"
+if [[ $# -gt 0 ]]; then shift; fi
+case "$cmd" in
+  template|apply|list) ;;
+  help|-h|--help) usage ;;
+  *) die "unknown command: $cmd (template|apply|list)" ;;
+esac
+
+# `list`, and `template` with an explicit absolute output file, may run
+# unprivileged (used by tests and read-only previews); everything else
+# writes system state.
+need_root=1
+if [[ $cmd == list ]]; then
+  need_root=0
+elif [[ $cmd == template ]] && printf '%s\n' "$@" | grep -q '^/'; then
+  need_root=0
+fi
+if [[ $need_root == 1 && $EUID -ne 0 && ${ALLOW_NON_ROOT:-0} != 1 ]]; then
+  die "$cmd needs root (sudo local-drives $cmd)"
+fi
+
+# ---- list parsing ------------------------------------------------------
+# A data row: spec<TAB>mountpoint<TAB>type<TAB>options. `#` comments and
+# blank lines are skipped; the REVIEW line must be removed before apply.
+load_rows() { # <file> -> ROWS (newline-joined rows, no trailing newline)
+  local file=$1 line spec mp type opts extra
+  ROWS=""
+  while IFS= read -r line; do
+    [[ -z ${line//[[:space:]]/} ]] && continue
+    case "$line" in "$REVIEW_TAG"*) : ;; *) continue ;; esac
+    die "$file still carries the REVIEW marker — confirm the list, delete that line, then: sudo local-drives apply"
+  done < "$file"
+  ROWS=""
+  while IFS= read -r line; do
+    if [[ -z ${line//[[:space:]]/} ]]; then continue; fi
+    case "$line" in '#'*) continue ;; esac
+    # TSV file rows are authored TAB-separated; re-split on \x1f (US)
+    # because plain `IFS=$'\t' read` collapses empty fields (tab is
+    # whitespace-class to bash).
+    line=$(printf '%s' "$line" | awk -F'\t' -v OFS=$'\x1f' '{ $1 = $1; print }')
+    IFS=$'\x1f' read -r spec mp type opts extra <<<"$line"
+    if [[ -n $extra ]]; then
+      die "malformed row (need exactly 4 TAB-separated columns): $line"
+    fi
+    if [[ -z $spec || -z $mp || -z $type || -z $opts ]]; then
+      die "malformed row (empty field): $line"
+    fi
+    if [[ $spec =~ ^(UUID|PARTUUID|PARTLABEL|LABEL)=.+ ]]; then
+      :
+    elif [[ $spec == /dev/disk/by-* ]]; then
+      :
+    else
+      die "spec must be UUID=/PARTUUID=/PARTLABEL=/LABEL= or a /dev/disk/by-* path: $line"
+    fi
+    if [[ ! $mp == /* ]]; then
+      die "mountpoint must be absolute: $line"
+    fi
+    if [[ $mp == / || $mp == /boot* || $mp == /efi* ]]; then
+      die "refusing to mount over a system mountpoint: $mp"
+    fi
+    ROWS+="${line}"$'\n'
+  done < "$file"
+  if [[ -z $ROWS ]]; then
+    die "$file has no data rows"
+  fi
+  local dups
+  dups=$(printf '%s' "$ROWS" | cut -d$'\x1f' -f1 | sort | uniq -d)
+  if [[ -n $dups ]]; then
+    die "duplicate spec in list: $(echo "$dups" | tr '\n' ' ')"
+  fi
+  dups=$(printf '%s' "$ROWS" | cut -d$'\x1f' -f2 | sort | uniq -d)
+  if [[ -n $dups ]]; then
+    die "duplicate mountpoint in list: $(echo "$dups" | tr '\n' ' ')"
+  fi
+}
+
+# ---- template ----------------------------------------------------------
+emit_candidate_rows() { # <uid> <gid> — candidate TSV rows on stdout
+  local uid=$1 gid=$2 fstype label mnt parent uuid excluded opts slug
+  excluded=$(lsblk -rno PATH,FSTYPE,LABEL,MOUNTPOINT,PKNAME,UUID | sort -u |
+             awk -F'[ ]' '$2 == "BitLocker" && $5 != "" { print $5 }' | sort -u)
+  # lsblk -r escapes content spaces as \x20, making a single space a safe
+  # separator; empty fields are one space each. Re-split on \x1f (US) since
+  # bash read collapses empty fields when the IFS char is whitespace.
+  while IFS=$'\x1f' read -r _ fstype label mnt parent uuid; do
+    if [[ -z $parent ]]; then continue; fi                       # whole disk
+    if [[ -n $mnt ]]; then continue; fi                          # already mounted
+    case "$fstype" in ''|swap|BitLocker) continue ;; esac
+    if grep -qx "$parent" <<<"$excluded"; then continue; fi      # windows disk
+    if [[ -z $uuid ]]; then continue; fi
+    label="${label//\\x20/ }"                           # lsblk -r escapes spaces as \x20
+    slug=$(printf '%s' "$label" | tr ' A-Z' '_a-z' | tr -cd 'a-z0-9_-')
+    if [[ -z $slug ]]; then
+      slug="disk-$(printf '%s' "$uuid" | tr 'A-Z' 'a-z' | cut -c1-8)"
+    fi
+    opts="$DEFAULT_OPTS"
+    case "$fstype" in
+      ntfs|vfat|exfat) opts="$opts,uid=$uid,gid=$gid,umask=0022" ;;
+    esac
+    printf 'UUID=%s\t/mnt/%s\t%s\t%s\n' \
+      "$uuid" "$slug" "$(
+        if [[ $fstype == ntfs ]]; then echo ntfs3; else echo "$fstype"; fi
+      )" "$opts"
+  done < <(lsblk -rno PATH,FSTYPE,LABEL,MOUNTPOINT,PKNAME,UUID | sort -u |
+           awk -F'[ ]' -v OFS=$'\x1f' '{ $1 = $1; print }')
+}
+
+cmd_template() {
+  local uid=1000 gid=1000
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --uid) uid=$2; shift 2 ;;
+      --gid) gid=$2; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  local outfile="${1:-$DRIVES_FILE}"
+  if [[ -e $outfile ]]; then
+    die "$outfile already exists — never overwritten. Edit it, then: sudo local-drives apply"
+  fi
+  mkdir -p -- "$(dirname -- "$outfile")"
+  {
+    echo "# $outfile — machine-local drive list. NEVER commit this to dot-files."
+    echo "# Columns (TAB-separated):  spec <TAB> mountpoint <TAB> type <TAB> options"
+    echo "# This file IS the configuration once it exists — post-install never touches"
+    echo "# it again. Add a row for a new drive, delete the row of a removed/replaced"
+    echo "# drive, then apply:   sudo local-drives apply"
+    echo "# NTFS + Windows dual-boot: a volume Windows left dirty (fast startup) fails"
+    echo "# to mount until Windows boots once with fast startup disabled."
+    echo "#"
+    echo "$REVIEW_TAG: Confirm type/mountpoints/options below, then delete THIS line and run: sudo local-drives apply"
+    echo "#"
+    emit_candidate_rows "$uid" "$gid"
+  } > "$outfile"
+  # 644 ≠ 600: the list is world-readable ON PURPOSE so `local-drives list`
+  # works without sudo; it holds only UUIDs + mountpoints, no secrets.
+  chmod 644 "$outfile"
+  printf '[+] wrote %s (uid=%s gid=%s) — review it, then: sudo local-drives apply\n' "$outfile" "$uid" "$gid"
+}
+
+# ---- apply -------------------------------------------------------------
+cmd_apply() {
+  local file="${1:-$DRIVES_FILE}"
+  if [[ ! -r $file ]]; then
+    die "$file not found — generate one first: sudo local-drives template"
+  fi
+  if [[ ! -f $FSTAB_FILE ]]; then
+    die "$FSTAB_FILE not found"
+  fi
+  load_rows "$file"
+
+  # fstab rows from the list; warn (never fail) about drives not attached
+  # right now — a absent drive must not block boot (nofail covers this).
+  local rows="" line spec mp type opts uuid
+  while IFS= read -r line; do
+    IFS=$'\x1f' read -r spec mp type opts <<<"$line"
+    rows+="$spec $mp $type $opts 0 0"$'\n'
+    if [[ $spec == UUID=* ]]; then
+      uuid=${spec#UUID=}
+      if ! blkid -U "$uuid" > /dev/null 2>&1; then
+        warn "$spec ($mp) is not currently attached — row kept, nofail protects boot"
+      fi
+    fi
+  done < <(printf '%s' "$ROWS")
+  local block="$BLOCK_BEGIN"$'\n'"$rows"$BLOCK_END
+
+  local tmp
+  if ! grep -qxF "$BLOCK_END" "$FSTAB_FILE"; then
+    cp -- "$FSTAB_FILE" "$FSTAB_FILE.pre-local-drives"
+  fi
+  tmp=$(mktemp "$(dirname -- "$FSTAB_FILE")/.fstab.XXXXXX")
+  awk -v begin="$BLOCK_BEGIN" -v end="$BLOCK_END" -v blk="$block" '
+    index($0, end) == 1   { inblk=0; replaced=1; next }
+    index($0, begin) == 1 { inblk=1; if (!replaced) printf "%s\n", blk; replaced=1; next }
+    inblk                 { next }
+    { print }
+    END { if (!replaced) printf "\n%s\n", blk }
+  ' "$FSTAB_FILE" > "$tmp"
+  if [[ $EUID -eq 0 ]]; then
+    install -o root -g root -m 644 "$tmp" "$FSTAB_FILE"
+  else
+    cp -- "$tmp" "$FSTAB_FILE"
+    chmod 644 "$FSTAB_FILE"
+  fi
+  rm -f -- "$tmp"
+
+  # Mountpoints, then activation. daemon-reload regenerates the systemd
+  # mount/automount units from fstab; automount units give on-access
+  # mounting with idle unmount — platters stay spun down between uses.
+  local mp
+  while IFS=$'\x1f' read -r _ mp _; do
+    mkdir -p -- "$mp"
+  done < <(printf '%s' "$ROWS")
+  systemctl daemon-reload
+  # Drive EVERYTHING through systemd units: a plain `mount -a` mounts the
+  # x-systemd.automount entries DIRECTLY, which strands the generated
+  # .automount units dead (start fails "already mounted") and loses the
+  # idle unmount until the next reboot. Starting the .mount unit handles
+  # plain rows just as well as mount -a.
+  local mp unit
+  while IFS=$'\x1f' read -r _ mp _ opts; do
+    if grep -q x-systemd.automount <<<"$opts"; then
+      # A direct mount (earlier mount -a, manual mount, previous state)
+      # blocks the automount wrapper — stop it, then arm the automount.
+      unit="$(systemd-escape -p --suffix=mount "$mp")"
+      systemctl stop "$unit" 2> /dev/null || true
+      if ! systemctl start "$(systemd-escape -p --suffix=automount "$mp")" 2> /dev/null; then
+        warn "could not start automount unit for $mp (is $mp busy?)"
+      fi
+    else
+      if ! systemctl start "$(systemd-escape -p --suffix=mount "$mp")" 2> /dev/null; then
+        warn "could not start mount unit for $mp"
+      fi
+    fi
+  done < <(printf '%s' "$ROWS")
+  printf '[+] fstab updated with %s drive(s) from %s — state: local-drives list\n' \
+    "$(printf '%s' "$ROWS" | grep -c .)" "$file"
+}
+
+# ---- list (lenient: works on a file still under REVIEW) -----------------
+cmd_list() {
+  local file="${1:-$DRIVES_FILE}" line spec mp
+  if [[ ! -e $file ]]; then
+    echo "(no drive list at $file — run: sudo local-drives template)"
+    return 0
+  fi
+  if [[ ! -r $file ]]; then
+    echo "($file exists but is not readable — run: sudo local-drives list)"
+    return 0
+  fi
+  while IFS= read -r line; do
+    if [[ -z ${line//[[:space:]]/} ]]; then continue; fi
+    case "$line" in '#'*) continue ;; esac
+    IFS=$'\t' read -r spec mp _ <<<"$line"
+    if [[ $mp == /* ]]; then
+      printf '%-45s %-28s %s\n' "$spec" "$mp" \
+        "$(findmnt -nro FSTYPE --target "$mp" 2> /dev/null || echo 'not mounted')"
+    else
+      echo "malformed row: $line"
+    fi
+  done < "$file"
+}
+
+case "$cmd" in
+  template) cmd_template "$@" ;;
+  apply)    cmd_apply "$@" ;;
+  list)     cmd_list "$@" ;;
+esac

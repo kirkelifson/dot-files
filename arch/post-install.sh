@@ -588,6 +588,30 @@ step "Remove NVIDIA userspace (full-AMD build — pulled in by vulkan-driver pro
 pacman -Rns --noconfirm nvidia-utils lib32-nvidia-utils 2>/dev/null \
   || echo "  (nvidia stack not present — nothing to remove)"
 
+step "Local drives: data disks → /etc/fstab (machine-local config, opt-in after setup)"
+step "Local drives: data disks → /etc/fstab (machine-local config, opt-in after setup)"
+# The TOOL lives in the kit (refreshed every run — code, not configuration).
+# The drive LIST is host-local (/etc/dot-files/drives.tsv, never committed):
+# while absent, template generates a candidate list from the attached
+# disks; once it exists this step is opt-in and re-runs leave every drive
+# decision untouched. Add/replace a drive later by editing the tsv and
+# re-running: sudo local-drives apply
+KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+install -m 755 "$KIT_DIR/local-drives" /usr/local/sbin/local-drives
+if [[ -e /etc/dot-files/drives.tsv ]]; then
+  echo "  Already configured — post-install will not touch it again."
+  echo "  Add/replace a drive: edit /etc/dot-files/drives.tsv, then: sudo local-drives apply"
+else
+  TU_UID=$(id -u "$TARGET_USER")
+  TU_GID=$(id -g "$TARGET_USER")
+  if /usr/local/sbin/local-drives template --uid "$TU_UID" --gid "$TU_GID"; then
+    echo "  Candidate list generated. Review /etc/dot-files/drives.tsv"
+    echo "  (delete the REVIEW line), then: sudo local-drives apply"
+  else
+    warn "could not generate the drive list — set up later with: sudo local-drives template"
+  fi
+fi
+
 step "Finishing touches"
 # Why this exists: archinstall and the live-ISO session run as ROOT and can
 # leave root-owned files in the target user's home (e.g. fish config) — files

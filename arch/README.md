@@ -293,6 +293,7 @@ arch/
 ├── find-usb.sh                ← list USB/removable disks to find the device id
 ├── flash-usb.sh               ← write the built ISO to the device YOU pass in
 ├── post-install.sh            ← run on the INSTALLED system (sudo): GPU/gaming/dotfiles/sshd/sddm/sway/streaming/update-nudge
+├── local-drives               ← data drive automount from /etc/dot-files/drives.tsv (host-local, never committed; opt-in after first apply)
 ├── verify-install.sh          ← run as your user after install: health check
 ├── ssh/authorized_keys        ← pubkey-only sshd (host-local copy, never symlinked)
 ├── sway/

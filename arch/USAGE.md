@@ -126,6 +126,7 @@ sourced in the interactive block.
 | `update-server` | Purge packages marked for uninstall. ⚠️ Uninstalls packages — check `packages/` before running |
 | `ssh-hosts` | List hosts from `~/.ssh/config` |
 | `pacman.conf` tuning | `ParallelDownloads=10` (set by post-install) |
+| `sudo local-drives` | Data-disk automount: `template` (once) writes `/etc/dot-files/drives.tsv` from the attached disks — host-local, NEVER committed; edit rows (add/replace/remove a drive) and re-run `apply`. fstab changes live in a managed block; Windows disks are excluded by the BitLocker rule. Setup is opt-in: once the tsv exists, post-install never touches it again |
 
 ## Everything else in `bin/` (portable one-off utilities)
 
