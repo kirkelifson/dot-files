@@ -13,6 +13,15 @@ GAMING_LIST_URL="https://raw.githubusercontent.com/kirkelifson/dot-files/master/
 SUNSHINE_VER="2026.914.233613"
 SUNSHINE_SHA256="17eb8c4d823a2693038f40aeeab56943ef0d5d6ace8ac90b3693905b0acbba87"
 SUNSHINE_URL="https://github.com/SunshineStream/Sunshine/releases/download/v${SUNSHINE_VER}/sunshine-${SUNSHINE_VER}-1-x86_64.pkg.tar.zst"
+# Plexamp (Plex music client): Arch repos/AUR wraps are stale (4.13.x vs the
+# current stable), so the pin + SHA256 release-asset pattern from Sunshine
+# applies — bump BOTH values together when upgrading (recompute the hash
+# from the downloaded AppImage, never from the URL alone). Switch to an AUR
+# wrapper if one ever tracks upstream again (arch/SUGGESTIONS.md item 19);
+# 4.50.20 is the STABLE channel release — re-pin from stable, not beta.
+PLEXAMP_VER="4.50.20"
+PLEXAMP_SHA256="d7eb1bdf923b2f3b56d37e03a027d5af9a8ba81881c70a4e819ca77ab7865d1c"
+PLEXAMP_URL="https://plexamp.plex.tv/desktop/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
 
 step() { printf '\n\033[1;34m[+]\033[0m %s\n' "$*"; }
 WARNS=0 FAILS=0
@@ -454,6 +463,62 @@ global_prep_cmd = [{"name":"Moonlight session","do":"/home/$TARGET_USER/bin/suns
 EOF
 fi
 
+step "Plexamp (Plex music client, pinned ${PLEXAMP_VER}) — x64 AppImage"
+# Same version-aware pattern as Sunshine: the pin stamp (/opt/plexamp/VERSION)
+# is the installed version — exact match = no-op; any other = warn (never
+# downgrade over a manual release-asset upgrade; bump PLEXAMP_VER +
+# PLEXAMP_SHA256 to re-pin). pacman doesn't track this install.
+PLEXAMP_DIR=/opt/plexamp
+if [[ -f $PLEXAMP_DIR/VERSION ]]; then
+  pinned_ver="$(<"$PLEXAMP_DIR/VERSION")"
+  if [[ $pinned_ver == "$PLEXAMP_VER" ]]; then
+    echo "  Plexamp ${PLEXAMP_VER} already installed."
+  else
+    warn "Plexamp $pinned_ver is installed, but this kit pins ${PLEXAMP_VER} — not touching it."
+    warn "If $pinned_ver is an intentional upgrade, bump PLEXAMP_VER and PLEXAMP_SHA256 in arch/post-install.sh (recompute the hash from the downloaded AppImage, never the URL)."
+  fi
+else
+  asset="/tmp/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
+  curl -fsSL "$PLEXAMP_URL" -o "$asset" \
+    || die "could not download Plexamp ${PLEXAMP_VER} — check the version tag"
+  printf '%s  %s\n' "$PLEXAMP_SHA256" "$asset" | sha256sum -c - >/dev/null \
+    || die "Plexamp checksum mismatch — asset does not match the pinned hash, NOT installing"
+  chmod +x "$asset"
+  mkdir -p "$PLEXAMP_DIR"
+  install -m 755 "$asset" "$PLEXAMP_DIR/Plexamp.AppImage"
+  printf '%s\n' "$PLEXAMP_VER" > "$PLEXAMP_DIR/VERSION"
+  # Desktop entry + icons live inside the image; --appimage-extract needs no
+  # fuse2 (it extracts to ./squashfs-root in the CWD, so anchor it in /tmp).
+  # Exec line mirrors the proven AUR plexamp-appimage recipe — keep the
+  # sandbox flag: the FUSE mount location breaks Electron's seccomp filter.
+  rm -rf /tmp/squashfs-root
+  (cd /tmp && "./Plexamp-${PLEXAMP_VER}-x86_64.AppImage" --appimage-extract >/dev/null)
+  for res in 32x32 128x128 256x256@2; do
+    install -D -m 644 "/tmp/squashfs-root/usr/share/icons/hicolor/$res/apps/Plexamp.png" \
+      "/usr/share/icons/hicolor/$res/apps/Plexamp.png"
+  done
+  cat > /usr/share/applications/Plexamp.desktop <<EOF
+[Desktop Entry]
+Categories=AudioVideo;Audio;Music;
+Comment=Beautiful music player for Plex
+Exec=env APPIMAGELAUNCHER_DISABLE=1 DESKTOPINTEGRATION=0 ${PLEXAMP_DIR}/Plexamp.AppImage --disable-seccomp-filter-sandbox
+StartupWMClass=tv.plex.plexamp
+Icon=Plexamp
+Name=Plexamp
+Terminal=false
+Type=Application
+MimeType=x-scheme-handler/plex
+EOF
+  rm -rf /tmp/squashfs-root "$asset"
+  command -v update-desktop-database >/dev/null \
+    && update-desktop-database /usr/share/applications || true
+  command -v gtk-update-icon-cache >/dev/null \
+    && gtk-update-icon-cache -qf /usr/share/icons/hicolor || true
+  echo "  Installed Plexamp ${PLEXAMP_VER} to ${PLEXAMP_DIR}."
+fi
+pacman -Q fuse2 >/dev/null 2>&1 \
+  || warn "fuse2 not installed — Plexamp won't launch (it is in packages/pacman.txt)"
+
 step "Display manager (sddm) — installs with the desktop batch, enable now"
 systemctl enable sddm.service 2>/dev/null \
   || warn "sddm not enabled — check: systemctl enable sddm"
@@ -588,7 +653,6 @@ step "Remove NVIDIA userspace (full-AMD build — pulled in by vulkan-driver pro
 pacman -Rns --noconfirm nvidia-utils lib32-nvidia-utils 2>/dev/null \
   || echo "  (nvidia stack not present — nothing to remove)"
 
-step "Local drives: data disks → /etc/fstab (machine-local config, opt-in after setup)"
 step "Local drives: data disks → /etc/fstab (machine-local config, opt-in after setup)"
 # The TOOL lives in the kit (refreshed every run — code, not configuration).
 # The drive LIST is host-local (/etc/dot-files/drives.tsv, never committed):

@@ -59,6 +59,10 @@ Waybar configs are JSONC — validate by stripping `//` lines before
 | `cava-spectrogram` | Scrolling heat-map spectrogram (feeds from `cava` raw output); `cspec` alias |
 | `keepawake` | ⚡/🌙 idle-inhibit toggle. ⚠️ While ON the screensaver, auto-lock and DPMS-off chain are all inhibited — the machine stays unlocked indefinitely; switch it off before walking away. Resets on logout/reboot |
 
+Plexamp (Plex music client) is installed as a pinned x64 AppImage in
+`/opt/plexamp` by `post-install.sh` — the version + SHA256 constants live
+there; bump both to upgrade. It launches from the Plexamp desktop entry.
+
 `~/.config/fish/local.fish` (gitignored) is the place for machine-local
 audio or other overrides.
 

@@ -181,6 +181,13 @@ cmatrix
 ast-grep
 ollama
 qemu-desktop
+# fuse2 — runs AppImages (Plexamp, installed pinned by post-install)
+# fuse3 is the newer generation and installs alongside; Plexamp's AppImage
+# runtime still wants the v2 helper. Upgrade to fuse3 only when a future
+# Plexamp runtime stops searching for plain `fusermount` (probe the runtime:
+# `strings <AppImage> | grep -oE 'fusermount[0-9]?'`).
+fuse2
+
 
 # System tuning (arch/README.md §11 — CPU/GPU control, fan curves)
 corectrl
