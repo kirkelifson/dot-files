@@ -6,6 +6,20 @@ set -e
 CONFIG_DIR=/root/archinstall-config
 CONFIG="$CONFIG_DIR/user_configuration.json"
 
+# Hostname comes first: quick, non-destructive, and it feeds the config
+# patch below. Bare Enter accepts the random suggestion drawn from
+# hostnames.txt (shipped in this ISO root); a typed name overrides it.
+SUGGESTED_HOST="$(shuf -n1 "$CONFIG_DIR/hostnames.txt" 2>/dev/null || echo arch-desktop)"
+while true; do
+  read -r -p "Hostname for the new system [Enter = '$SUGGESTED_HOST']: " NEW_HOST
+  NEW_HOST="${NEW_HOST,,}" # hostnames are lowercase by convention
+  NEW_HOST="${NEW_HOST:-$SUGGESTED_HOST}"
+  if [[ $NEW_HOST =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    break
+  fi
+  echo "  Invalid hostname (a-z 0-9 and hyphens, no leading/trailing hyphen) — try again."
+done
+echo ">>> Hostname: $NEW_HOST"
 
 # Hint the likely Arch target: disks WITHOUT a BitLocker partition
 # (BitLocker = a Windows system disk). Hardware-blind; only a HINT —
@@ -97,12 +111,13 @@ while true; do
   echo "  Confirmation did not match — starting over."
 done
 
-# Patch the config for the chosen target: device path, and the root partition sized to "rest of disk" (ESP is 1 GiB starting
+# Patch the config for the chosen target: hostname (chosen above), device
+# path, and the root partition sized to "rest of disk" (ESP is 1 GiB starting
 # at 1 MiB; leave 1 MiB GPT tail).
-python3 - "$CONFIG" "$TARGET" <<'PYEOF'
+python3 - "$CONFIG" "$TARGET" "$NEW_HOST" <<'PYEOF'
 import json, subprocess, sys
 
-config_path, target = sys.argv[1], sys.argv[2]
+config_path, target, hostname = sys.argv[1], sys.argv[2], sys.argv[3]
 ESP_MIB, ROOT_START_MIB, TAIL_MIB = 1024, 1025, 1
 
 total_bytes = int(subprocess.check_output(
@@ -117,6 +132,7 @@ sector = {"unit": "B", "value": 512}
 size = lambda v, unit: {"unit": unit, "value": v, "sector_size": sector}
 
 cfg = json.load(open(config_path))
+cfg["hostname"] = hostname
 mod = cfg["disk_config"]["device_modifications"][0]
 mod["device"] = target
 esp, root = mod["partitions"]
@@ -124,7 +140,7 @@ esp["start"], esp["size"] = size(1, "MiB"), size(ESP_MIB, "MiB")
 root["start"], root["size"] = size(ROOT_START_MIB, "MiB"), size(root_mib, "MiB")
 
 json.dump(cfg, open(config_path, "w"), indent=2)
-print(f"config patched: device={target} esp=1GiB root={root_mib}GiB")
+print(f"config patched: hostname={hostname} device={target} esp=1GiB root={root_mib}GiB")
 PYEOF
 
 # Final sanity display before anything destructive happens.

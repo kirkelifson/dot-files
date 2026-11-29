@@ -347,9 +347,12 @@ and the stick is ejected when done. Boot via F12 on the Gigabyte board.
    980 Pro (Windows) in M2A (CPU-attached), Crucial P3 (Arch) in a chipset
    M.2 slot. Note Secure Boot state — install with SB **off** (Setup Mode)
    and enroll keys later via sbctl. Nothing needs doing in Windows.
-2. Nothing to set by hand — the target drive is picked at boot: the installer
-   lists all drives, proposes the Crucial P3 (auto-detected by model), and you
-   confirm or type another device before anything is wiped.
+2. Hostname first: the boot sequence asks for one before anything else —
+   press Enter to accept a random name drawn from a ~100-name pool
+   (airootfs/root/hostnames.txt), or type your own. Then the target drive is
+   picked: the installer lists all drives, proposes the Crucial P3
+   (auto-detected by model), and you confirm or type another device before
+   anything is wiped.
 3. Boot the USB. It shows the drive inventory, asks once which disks to
    PROTECT from wiping this boot (reconfigure every install; a disk with a
    BitLocker partition is refused automatically), waits for you to confirm
@@ -367,6 +370,9 @@ and the stick is ejected when done. Boot via F12 on the Gigabyte board.
 
 - Change target disk: picked interactively at boot (P3 auto-detected by model;
   any device can be typed in).
+- Change the hostname pool: edit `arch/iso/airootfs/root/hostnames.txt` —
+  one name per line, DNS-safe lowercase; the ≥100-unique count is asserted
+  by check-configs.py. Bare Enter at the boot prompt accepts a random pick.
 - **Packages on the installed system**: edit `packages/pacman.txt` and
   `packages/pacman-gaming.txt` — `build-iso.sh` generates the archinstall
   package list from them at build time (single source of truth). The list
