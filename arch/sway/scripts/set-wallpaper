@@ -31,9 +31,12 @@ fi
 # Apply live
 swaymsg "output * bg $FILE tile"
 
-# Persist in sway config: replace or append the output * bg line
+# Persist in sway config: replace or append the output * bg line.
+# --follow-symlinks: the config is a repo symlink; bare sed -i replaces the
+# inode and clobbers the link (found when post-install's .pre-symlink guard
+# caught the regular-file fallout on a re-run)
 if grep -q '^output \* bg' "$SWAY_CFG" 2>/dev/null; then
-    sed -i "s|^output \* bg.*|output * bg $FILE tile|" "$SWAY_CFG"
+    sed -i --follow-symlinks "s|^output \* bg.*|output * bg $FILE tile|" "$SWAY_CFG"
 else
     printf '\n######## Wallpaper ########\noutput * bg %s tile\n' "$FILE" >> "$SWAY_CFG"
 fi
