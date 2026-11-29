@@ -55,6 +55,18 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 
+-- Prose wraps at word boundaries; code keeps the nowrap default. linebreak
+-- is what stops mid-letter splits (wrap alone breaks anywhere), breakindent
+-- keeps the wrapped continuation aligned with the text.
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = { "markdown", "text", "gitcommit" },
+  callback = function()
+    vim.opt_local.wrap = true
+    vim.opt_local.linebreak = true
+    vim.opt_local.breakindent = true
+  end,
+})
+
 -- Splits
 opt.splitbelow = true
 opt.splitright = true
