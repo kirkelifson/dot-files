@@ -10,9 +10,15 @@ Channels sort favorites-first, then by listener count (shared logic from
 bin/somafm, imported so the 3-min API throttle is honored by every client).
 Click a row's ▶ to play it (on the current station it toggles pause), click
 the ♥ to toggle favorite; the footer has stop and player-volume controls.
-Rows live-update every 500 ms; Esc closes. The menu is a child of its
-spawner and checks getppid() every refresh: if waybar (or the terminal that
-launched it) dies, the menu closes with it.
+Rows live-update every 500 ms; Esc hides the window.
+
+The menu is a RESIDENT DAEMON ("daemon" mode keeps a prebuilt layer-shell
+window); "toggle" is a lightweight client that signals it (SIGUSR1 = map or
+hide the existing window). First open after boot pays the GTK import +
+row build once; every later right-click maps the already-built window —
+spawn-per-click was the "cache takes a second" bug (cache reads are ~0 ms).
+The daemon exits when hidden for 600 s (or never shown within 60 s of
+starting), so nothing outlives waybar restarts or code edits.
 """
 import importlib.machinery
 import importlib.util
@@ -21,24 +27,31 @@ import signal
 import sys
 import threading
 import time
+import subprocess
 import traceback
 
 import gi
 
-gi.require_version("Gtk", "3.0")
-gi.require_version("Gdk", "3.0")
-gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell  # noqa: E402
+# The client path (mode != "daemon") must NOT import GTK/pygobject: it only
+# reads a pidfile and sends SIGUSR1 (~50 ms total). Pulling in Gtk here cost
+# ~90 ms on every right-click. The resident daemon imports below.
+_IS_DAEMON = len(sys.argv) > 1 and sys.argv[1] == "daemon"
+somafm = None
+if _IS_DAEMON:
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell  # noqa: E402
 
-# reuse bin/somafm as a library: favorites, sort order, player IPC, play().
-# The file has no .py extension, so spec_from_file_location returns None —
-# build the spec from an explicit SourceFileLoader instead
-_menu_dir = os.path.dirname(os.path.realpath(__file__))
-_loader = importlib.machinery.SourceFileLoader(
-    "somafm", os.path.join(_menu_dir, "somafm"))
-_spec = importlib.util.spec_from_loader(_loader.name, _loader)
-somafm = importlib.util.module_from_spec(_spec)
-_loader.exec_module(somafm)
+    # reuse bin/somafm as a library: favorites, sort order, player IPC, play().
+    # The file has no .py extension, so spec_from_file_location returns None —
+    # build the spec from an explicit SourceFileLoader instead
+    _menu_dir = os.path.dirname(os.path.realpath(__file__))
+    _loader = importlib.machinery.SourceFileLoader(
+        "somafm", os.path.join(_menu_dir, "somafm"))
+    _spec = importlib.util.spec_from_loader(_loader.name, _loader)
+    somafm = importlib.util.module_from_spec(_spec)
+    _loader.exec_module(somafm)
 
 LAUNCHER_PID = os.getppid() if not os.environ.get("SOMAFM_POPUP") else None
 # None = detached CLI spawn (`somafm menu` sets SOMAFM_POPUP): its parent
@@ -113,7 +126,7 @@ def rows_snapshot():
     """Data layer: rows in display order + player state. Pure/fast — reads
     the shared cache file and talks to the local mpv socket only. Network
     fetches happen on the background thread, never here."""
-    chans = somafm.load_channels() or []
+    chans = somafm.cached_channels()
     favs = somafm.read_favs()
     playing, paused, vol, song = somafm.player_state()
     cid, _ = somafm.read_current()
@@ -166,6 +179,12 @@ class Menu:
         self.rows_sig = None      # rebuild rows when the sort order changes
         self.win.connect("key-press-event", self.on_key)
         self.win.connect("destroy", Gtk.main_quit)
+        # GTK3 widgets are invisible until shown — win.show() alone shows
+        # only an empty 0-pixel window (the "popup never opens" bug: GTK
+        # reports mapped=True while nothing paints). Chrome is shown once
+        # here; channel rows are shown per-row in _sync so the periodic
+        # rebuilds stay explicit too.
+        self.outer.show_all()
         # diagnostics: the popup once vanished on hover with the loop still
         # alive. Log every unmap/pointer event + widget-state transition to
         # ERRLOG so a recurrence leaves ground truth, not guesses
@@ -233,7 +252,7 @@ class Menu:
 
     def on_key(self, _w, event):
         if event.keyval == Gdk.KEY_Escape:
-            Gtk.main_quit()
+            self.win.hide()   # daemon stays resident: hide, not quit
             return True
         return False
 
@@ -257,10 +276,21 @@ class Menu:
             # our spawner (waybar, or a terminal that launched us) is gone —
             # reparented to init, or we started after it already died. Never
             # outlive it: this is what keeps waybar reloads/restarts from
-            # leaving orphaned popups.
+            # leaving orphaned popups. Log it: a vanishing popup on a waybar
+            # restart once read as a "crash" — the errlog leaves the truth.
+            try:
+                with open(ERRLOG, "a") as f:
+                    f.write("%s CLOSE parent %s -> %s (spawner died)\n" % (
+                        time.strftime("%H:%M:%S"), LAUNCHER_PID, ppid))
+            except OSError:
+                pass
             if Gtk.main_level() > 0:  # else main()'s startup guard handles it
                 Gtk.main_quit()
             return False
+        # resident daemon: nothing to update while the window is hidden —
+        # the next show() kicks a sync itself, so skip the snapshot work
+        if not self.win.get_visible():
+            return True
         try:
             self._sync()
         except Exception:
@@ -318,6 +348,11 @@ class Menu:
                 box.add(title)
                 box.add(listeners)
                 box.add(song)
+                # newly built rows are invisible until shown; show_all pops
+                # the row's widgets, then the conditional song label is
+                # re-hidden for non-current stations
+                box.show_all()
+                song.set_visible(is_current)
                 self.rows.add(box)
                 self.row_by_id[c["id"]] = {"box": box, "playbtn": playbtn,
                                            "title": title,
@@ -345,7 +380,9 @@ class Menu:
         else:
             self.header.set_label("somafm · stopped")
         self.vol_label.set_label(f"vol {state['vol']}%")
-        self.win.show()  # NOT show_all: it would re-show the hidden label
+        # visibility is owned by main()'s SIGUSR1 toggle (daemon) — the
+        # per-sync show() of the old spawn-per-click flow would map the
+        # daemon's window at boot and invert the first toggle
         return True
 
 
@@ -375,23 +412,81 @@ def running_pids():
     return pids
 
 
+DAEMON_MARK = "v2"          # pidfile tag: resident daemon, SIGUSR1-toggleable
+
+
+def _spawn_daemon():
+    """Start the resident popup session-detached, wait for readiness, open."""
+    env = dict(os.environ, SOMAFM_POPUP="1")
+    script = os.path.realpath(sys.argv[0])
+    with open(ERRLOG, "a") as log:
+        subprocess.Popen(
+            [sys.executable, script, "daemon"], env=env,
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            start_new_session=True)
+    for _ in range(30):                      # ≤1.5 s boot-to-ready
+        time.sleep(0.05)
+        pid, mark = _pidfile()
+        if mark == DAEMON_MARK:
+            try:
+                os.kill(pid, signal.SIGUSR1)
+            except OSError:
+                pass
+            return True
+    return False
+
+
+def _pidfile():
+    """(pid, mark) from the pidfile; (0, "") when absent/garbage."""
+    try:
+        toks = open(PIDFILE).read().split()
+        return int(toks[0]), (toks[1] if len(toks) > 1 else "")
+    except (OSError, ValueError, IndexError):
+        return 0, ""
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "toggle"
-    if mode == "toggle":
-        pids = running_pids()
-        for pid in pids:
+
+    if mode != "daemon":
+        # client: the resident daemon opens/closes itself on SIGUSR1, so a
+        # right-click never repays the GTK import + 51-row build (measured:
+        # cache read ≈ 0 ms, gi imports ≈ 93 ms, the rest was per-click
+        # widget construction — the "cache takes a second" bug)
+        pid, mark = _pidfile()
+        alive = False
+        if pid:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        if alive and mark == DAEMON_MARK:
+            try:
+                os.kill(pid, signal.SIGUSR1)
+            except OSError:
+                pass
+            return
+        if alive:
+            # pre-daemon instance (unmarked pidfile): close it the old way
             try:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
-        if pids:
-            return  # was open: toggled closed
+        if not _spawn_daemon():
+            print("waybar-somafm-menu: daemon failed to start — see "
+                  + ERRLOG, file=sys.stderr)
+        return
+
+    # -------- resident daemon: build once, map instantly on SIGUSR1 --------
     try:
-        open(ERRLOG, "w").close()  # fresh error log per launch
+        open(ERRLOG, "w").close()  # fresh error log per daemon start
+        with open(ERRLOG, "a") as f:
+            f.write("%s BOOT pid %d\n" % (time.strftime("%H:%M:%S"), os.getpid()))
     except OSError:
         pass
     with open(PIDFILE, "w") as f:
-        f.write(str(os.getpid()))
+        f.write("%d %s\n" % (os.getpid(), DAEMON_MARK))
 
     try:
         err = open(ERRLOG, "a")  # keep OUR stderr: Gtk/Gdk warnings die with
@@ -399,20 +494,63 @@ def main():
     except OSError:
         err = None
     GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
+
     menu = Menu()
-    if LAUNCHER_PID is not None and (
-            os.getppid() != LAUNCHER_PID or os.getppid() == 1):
-        return  # spawner died during startup — sync's quit was a no-op
-    menu.win.show()  # children's visibility was set by Menu()'s first sync
+    # prebuild the 51 rows NOW while hidden (bypasses sync()'s hidden-skip):
+    # the first SIGUSR1 then maps a fully-populated window in one frame —
+    # the old flow painted an empty "loading stations…" shell and filled in
+    # on the next 500 ms tick, which is exactly the "takes a second to load"
+    # the user saw (with spawn-per-click the build happened after the paint)
+    menu._sync()
+
+    deadline = [time.time() + 60]   # never shown within 60 s of boot → exit
+    IDLE_SECS = 600                 # hidden for 10 min → exit (no zombies)
+
+    def toggle_visible(_sig=None):
+        win = menu.win
+        deadline[0] = time.time() + IDLE_SECS
+        action = "close" if win.get_visible() else "open"
+        try:
+            with open(ERRLOG, "a") as f:
+                f.write("%s SIGUSR1 %s (pid %d)\n" % (
+                    time.strftime("%H:%M:%S"), action, os.getpid()))
+        except OSError:
+            pass
+        if action == "close":
+            win.hide()
+        else:
+            win.show()
+            # rows now, not on the next 500 ms tick
+            GLib.idle_add(lambda: menu.sync() and False)
+        # True: keep the signal source installed (False would unhook it
+        # after the first SIGUSR1 — the daemon went deaf and immovable)
+        return True
+
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, toggle_visible)
+
+    def watchdog():
+        if not menu.win.get_visible() and time.time() > deadline[0]:
+            try:
+                with open(ERRLOG, "a") as f:
+                    f.write("%s WATCHDOG exit (pid %d)\n" % (
+                        time.strftime("%H:%M:%S"), os.getpid()))
+            except OSError:
+                pass
+            Gtk.main_quit()
+            return False
+        return True
+
+    GLib.timeout_add(15000, watchdog)
+
     try:
         Gtk.main()
     finally:
         try:
             # only remove the pidfile if it is still OURS — a successor
             # instance may already have replaced it
-            if open(PIDFILE).read().strip() == str(os.getpid()):
+            if open(PIDFILE).read().split()[0] == str(os.getpid()):
                 os.remove(PIDFILE)
-        except OSError:
+        except (OSError, IndexError):
             pass
 
 

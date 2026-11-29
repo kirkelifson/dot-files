@@ -13,6 +13,8 @@ PulseAudio sink-input) but no "Playing" MPRIS player also counts as playing.
 Paused players stay visible (class "paused", dimmed) so the button that
 resumes them is always present while a player exists.
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -25,6 +27,42 @@ FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}"
 POLL = 1.0  # seconds between playerctl sweeps
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
                      "waybar-media.player")
+SOMAFM_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
+                          "somafm", "mpv.pid")
+SOMAFM_NOW = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
+                          "somafm", "nowplaying")
+
+# bin/somafm as a library: its act_toggle() pauses/resumes the radio and
+# resumes the last channel from a dead player (the waybar-somafm-menu
+# pattern for loading an extension-less script)
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader(
+    "somafm", os.path.join(_SCRIPT_DIR, "somafm"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+somafm = importlib.util.module_from_spec(_spec)
+_loader.exec_module(somafm)
+
+
+def somafm_song():
+    """The radio's live icy artist - song, published by bin/somafm's watch;
+    None while the radio is not the audibly playing source."""
+    if not somafm_running():
+        return None
+    try:
+        with open(SOMAFM_NOW) as f:
+            return json.load(f).get("song") or None
+    except (OSError, ValueError):
+        return None
+
+
+def somafm_running():
+    """True while SomaFM's mpv (bin/somafm) owns playback — its stream and
+    any mpv MPRIS bus belong to the custom/somafm module, not this one."""
+    try:
+        os.kill(int(open(SOMAFM_PID).read().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def snapshot():
@@ -105,8 +143,23 @@ def render(players):
     """
     streams = audio_streams()
     playing = [p for p in players if p["status"] == "Playing"]
+    if somafm_running():
+        # the radio module owns the bar while SomaFM's mpv is alive — drop
+        # its sink stream (media.name "SomaFM: …", app "mpv") and any mpv
+        # MPRIS bus so this module never shows the same stream twice
+        streams = [(a, t) for (a, t) in streams
+                   if "mpv" not in a.lower() and "somafm" not in t.lower()]
+        players = [p for p in players
+                   if not p["name"].split(".")[0].lower().startswith("mpv")]
     mpris_bases = {p["name"].split(".")[0].lower() for p in playing}
     cands = [(p["track"], p["name"]) for p in playing]
+    if somafm_running():
+        # the radio's sink (media.name = forced station label, not the icy
+        # song) is dropped above; its live artist - song comes from the
+        # icy-title pulse instead — same treatment as other sources
+        somasong = somafm_song()
+        if somasong:
+            cands.append((somasong, "somafm"))
     for app, raw in streams:
         if app.lower() in mpris_bases:
             continue  # MPRIS already reports this app playing — trust it
@@ -118,7 +171,7 @@ def render(players):
         return {
             "text": "\uf04b %s" % track,  # Nerd Font play glyph + track
             "class": "playing",
-            "tooltip": "",
+            "tooltip": f"{track}\nclick play/pause · right-click: pause/play each source",
         }, player_name
     # Nothing audibly playing: show any paused player, dimmed, so the bar
     # keeps a button that can resume playback.
@@ -133,14 +186,24 @@ def render(players):
     return {"text": "", "class": "none", "tooltip": ""}, None
 
 
+def click_toggle(player_name):
+    """Play/pause for whatever the bar shows. The somafm "player" has no
+    MPRIS bus: route to the radio's own toggle, which pauses/resumes and —
+    from a dead player — resumes the last channel."""
+    if player_name == "somafm":
+        somafm.act_toggle()
+        return
+    subprocess.run(["playerctl", "-p", player_name, "play-pause"],
+                   capture_output=True, timeout=5)
+
+
 def toggle():
     name = ""
     try:
         name = open(STATE).read().strip()
     except OSError:
         pass
-    cmd = ["playerctl"] + (["-p", name] if name else []) + ["play-pause"]
-    subprocess.run(cmd, capture_output=True, timeout=5)
+    click_toggle(name)
 
 
 def main():

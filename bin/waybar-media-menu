@@ -1,20 +1,29 @@
 #!/usr/bin/python3
 """waybar-media-menu: popup listing MPRIS sources that are PLAYING audio.
 
-Right-click the waybar media module ("custom/media" on-click-right) to toggle.
+Right-click the waybar now-playing module ("custom/media" on-click-right)
+to toggle.
 Same layer-shell pattern as bin/waybar-calendar: gtk3 + gtk-layer-shell +
 python-gobject, all in the official repos. Rows live-update every 500 ms;
-click a row's play/pause button to toggle that source; Esc closes.
+click a row's play/pause button to toggle that source; Esc closes. The
+SomaFM radio shows as its own row (mpv has no MPRIS bus): playing, paused,
+or stopped-but-resumable — resuming assumes the last channel played.
 
 Only apps actually outputting audio are listed: an MPRIS player counts when
 its bus says Playing, or when it has an uncorked PulseAudio sink-input
 (Firefox's stale-bus bug 1710229 reports "Paused" while audio still flows).
-Paused/idle players are omitted — the bar module (waybar-media) keeps its own
-behavior.
+Paused/idle MPRIS players are omitted — the bar module (waybar-media) keeps
+its own behavior; the SomaFM row is the deliberate exception (it stays
+while a channel is resumable).
 The menu is a child of its spawner and checks getppid() every refresh: if
 waybar (or the terminal that launched it) dies, the menu closes with it, so
 stuck orphans can't outlive the session that opened them.
+Paused MPRIS players ARE listed (marked paused) — a row is how a paused
+source gets resumed; the play/pause glyph on a row reflects its live state.
 """
+import importlib.machinery
+import importlib.util
+import json
 import os
 import signal
 import subprocess
@@ -27,7 +36,16 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
+
+# reuse bin/somafm as a library (no .py extension — SourceFileLoader, the
+# waybar-somafm-menu pattern): player state, last channel, toggle/resume
+_menu_dir = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader(
+    "somafm", os.path.join(_menu_dir, "somafm"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+somafm = importlib.util.module_from_spec(_spec)
+_loader.exec_module(somafm)
 
 LAUNCHER_PID = os.getppid()  # snapshot as early as possible (see sync)
 
@@ -42,7 +60,44 @@ PRETTY = {
     "strawberry": "Strawberry", "audacious": "Audacious", "cellist": "Cellist",
     "elisa": "Elisa", "lollypop": "Lollypop", "smplayer": "SMPlayer",
     "cmus": "cmus", "ncspot": "ncspot", "jellyfin": "Jellyfin",
+    "somafm": "SomaFM",
 }
+
+
+def somafm_station_title(cid):
+    """Channel title from the shared cache file ONLY — no network on the
+    UI thread (the cache is kept fresh by the menu's own spawner scripts
+    and the somafm watch module)."""
+    if not cid:
+        return ""
+    try:
+        with open(somafm.CACHE_FILE) as f:
+            cache = json.load(f)
+        for c in cache.get("channels", []):
+            if c.get("id") == cid:
+                return c.get("title", cid)
+    except Exception:
+        pass
+    return cid
+
+
+def somafm_entry():
+    """Synthetic source row for the SomaFM radio (mpv has no MPRIS bus):
+    shown while it is playing or paused, and when stopped but a last
+    channel is known — resuming assumes that channel (somafm.act_toggle).
+    An explicit stop (which clears the channel) removes the row."""
+    playing, paused, _vol, song = somafm.player_state()
+    cid, _ = somafm.read_current()
+    if not (playing or paused or cid):
+        return None
+    if playing:
+        state = "Paused" if paused else "Playing"
+    else:
+        state = "Paused"  # stopped but resumable — same click resumes it
+    station = somafm_station_title(cid)
+    song = somafm.clean_song(song, station)
+    track = " — ".join(x for x in (station, song) if x) or "SomaFM"
+    return {"name": "somafm", "status": state, "track": track, "art": None}
 
 CSS = b"""
 window {
@@ -63,8 +118,10 @@ header {
 }
 button {
     background: transparent;
+    background-image: none;
+    box-shadow: none;
     border: none;
-    padding: 4px 10px;
+    padding: 2px 8px;
     color: #50b4b4;
 }
 button:hover {
@@ -131,14 +188,19 @@ def snapshot():
         return []
     flowing = flowing_apps()
     players = []
+    somafm_row = somafm_entry()
+    if somafm_row:
+        players.append(somafm_row)
     for line in out:
         parts = line.split("\t")
         if len(parts) != 5 or not parts[0]:
             continue
         name, status, artist, title, art = parts
-        playing = status == "Playing" or name.split(".")[0].lower() in flowing
-        if not playing:
-            continue
+        # audibly-flowing apps count as Playing even when their bus says
+        # Paused (Firefox stale-bus bug); everything else is Paused —
+        # still listed, since a row is how a paused source gets resumed
+        audible = status == "Playing" or name.split(".")[0].lower() in flowing
+        status = "Playing" if audible else "Paused"
         track = " - ".join(x for x in (artist, title) if x) or "unknown track"
         path = None
         if art.startswith("file://"):
@@ -175,6 +237,9 @@ class Menu:
         self.empty = Gtk.Label(label="no audio sources playing")
         self.outer.add(self.empty)
         self.win.add(self.outer)
+        # GTK3 widgets are invisible until shown (the somafm-menu lesson:
+        # win.show() alone maps a 0-pixel popup that paints nothing)
+        self.outer.show_all()
 
         self.win.connect("key-press-event", self.on_key)
         self.win.connect("destroy", Gtk.main_quit)
@@ -187,19 +252,15 @@ class Menu:
             return True
         return False
 
-    @staticmethod
-    def make_art(path):
-        if not path or not os.path.isfile(path):
-            return None
-        try:
-            from gi.repository import GdkPixbuf
-            return GdkPixbuf.Pixbuf.new_from_file_at_size(path, 32, 32)
-        except Exception:
-            return None
+
 
     def toggle(self, _btn, name):
-        subprocess.run(["playerctl", "-p", name, "play-pause"],
-                       capture_output=True, timeout=5)
+        if name == "somafm":
+            # pause/resume the radio; a dead player resumes its last channel
+            somafm.act_toggle()
+        else:
+            subprocess.run(["playerctl", "-p", name, "play-pause"],
+                           capture_output=True, timeout=5)
         GLib.timeout_add(250, self.sync)
         return True
 
@@ -236,16 +297,25 @@ class Menu:
             if row is None:
                 box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
                 btn = Gtk.Button(label="")
+                btn.set_relief(Gtk.ReliefStyle.NONE)
                 btn.connect("clicked", self.toggle, p["name"])
-                art = Gtk.Image()
+                btn.set_size_request(34, -1)
                 lbl = Gtk.Label()
-                lbl.set_justify(Gtk.Justification.LEFT)
-                box.add(art)
+                # fixed-width single line: every row is the same width and
+                # the popup stays compact instead of stretching to the
+                # longest title (the width-chars cap + END ellipsis); text
+                # flush left (GtkLabel's default xalign is 0.5 — short
+                # titles centered and 'shifted in')
+                lbl.set_single_line_mode(True)
+                lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                lbl.set_width_chars(58)
+                lbl.set_xalign(0.0)
                 box.add(btn)
                 box.add(lbl)
                 self.rows.add(box)
-                row = {"box": box, "art": art, "btn": btn, "lbl": lbl,
-                       "art_path": None}
+                box.show_all()  # GTK3: new rows are invisible until shown
+                row = {"box": box, "btn": btn,
+                       "lbl": lbl}
                 self.row_by_name[p["name"]] = row
             playing = p["status"] == "Playing"
             row["btn"].set_label("\uf04c" if playing else "\uf04b")
@@ -254,13 +324,6 @@ class Menu:
             row["lbl"].get_style_context().remove_class("playing")
             row["lbl"].get_style_context().add_class(
                 "playing" if playing else "paused")
-            if p["art"] != row["art_path"]:
-                row["art_path"] = p["art"]
-                pix = self.make_art(p["art"])
-                row["art"].clear()
-                if pix:
-                    row["art"].set_from_pixbuf(pix)
-                row["art"].set_visible(pix is not None)
         for name, row in list(self.row_by_name.items()):
             if name not in seen:
                 row["box"].destroy()

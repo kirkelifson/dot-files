@@ -95,7 +95,8 @@
         "format": "VOL {volume}%",
         "format-muted": "MUTE",
         "on-click": "pavucontrol",
-        // tooltip shows the active device ({desc}); cycle via right/middle
+        // tooltip shows the active device ({desc}); right = cycle output
+        // device, middle = cycle input source
         "on-click-right": "sh -c 'exec $HOME/bin/audio-dev sink next'",
         "on-click-middle": "sh -c 'exec $HOME/bin/audio-dev source next'",
         "tooltip-format": "{desc}"
@@ -151,6 +152,10 @@
         "on-click": "sh -c 'exec $HOME/bin/keepawake toggle'"
     },
 
+    // Now-playing: shows every MPRIS/flowing-audio source EXCEPT the SomaFM
+    // radio (waybar-media filters it via the mpv pid file — the somafm
+    // module's ♪, also the radio's control surface, is always on the bar).
+    // Play/pause only: the source picker lives on the VOL module
     "custom/media": {
         "exec": "sh -c 'exec $HOME/bin/waybar-media'",
         "return-type": "json",
@@ -159,6 +164,7 @@
         "escape": true,
         "hide-empty-text": true,
         "on-click": "sh -c 'exec $HOME/bin/waybar-media click'",
+        // popup pauses/plays EACH audio source individually
         "on-click-right": "sh -c 'exec $HOME/bin/waybar-media-menu toggle'"
     },
 
@@ -168,6 +174,7 @@
         "exec": "sh -c 'exec $HOME/bin/somafm watch'",
         "return-type": "json",
         "format": "{text}",
+        "max-length": 60,
         "on-click": "sh -c 'exec $HOME/bin/somafm toggle'",
         "on-click-right": "sh -c 'exec $HOME/bin/waybar-somafm-menu toggle'",
         "on-scroll-up": "sh -c 'exec $HOME/bin/somafm vol +5'",

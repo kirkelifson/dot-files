@@ -39,8 +39,9 @@ are the `exec` targets in `bin/`.
 | `waybar-net-rate` | `custom/net-rate` | Fixed-width live throughput |
 | `waybar-net-health` | `custom/net-health` | Gateway latency + packet loss quality check |
 | `waybar-bluetooth` + `waybar-bluetooth-menu` | `custom/bluetooth` | Device icons; click = connect/disconnect/scan/pair menu |
-| `waybar-media` + `waybar-media-menu` | `custom/media` | Now-playing (MPRIS, with the Firefox stale-bus workaround); stays visible paused; click = play/pause, right = source picker |
-| `somafm` + `waybar-somafm-menu` | `custom/somafm` | SomaFM radio: click play/pause, scroll volume, right = channel picker, middle = stop |
+| `waybar-media` | `custom/media` | Now-playing for every non-SomaFM source (MPRIS + flowing-audio fallback, Firefox stale-bus workaround). The somafm mpv is filtered by pid so the radio's stream never shows here; click = pause/play the shown source, right = per-source pause/play menu |
+| `waybar-media-menu` | (media module right-click) | Popup listing sources incl. SomaFM (playing/paused/stopped-but-resumable — resume assumes the last channel); click a row to pause/resume it |
+| `somafm` + `waybar-somafm-menu` | `custom/somafm` | SomaFM radio control, always on the bar: `▶ <station>` playing, `‖ <station>` paused, bare ♪ stopped (click play/pause; the now-playing module carries the artist - song). Right-click = channel picker popup, a resident daemon (first open ~0.2 s, later opens ~instant; lives ≤10 min hidden). Channel list cached durably in ~/.cache; listeners/lastPlaying refresh ~1 min from the stations API, the current song comes live off the stream |
 | `waybar-calendar` | `clock` click | Month-calendar popup |
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |
 | `keepawake` | `custom/keepawake` | ⚡/🌙 idle-inhibit toggle (screensaver + lock + DPMS); resets on logout/reboot |
@@ -53,7 +54,7 @@ Waybar configs are JSONC — validate by stripping `//` lines before
 
 | Script | What it does |
 |---|---|
-| `audio-dev` | Cycle or set the default sink/source through WirePlumber (persists across reboots); waybar VOL right/middle-click |
+| `audio-dev` | Cycle or set the default sink/source through WirePlumber (persists across reboots); waybar VOL right = output device, middle = input source |
 | `somafm` | SomaFM player CLI: `somafm toggle|stop|vol ±N|watch`, `somafm channel <id>` |
 | `cava-spectrogram` | Scrolling heat-map spectrogram (feeds from `cava` raw output); `cspec` alias |
 | `keepawake` | ⚡/🌙 idle-inhibit toggle. ⚠️ While ON the screensaver, auto-lock and DPMS-off chain are all inhibited — the machine stays unlocked indefinitely; switch it off before walking away. Resets on logout/reboot |

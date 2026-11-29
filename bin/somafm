@@ -24,18 +24,21 @@ One script, several subcommands:
 
 State:
   ~/.config/somafm/favorites          one channel id per line (persisted)
+  ~/.cache/somafm/channels.json       channel list + listeners/lastPlaying
   $XDG_RUNTIME_DIR/somafm/current     {"id": ..., "volume": N}
-  $XDG_RUNTIME_DIR/somafm/cache.json  channels.json + fetched_at timestamp
   $XDG_RUNTIME_DIR/somafm/mpv.pid     player pid
 
-Server politeness: ONE channels.json request every 3 min (listeners + last
-playing for every channel in a single response). Playback goes to the
-ice1.somafm.com mount via the channel's own pls playlist URL from the API.
-Now-playing comes from mpv's ICY media-title, not extra network polls.
+Server politeness: the channel list itself is cached durably in ~/.cache
+(channels change a few times a year); channels.json is re-fetched once a
+minute for the volatile listener/last-playing stats, and the current
+station's now-playing comes from mpv's ICY media-title (no API traffic
+for it). Playback goes to the ice1.somafm.com mount via the channel's own
+pls playlist URL from the API.
 """
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -49,17 +52,19 @@ STATE_DIR = os.environ.get("XDG_RUNTIME_DIR",
                            f"/run/user/{os.getuid()}") + "/somafm"
 SOCK = f"{STATE_DIR}/mpv.sock"
 CUR_FILE = f"{STATE_DIR}/current"
-CACHE_FILE = f"{STATE_DIR}/cache.json"
 PID_FILE = f"{STATE_DIR}/mpv.pid"
+CACHE_DIR = os.path.expanduser("~/.cache/somafm")
+CACHE_FILE = f"{CACHE_DIR}/channels.json"   # list + stats; survives reboots
+LEGACY_CACHE = f"{STATE_DIR}/cache.json"    # pre-2026-11 runtime cache
 FAV_DIR = os.path.expanduser("~/.config/somafm")
 FAV_FILE = f"{FAV_DIR}/favorites"
-REFRESH_SECS = 180           # channels.json poll interval (be nice to SomaFM)
+REFRESH_SECS = 60            # volatile stats (listeners/lastPlaying) refresh
 VOL_MAX = 100                # mpv is started with --volume-max=$VOL_MAX
 
 NOTE = "\N{MUSICAL NOTE}"    # ♪ U+266A (Noto Sans Symbols covers it)
 HEART = "\N{HEAVY BLACK HEART}"
-PLAY_GLYPH = "\N{BLACK RIGHT-POINTING TRIANGLE}"  # ▶
-PAUSE_GLYPH = "\N{DOUBLE VERTICAL LINE}"          # ‖
+PLAY_GLYPH = "\uf04b"    # Nerd Font play — same pair the media module
+PAUSE_GLYPH = "\uf04c"   # Nerd Font pause — uses (crisp, not fallback)
 
 
 # ---------------------------------------------------------------- state ----
@@ -100,15 +105,47 @@ def write_current(cid=None, volume=None):
     os.replace(tmp, CUR_FILE)
 
 
-def load_channels(force=False):
-    """Channel list from cache, refreshed at most once per REFRESH_SECS.
-    A failed fetch keeps serving the stale cache."""
+def _read_cache():
+    """Persistent cache read; migrates the old runtime-dir cache on first
+    use so a reboot no longer drops the channel list (channels change a
+    few times a year — the list is ~permanent data)."""
     try:
         with open(CACHE_FILE) as f:
-            cache = json.load(f)
-        chans, age = cache["channels"], time.time() - cache["fetched_at"]
+            return json.load(f)
+    except FileNotFoundError:
+        try:
+            with open(LEGACY_CACHE) as f:
+                legacy = json.load(f)
+        except Exception:
+            return None
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(CACHE_FILE, "w") as f:
+                json.dump(legacy, f)
+        except OSError:
+            pass
+        return legacy
     except Exception:
-        chans, age = [], None
+        return None
+
+
+def cached_channels():
+    """Channel list from the cache ONLY — for UI threads: never touches the
+    network. Empty list until a refresher populated the cache."""
+    cache = _read_cache()
+    return cache["channels"] if cache else []
+
+
+def load_channels(force=False):
+    """Cache + refresh at the REFRESH_SECS cadence (one channels.json
+    request carries the whole list: ids/titles + volatile
+    listeners/lastPlaying). A failed fetch keeps serving the stale cache.
+    UI threads should prefer cached_channels()."""
+    cache = _read_cache()
+    chans, age = [], None
+    if cache:
+        chans = cache.get("channels", [])
+        age = time.time() - cache.get("fetched_at", 0)
     if force or not chans or age is None or age >= REFRESH_SECS:
         fetched = fetch_channels()
         if fetched is not None:
@@ -135,7 +172,7 @@ def fetch_channels():
             })
         if not chans:
             return None
-        os.makedirs(STATE_DIR, exist_ok=True)
+        os.makedirs(CACHE_DIR, exist_ok=True)
         tmp = CACHE_FILE + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"fetched_at": time.time(), "channels": chans}, f)
@@ -177,8 +214,21 @@ def player_state():
     if vol is None:                       # mpv dead or never started
         return False, False, saved_vol, ""
     paused = bool(ipc(["get_property", "pause"]))
-    song = ipc(["get_property", "media-title"]) or ""
+    # media-title is force-pinned to "SomaFM: <station>" — the live
+    # artist - song rides in the icy-title metadata tag instead
+    song = (ipc(["get_property", "metadata/by-key/icy-title"])
+            or ipc(["get_property", "media-title"]) or "")
     return True, paused, int(vol), song
+
+
+def clean_song(song, title):
+    """mpv's media-title starts as our --force-media-title "SomaFM:
+    <station>" until ICY metadata arrives — drop that prefix and any echo
+    of the station, so the bar shows '▶ (station) artist - song'."""
+    song = re.sub(r"^SomaFM:\s*", "", (song or "").strip())
+    if title and song.lower() == title.strip().lower():
+        return ""
+    return song
 
 
 def quit_mpv():
@@ -285,11 +335,19 @@ def render(chans):
     favs = read_favs()
     ch = next((c for c in chans if c["id"] == cid), None)
     title = ch["title"] if ch else (cid or "")
+    song = clean_song(song, title)
     if playing and paused:
-        text, cls = f"{NOTE} {title} {PAUSE_GLYPH}", "paused"
+        text, cls = f"{PAUSE_GLYPH} {title}", "paused"
     elif playing:
-        text, cls = f"{NOTE} {title} {vol}%", "playing"
+        # the artist - song lives on the now-playing module (waybar-media
+        # reads the icy-title this script publishes); the ♪/▶/‖ module is
+        # the radio's own control surface
+        text, cls = f"{PLAY_GLYPH} {title}", "playing"
     else:
+        # always visible, even while stopped: this ♪ is the radio's control
+        # surface (station picker entry), not a now-playing duplicate — the
+        # media module filters SomaFM's own stream by pid, so the two never
+        # show the same content twice
         text, cls = NOTE, "stopped"
     tip = []
     if ch:
@@ -308,6 +366,9 @@ def render(chans):
                       "song": song, "vol": vol, "favcount": len(favs)}}
 
 
+NOW_FILE = f"{STATE_DIR}/nowplaying"     # {"song": icy title | ""} pulse
+
+
 def cmd_watch():
     os.makedirs(STATE_DIR, exist_ok=True)
 
@@ -318,15 +379,29 @@ def cmd_watch():
 
     threading.Thread(target=refresher, daemon=True).start()
     prev = None
+    prev_np = None
     while True:
+        meta = None
         try:
-            out = render(load_channels())
+            out = render(cached_channels())   # cache-only: never blocks UI
             meta = out.pop("_meta")
             sig = (out["text"], out["class"], out["tooltip"])
         except Exception as e:  # never let the module go blank or the loop die
             out = {"text": f"{NOTE} !", "class": "stopped",
                    "tooltip": f"somafm error: {e.__class__.__name__}"}
             sig = (out["text"], out["class"], out["tooltip"])
+        # publish the live icy artist - song for waybar-media: set only while
+        # the radio is the audibly playing source, cleared otherwise so the
+        # now-playing module never shows a stale/paused song as playing
+        now = {"song": (meta or {}).get("song", "")
+               if meta and meta["playing"] and not meta["paused"] else ""}
+        if now != prev_np:
+            prev_np = now
+            try:
+                with open(NOW_FILE, "w") as f:
+                    json.dump(now, f)
+            except OSError:
+                pass
         if sig != prev:
             print(json.dumps(out), flush=True)
             prev = sig
