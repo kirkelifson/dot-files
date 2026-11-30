@@ -1,14 +1,41 @@
 #!/usr/bin/python3
 """dim-inactive: dim non-focused sway windows (opacity 0.85), restore on focus.
 
-Subscribes to sway window events and re-applies per-window opacity after every
-focus/new/close/title change. Focused windows always get opacity 1.0. Run as a
-daemon from the sway config's Autostart section.
+Focused windows always get opacity 1.0. Run as a daemon from the sway
+config's Autostart section.
+
+Reads sway's event stream directly over the i3 IPC socket instead of piping
+`swaymsg -m subscribe` through stdout: at session start a burst of window
+events (browser tab restore, pre-forked foot) outran swaymsg's stdout pipe,
+sway disconnected the client when its write buffer hit 4 MiB ("Client write
+buffer too big"), and the wedged swaymsg then spun at ~100% CPU without
+emitting EOF, leaving this daemon deaf for the whole session. The socket
+read keeps up with bursts; events are debounced into one dim pass and each
+pass sends a single batched swaymsg command, touching only windows whose
+level actually changed.
 """
 import json
+import os
+import socket
+import struct
 import subprocess
+import sys
+import time
 
 DIM = "0.85"
+DEBOUNCE = 0.05  # seconds of quiet between an event burst and the dim pass
+
+MAGIC = b"i3-ipc"
+SUBSCRIBE = 2
+EVENT_BIT = 0x80000000
+WINDOW_EVENT = 0x80000003
+WORKSPACE_EVENT = 0x80000002
+MAX_RECONNECTS = 5
+STABLE_SECONDS = 60  # a connection alive this long proves the socket is healthy
+
+# Last opacity level applied per window id, so unchanged windows are not
+# re-commanded on every event.
+levels = {}
 
 
 def sway(*args):
@@ -18,6 +45,38 @@ def sway(*args):
         text=True,
         check=False,
     ).stdout
+
+
+def socket_path():
+    path = os.environ.get("SWAYSOCK")
+    if path:
+        return path
+    return subprocess.run(
+        ["swaymsg", "--get-socketpath"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def recv_exact(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("sway IPC connection closed")
+        buf += chunk
+    return bytes(buf)
+
+
+def recv_msg(sock):
+    """Read one IPC message: (type, payload-bytes)."""
+    header = recv_exact(sock, 14)
+    if header[:6] != MAGIC:
+        raise ConnectionError("bad IPC header")
+    length, mtype = struct.unpack("=II", header[6:14])
+    return mtype, recv_exact(sock, length)
+
+
+def send_msg(sock, mtype, payload=b""):
+    sock.sendall(MAGIC + struct.pack("=II", len(payload), mtype) + payload)
 
 
 def windows():
@@ -33,31 +92,79 @@ def windows():
 
 
 def dim_all():
-    # One focused node in the whole tree (None on an empty workspace).
-    focused = next((w for w in windows() if w.get("focused")), None)
+    wins = list(windows())
+    focused = next((w for w in wins if w.get("focused")), None)
     focused_id = focused["id"] if focused else None
-    for w in windows():
+    live_ids = set()
+    batch = []
+    for w in wins:
+        live_ids.add(w["id"])
         level = "1" if w["id"] == focused_id else DIM
-        sway(f"[con_id={w['id']}] opacity {level}")
+        if levels.get(w["id"]) != level:
+            batch.append(f"[con_id={w['id']}] opacity {level};")
+            levels[w["id"]] = level
+    for dead in set(levels) - live_ids:
+        del levels[dead]
+    if batch:
+        # One swaymsg spawn for the whole pass; ';' chains the commands.
+        sway(" ".join(batch))
+
+
+def listen(mark_stable=None):
+    path = socket_path()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(path)
+    send_msg(sock, SUBSCRIBE, b'["window","workspace"]')
+    _mtype, payload = recv_msg(sock)
+    reply = json.loads(payload)
+    success = reply[0].get("success") if isinstance(reply, list) else reply.get("success")
+    if not success:
+        raise ConnectionError(f"subscribe rejected: {payload!r}")
+    print(f"dim-inactive: watching {path}", file=sys.stderr, flush=True)
+
+    dim_all()
+    deadline = None
+    connected_since = time.monotonic()
+    # window::focus/new/close/title and workspace switches can all change
+    # which window should be highlighted; ignore the exact type and debounce
+    # each burst into a single dim pass.
+    while True:
+        if mark_stable and time.monotonic() - connected_since > STABLE_SECONDS:
+            # A connection that kept up for a while resets the reconnect
+            # budget: only CONSECUTIVE failures should ever exhaust it.
+            mark_stable()
+            connected_since = time.monotonic()
+        sock.settimeout(
+            None if deadline is None
+            else max(0.0, deadline - time.monotonic())
+        )
+        try:
+            mtype, _payload = recv_msg(sock)
+        except socket.timeout:
+            deadline = None
+            dim_all()
+        else:
+            if mtype in (WINDOW_EVENT, WORKSPACE_EVENT):
+                deadline = time.monotonic() + DEBOUNCE
 
 
 def main():
-    dim_all()
-    proc = subprocess.Popen(
-        ["swaymsg", "-m", "-t", "subscribe", "--",
-         '["window","workspace"]'],
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    for line in proc.stdout:
+    failures = 0
+
+    def mark_stable():
+        nonlocal failures
+        failures = 0
+
+    while failures < MAX_RECONNECTS:
         try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        # window::focus/new/close and workspace switches can all change which
-        # window should be highlighted; re-dim on any of them.
-        if event.get("change") or event.get("type"):
-            dim_all()
+            listen(mark_stable)
+        except Exception as exc:
+            failures += 1
+            print(
+                f"dim-inactive: reconnecting after: {exc}", file=sys.stderr, flush=True
+            )
+            time.sleep(2)
+    print("dim-inactive: giving up after repeated failures", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
