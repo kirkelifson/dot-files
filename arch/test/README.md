@@ -9,6 +9,11 @@ download gigabytes. Every script checks `$CI` and refuses; CI (see
 `check-configs.py` (schema sanity), bash syntax, package availability, and a
 CVE report against the security-tracker feed.
 
+## Desktop smoke tests (no VM)
+
+On the Arch desktop, run `python3 arch/test/test_sway_pin.py` to check pinning
+against a separate headless Sway/foot session. It does not touch the live desktop.
+
 ## One-time setup
 
 - `brew install qemu tesseract` (macOS)

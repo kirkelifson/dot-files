@@ -11,6 +11,10 @@ set $term foot
 set $browser firefox
 
 font pango:monospace 12
+set $tile_border 2
+set $float_border 12
+default_border pixel $tile_border
+default_floating_border pixel $float_border
 input type:keyboard {
     repeat_delay 300
     repeat_rate 50
@@ -196,12 +200,22 @@ bindsym $mod+Shift+minus move scratchpad
 # Show / cycle through scratchpad windows
 bindsym $mod+minus scratchpad show
 
+######## Pin the original window ########
+# Float at its current frame and stick to every workspace on this output.
+# Press again to unpin without closing it. Mod+Space returns it to tiling.
+bindsym $mod+Shift+p exec ~/bin/sway-pin --border-width $float_border
+
+######## Mouse: move/resize floating views ########
+# Left-drag a border, or Mod+right-drag anywhere inside to resize.
+# Mod+left-drag moves the window.
 floating_modifier $mod
 
 ######## Terminal font: cycle JetBrainsMono <-> Iosevka (new windows) ########
 bindsym $mod+o exec ~/bin/foot-font cycle
 
 ######## Float / fullscreen / close / exit ########
+# Sway's floating border default only applies to windows born floating.
+bindsym $mod+space floating toggle; [con_id=__focused__ floating] border pixel $float_border; [con_id=__focused__ tiling] border pixel $tile_border
 bindsym $mod+f fullscreen toggle
 # close window: $mod+q (Mod+Shift+c kept as alias; i3 muscle memory)
 bindsym $mod+q kill
@@ -233,7 +247,14 @@ bindsym $mod+w exec ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
 # Float dialog-ish windows
+for_window [app_id="pavucontrol"] floating enable, border pixel $float_border
+for_window [app_id="nm-connection-editor"] floating enable, border pixel $float_border
+for_window [title="Picture-in-Picture"] floating enable, border pixel $float_border, sticky enable
+for_window [window_role="pop-up"] floating enable, border pixel $float_border
+for_window [window_role="dialog"] floating enable, border pixel $float_border
+for_window [window_type="dialog"] floating enable, border pixel $float_border
 # launcher: centered floating picker window
+for_window [app_id="launcher"] floating enable, border pixel $float_border, resize set width 1200 px height 700 px, move position center
 # Steam Big Picture (Moonlight "Steam" tile): open on its own workspace so it
 # never buries the desktop — BPM maps as a fullscreen view on the CURRENT
 # workspace and reads as "the desktop closed", though it never actually exits.

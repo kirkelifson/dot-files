@@ -103,6 +103,9 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+q` (or `$mod+Shift+c`) | close window |
 | `$mod+Shift+q` | swaynag confirmation → exit sway |
 | `$mod+Shift+l` | lock now (fish replaces lock view; real lock on first input) |
+| `$mod+Shift+p` | toggle pinning the focused window at its current position/size across workspaces on its monitor; unpin leaves it floating (`$mod+Space` to tile again) |
+| Left-drag the border of a floating window | resize by the edge or corner; floating borders are 12 px wide |
+| Mod + left-drag / right-drag inside a floating window | move / resize without aiming for the border |
 
 ### Screenshots & media
 
