@@ -26,10 +26,13 @@ import time
 FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}"
 POLL = 1.0  # seconds between playerctl sweeps
 
-# Widget plumbing some pages keep resident — e.g. a LiveChat widget's
-# notification channel, which sits uncorked at full volume under its own
-# marketing media.name — is never a track: drop it wherever it came from.
-NOISE_RE = re.compile(r"contact us via livechat", re.I)
+# Noise that never deserves the bar — dropped wherever the MPRIS bus or a
+# PulseAudio stream surfaces it: a LiveChat widget's notification channel
+# (uncorked at full volume under its own marketing media.name) and Synology
+# DSM's release-notes popup, whose promo video autoplays and reaches MPRIS
+# as a browser tab titled "Release notes for DSM ...". A NAS admin page or
+# widget is not music. bin/waybar-media-menu prunes the same list.
+NOISE_RE = re.compile(r"contact us via livechat|release notes for dsm", re.I)
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
                      "waybar-media.player")
 SOMAFM_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
@@ -147,6 +150,9 @@ def render(players):
     so with "hide-empty-text" the module leaves the bar then.
     """
     streams = audio_streams()
+    # web-page/widget noise is never a track however the bus reports it —
+    # drop it before the playing OR paused branch can surface it
+    players = [p for p in players if not NOISE_RE.search(p["track"])]
     playing = [p for p in players if p["status"] == "Playing"]
     if somafm_running():
         # the radio module owns the bar while SomaFM's mpv is alive — drop

@@ -52,6 +52,11 @@ LAUNCHER_PID = os.getppid()  # snapshot as early as possible (see sync)
 PIDFILE = "/tmp/waybar-media-menu.pid"
 ERRLOG = "/tmp/waybar-media-menu.err"
 FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}"
+# Same noise list as bin/waybar-media: web pages/widgets kept resident by a
+# browser — e.g. Synology DSM's release-notes popup, whose promo video
+# autoplays and reaches MPRIS as a tab titled "Release notes for DSM ..." —
+# are never audio sources.
+NOISE_RE = re.compile(r"contact us via livechat|release notes for dsm", re.I)
 REFRESH_MS = 500
 
 PRETTY = {
@@ -202,6 +207,8 @@ def snapshot():
         audible = status == "Playing" or name.split(".")[0].lower() in flowing
         status = "Playing" if audible else "Paused"
         track = " - ".join(x for x in (artist, title) if x) or "unknown track"
+        if NOISE_RE.search(track):
+            continue  # web-page noise (e.g. DSM release notes) is not music
         path = None
         if art.startswith("file://"):
             path = urllib.parse.unquote(art[len("file://"):])
