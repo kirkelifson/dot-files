@@ -39,6 +39,12 @@
   "custom_commands": [
     "echo '[post-install] Stage 1 complete - run /root/post-install.sh after reboot'"
   ],
+  "disk_encryption": {
+    "encryption_type": "luks2",
+    "partitions": [
+      "22222222-2222-4222-8222-222222222222"
+    ]
+  },
   "disk_config": {
     "config_type": "default_layout",
     "device_modifications": [
