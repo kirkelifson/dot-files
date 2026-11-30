@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# tmux-status-health — status-bar segment for things that are WRONG: dead
+# panes in this session (an agent/workspace process died) and failed systemd
+# units (system + user scope). Emits nothing when everything is healthy, so
+# the segment disappears by itself until something needs attention.
+# Usage: tmux-status-health <session-name>
+#
+# The status bar re-parses #[...] style tokens in #() output (see
+# bin/tmux-git-status), so colors are emitted as tmux tokens, not ANSI.
+# CPU/mem/disk-style stats stay in the user's waybar, not here.
+
+sess=""
+[ -n "$1" ] && sess="=$1" # exact-match target, never a prefix match
+
+dead=0
+if [ -n "$sess" ]; then
+  dead="$(tmux list-panes -t "$sess" -F '#{pane_dead}' 2>/dev/null | grep -c '^1$')"
+fi
+
+sys_failed="$(systemctl --failed --no-legend 2>/dev/null | grep -c .)"
+user_failed="$(systemctl --user --failed --no-legend 2>/dev/null | grep -c .)"
+failed=$((sys_failed + user_failed))
+
+out=""
+[ "$dead" -gt 0 ] &&
+  out+="#[fg=red,bold]! ${dead} dead pane$( [ "$dead" -eq 1 ] || printf s ) "
+[ "$failed" -gt 0 ] &&
+  out+="#[fg=red,bold]! ${failed} failed unit$( [ "$failed" -eq 1 ] || printf s )"
+[ -n "$out" ] && printf '%s#[default]' "$out"
