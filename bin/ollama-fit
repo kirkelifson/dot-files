@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""ollama-fit — set each installed Ollama model to the largest context that fits.
+
+Measures per-model VRAM cost EMPIRICALLY on this machine: loads each model via
+the native API at two context sizes, reads VRAM from sysfs, and solves a line
+through the two points (model KV cache + compute buffers both scale ~linearly
+with context). The reported / applied context is the largest power-of-two-style
+rung that fits total VRAM minus desktop baseline and a safety reserve — capped
+at the model's own window. Loop architectures (inkling2_loop etc.) therefore
+need no special-casing: they are just measured.
+
+Usage:
+  ollama-fit                      # report fitted ctx for every installed model
+  ollama-fit bonsai-2:9b lfm3     # report selected models only
+  ollama-fit --json               # machine-readable
+  ollama-fit --apply              # bake num_ctx into each tag (ollama create,
+                                  #   same tag, idempotent) + update the repo's
+                                  #   pi/opencode model context fields
+  ollama-fit --apply --skip-create --skip-config   # do one side only
+  ollama-fit --override 'gemma3:4b-it-qat=16384'    # manual ctx, wins for apply
+
+Per-model/per-machine overrides also load from
+~/.config/ollama-fit/overrides.json:  {"model[:tag]": {"ctx": N, "output": N}}
+Nothing here needs sudo. To change the SERVER-default context (re-run after
+changing OLLAMA_KV_CACHE_TYPE to re-measure at the new KV size):
+
+    sudo systemctl edit --full ... (no) -> drop-in:
+  sudo mkdir -p /etc/systemd/system/ollama.service.d
+  printf '[Service]\nEnvironment=OLLAMA_KV_CACHE_TYPE=q8_0\n' | sudo tee /etc/systemd/system/ollama.service.d/kv.conf
+  sudo systemctl daemon-reload && sudo systemctl restart ollama
+
+Model-parameter num_ctx (what --apply bakes) overrides that server default;
+explicit API options override both.
+"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+LADDER = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
+          131072, 262144, 524288, 1048576]
+PROBE_LO = 2048
+
+
+def api(path, payload=None, retries=2, retry_wait=5):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(HOST + path, data=data,
+                                 headers={"Content-Type": "application/json"})
+    attempt = 0
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=600 if payload else 30) as r:
+                return json.loads(r.read() or b"{}")
+        except (urllib.error.HTTPError, TimeoutError, socket.timeout) as e:
+            body = ""
+            if isinstance(e, urllib.error.HTTPError):
+                code = e.code
+                try:
+                    body = e.read().decode(errors="replace")[:300]
+                except Exception:
+                    pass
+            else:
+                code = 599
+                body = f"{type(e).__name__}: {e}"
+            attempt += 1
+            if attempt > retries:
+                raise RuntimeError(f"{path} -> HTTP {code}: {body}") from e
+            time.sleep(retry_wait * attempt)
+
+
+def vram_sysfs():
+    """(total, used) bytes across all render/drm cards; None if no sensors."""
+    base = "/sys/class/drm"
+    tot = used = 0
+    found = False
+    for card in os.listdir(base):
+        p_t = f"{base}/{card}/device/mem_info_vram_total"
+        p_u = f"{base}/{card}/device/mem_info_vram_used"
+        if os.path.exists(p_t) and os.path.exists(p_u):
+            found = True
+            tot = max(tot, int(open(p_t).read()))
+            used = max(used, int(open(p_u).read()))
+    return (tot, used) if found else (None, None)
+
+
+def vram_fallback():
+    try:
+        out = subprocess.run(["rocm-smi", "--showmeminfo", "vram", "--json"],
+                             capture_output=True, text=True, timeout=20).stdout
+        d = json.loads(out)
+        tot = max(int(v) for k, v in d.items() if k.endswith("vram_total"))
+        used = max(int(v) for k, v in d.items() if k.endswith("vram_used"))
+        return tot, used
+    except Exception:
+        return None, None
+
+
+def vram():
+    t, u = vram_sysfs()
+    if t is None:
+        t, u = vram_fallback()
+    return t, u
+
+
+def human(n):
+    n = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return f"{n:.2f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+
+
+def unloads():
+    for row in api("/api/ps").get("models", []):
+        api("/api/generate", {"model": row["name"], "keep_alive": 0})
+
+
+def try_load(model, ctx, settle=1.5):
+    """Returns VRAM-used on a successful load, None on failure (OOM etc.)."""
+    try:
+        api("/api/generate", {"model": model,
+                              "prompt": "ping",
+                              "stream": False,
+                              "keep_alive": "10m",
+                              "options": {"num_ctx": ctx, "num_predict": 1, "num_thread": 8}},
+            retries=0)
+    except (RuntimeError, urllib.error.URLError, TimeoutError, socket.timeout):
+        unloads()
+        return None
+    time.sleep(settle)
+    return vram()[1]
+
+
+def fit_model(model, args, tot, baseline, window):
+    lo_used = try_load(model, args.probe_lo)
+    if lo_used is None:
+        return {"model": model, "window": window,
+                "per_token_bytes": 0, "base_bytes": 0, "weights": 0,
+                "fit_ctx": 0, "error": "model does not load even at probe_lo "
+                                       f"{args.probe_lo} — too big for this machine or broken"}
+    hi = min(args.probe_hi, window)
+    hi_used = None
+    while hi >= 2 * args.probe_lo:
+        hi_used = try_load(model, hi)
+        if hi_used is not None:
+            break
+        hi //= 2
+    if hi_used is not None and hi_used <= lo_used:
+        # Negative/flat slope: llama.cpp releases and re-trims VRAM lazily, so
+        # the pair can be noise (seen on looped archs). Re-measure once with
+        # a longer settle; if still flat, fall back to metadata KV below.
+        unloads()
+        time.sleep(2)
+        lo_used = try_load(model, args.probe_lo, settle=4.0)
+        hi_used = try_load(model, hi, settle=4.0)
+    if hi_used is None or hi <= args.probe_lo or hi_used <= lo_used:
+        # No trustworthy pair: infer KV size from the model's own GGUF
+        # metadata (2 * layers * kv_heads * head_dim * 2 bytes at f16) and pin
+        # the intercept to the measured low point. Loop archs may differ from
+        # this slope — the result leans conservative rather than overfit.
+        slope = kv_slope_from_metadata(model, args)
+        a = lo_used - slope * args.probe_lo
+        hi_known = None
+        method = "metadata-slope"
+    else:
+        slope = (hi_used - lo_used) / float(hi - args.probe_lo)
+        a = lo_used - slope * args.probe_lo
+        hi_known = hi
+        method = "measured"
+    budget = tot - baseline - args.reserve_mib * 1024 * 1024
+    raw = (budget - a) / slope if slope > 0 else 0
+    if args.kv == "q8_0":
+        slope /= 2.0
+        raw = (budget - a) / slope if slope > 0 and a else 0
+        method += "+q8_0"
+    fit = run_ladder(int(raw), window)
+    detail = {"model": model, "window": window,
+              "weights": cumulative_weight_size(model),
+              "base_bytes": a, "per_token_bytes": slope,
+              "fit_ctx_raw": int(raw), "fit_ctx": fit, "method": method,
+              "at_min_ctx_bytes": lo_used,
+              "probe_lo": args.probe_lo, "probe_hi": hi_known or args.probe_lo}
+    unloads()
+    return detail
+
+
+def kv_slope_from_metadata(model, args):
+    """Bytes per context token estimated from GGUF metadata via ollama show -v."""
+    out = subprocess.run(["ollama", "show", model, "-v"],
+                         capture_output=True, text=True).stdout
+    vals = {}
+    for line in out.splitlines():
+        if ":" in line:
+            k, _, v = line.partition(":")
+            k = k.strip()
+            if k.split(".")[-1] in ("block_count", "head_count_kv", "key_length"):
+                try:
+                    vals[k.split(".")[-1]] = int(v.strip().split()[0])
+                except (ValueError, IndexError):
+                    pass
+    if {"block_count", "head_count_kv", "key_length"} <= vals.keys():
+        per_tok = 2 * vals["block_count"] * vals["head_count_kv"] * vals["key_length"] * 2
+        return max(float(per_tok), 1)
+    # last resort: 10% of the model blob size per token window (very rough)
+    return max(cumulative_weight_size(model) * 0.10, 1.0)
+
+
+def model_window(model):
+    out = subprocess.run(["ollama", "show", model], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if "context length" in line:
+            return int(line.split()[-1])
+    return 4096
+
+
+def installed():
+    return [m["name"] for m in api("/api/tags").get("models", [])]
+
+
+def cumulative_weight_size(model):
+    """Blob size of the model as ollama list reports it (GiB-ish)."""
+    try:
+        rows = api("/api/tags").get("models", [])
+        for row in rows:
+            if row["name"] == model:
+                return row.get("size", 0)
+    except Exception:
+        pass
+    return 0
+
+
+def load_overrides(path):
+    if path and os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return {}
+
+
+def parse_cli_overrides(pairs):
+    res = {}
+    for p in pairs or []:
+        name, _, v = p.partition("=")
+        res[name.strip()] = int(v)
+    return res
+
+
+def run_ladder(fit, window):
+    rungs = [r for r in LADDER if r <= fit and r <= window]
+    return max(rungs) if rungs else 512
+
+
+def update_repo_configs(name, fit, args):
+    """Update pi models.json + opencode.json ollama entries (repo-relative)."""
+    out = {}
+    repo_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    output = max(2048, min(fit // 4, 32768))
+    pi_path = os.path.join(repo_root, ".pi/agent/models.json")
+    if os.path.exists(pi_path):
+        with open(pi_path) as f:
+            cfg = json.load(f)
+        for m in cfg.get("providers", {}).get("ollama", {}).get("models", []):
+            if m.get("id") == name:
+                m["contextWindow"] = fit
+                m["maxTokens"] = output
+                out["pi"] = "updated"
+        with open(pi_path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+    oc_path = os.path.join(repo_root, ".config/opencode/opencode.json")
+    if os.path.exists(oc_path):
+        with open(oc_path) as f:
+            cfg = json.load(f)
+        models = cfg.get("provider", {}).get("ollama", {}).get("models", {})
+        for key, m in models.items():
+            if key == name:
+                m["limit"] = {"context": fit, "output": output}
+                out["opencode"] = "updated"
+            cfg["provider"]["ollama"]["models"][key] = m
+        with open(oc_path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+    return out
+
+
+def create_baked(model, fit):
+    """Re-create the same tag with PARAMETER num_ctx baked in (idempotent)."""
+    modelfile = f"FROM {model}\nPARAMETER num_ctx {fit}\n"
+    mf = "/tmp/ollama-fit.Modelfile"
+    with open(mf, "w") as f:
+        f.write(modelfile)
+    r = subprocess.run(["ollama", "create", model, "-f", mf],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return f"FAIL: {r.stderr.strip()[:200]}"
+    return "created"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("models", nargs="*", help="models to fit (default: all installed)")
+    p.add_argument("--reserve-mib", type=int, default=1024,
+                   help="headroom kept free on top of measured use (default 1024)")
+    p.add_argument("--probe-lo", type=int, default=PROBE_LO)
+    p.add_argument("--probe-hi", type=int, default=65536)
+    p.add_argument("--kv", choices=["f16", "q8_0"], default="f16",
+                   help="assumed KV cache type; q8_0 halves the per-token cost")
+    p.add_argument("--smoke", action="store_true",
+                   help="verify the fitted size actually loads after fitting")
+    p.add_argument("--apply", action="store_true",
+                   help="bake num_ctx into each tag and update pi/opencode configs")
+    p.add_argument("--skip-create", action="store_true")
+    p.add_argument("--skip-config", action="store_true")
+    p.add_argument("--no-measure", action="store_true",
+                   help="apply overrides without measuring (for when VRAM is busy/"
+                        "leaked); every model to apply must be given a --override")
+    p.add_argument("--override", action="append", metavar="TARGET=CTX",
+                   help="force a context for a model (repeatable)")
+    p.add_argument("--overrides-file",
+                   default=os.path.expanduser("~/.config/ollama-fit/overrides.json"))
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args()
+
+    tot, used = vram()
+    if tot is None:
+        sys.exit("ollama-fit: no VRAM sensor found (sysfs or rocm-smi)")
+    unloads()
+    time.sleep(1)
+    _, baseline = vram()
+
+    models = args.models or installed()
+    if not models:
+        sys.exit("ollama-fit: no models installed")
+    cli_o = parse_cli_overrides(args.override)
+    file_o = load_overrides(args.overrides_file)
+    results = []
+    for m in models:
+        window = model_window(m)
+        ov = None
+        if isinstance(cli_o.get(m), int):
+            ov = cli_o[m]
+        elif file_o.get(m) is not None:
+            ov = file_o.get(m, {}).get("ctx") if isinstance(file_o.get(m), dict) else file_o.get(m)
+        forced = None
+        if isinstance(ov, int):
+            forced = min(ov, window)
+        if args.no_measure:
+            if not forced:
+                print(f"[skip] {m}: --no-measure needs an explicit --override")
+                continue
+            results.append({"model": m, "window": window, "weights": cumulative_weight_size(m),
+                            "per_token_bytes": 0, "base_bytes": 0,
+                            "fit_ctx_raw": forced, "fit_ctx": forced,
+                            "method": "override", "override": True})
+            continue
+        d = fit_model(m, args, tot, baseline, window)
+        if forced is not None:
+            d["fit_ctx_raw"] = d["fit_ctx"] = forced
+            d["override"] = True
+        results.append(d)
+
+    if not args.json:
+        print(f"VRAM total {human(tot)}, other baseline {human(baseline)}, reserve {args.reserve_mib} MiB, KV type {args.kv}")
+        print(f"{'MODEL':<32} {'WINDOW':>9} {'GiB/token':>10} {'FIT ctx':>9}  METHOD")
+        for r in results:
+            note = "  (override)" if r.get("override") else ""
+            print(f"{r['model']:<32} {r['window']:>9} {r['per_token_bytes'] / 1048576:>10.3f} {r['fit_ctx']:>9}  {r.get('method', r.get('error', ''))}{note}")
+    else:
+        print(json.dumps({"vram_total": tot, "baseline": baseline,
+                          "reserve_mib": args.reserve_mib, "kv": args.kv,
+                          "results": results}, indent=1))
+
+    if args.apply:
+        if args.kv == "q8_0":
+            print("NOTE: --kv q8_0 numbers only hold once the server actually runs with "
+                  "OLLAMA_KV_CACHE_TYPE=q8_0 (see the drop-in snippet in the file header).")
+        for r in results:
+            if not r.get("fit_ctx"):
+                print(f"[skip] {r['model']}: {r.get('error', 'no fit')}")
+                continue
+            if not args.skip_create:
+                status = create_baked(r["model"], r["fit_ctx"])
+                print(f"[create] {r['model']}: num_ctx {r['fit_ctx']} " + status)
+            if not args.skip_config:
+                upd = update_repo_configs(r["model"], r["fit_ctx"], args)
+                for k, v in upd.items():
+                    print(f"[config] {r['model']}: {k} {v}")
+            if args.smoke:
+                got = try_load(r["model"], r["fit_ctx"], settle=2.0)
+                _, used_now = (None, vram()[1])
+                ok = got is not None and used_now <= tot
+                print(f"[smoke] {r['model']}: load at {r['fit_ctx']} -> "
+                      + (f"ok, {human(used_now)} used" if ok else "FAILED"))
+                unloads()
+
+
+if __name__ == "__main__":
+    main()

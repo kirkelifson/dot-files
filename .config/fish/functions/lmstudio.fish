@@ -14,8 +14,8 @@ function lmstudio --description "Show or retarget the LM Studio endpoint used by
     set -l pi_cfg ~/.pi/agent/models.json
 
     if test (count $argv) -eq 0
-        printf '%-10s %s\n' opencode (sed -n 's/.*"baseURL": "\([^"]*\)".*/\1/p' $opencode_cfg 2>/dev/null | head -1)
-        printf '%-10s %s\n' pi (sed -n 's/.*"baseUrl": "\([^"]*\)".*/\1/p' $pi_cfg 2>/dev/null | head -1)
+        printf '%-10s %s\n' opencode (sed -n '/"lmstudio"/,$ s/.*"base[Uu][Rr][Ll]": "\([^"]*\)".*/\1/p' $opencode_cfg 2>/dev/null | head -1)
+        printf '%-10s %s\n' pi (sed -n '/"lmstudio"/,$ s/.*"base[Uu][Rr][Ll]": "\([^"]*\)".*/\1/p' $pi_cfg 2>/dev/null | head -1)
         printf '%-10s %s\n' hermes (hermes config get providers.lmstudio.base_url 2>/dev/null)
         echo
         __lmstudio_probe (hermes config get providers.lmstudio.base_url 2>/dev/null)
@@ -25,7 +25,7 @@ function lmstudio --description "Show or retarget the LM Studio endpoint used by
     set -l new_url $argv[1]
     # Rewrite both dot-files configs in place (cat > follows the symlink into the repo).
     for file in $opencode_cfg $pi_cfg
-        sed "s|\"baseURL\": \"[^\"]*\"|\"baseURL\": \"$new_url\"|; s|\"baseUrl\": \"[^\"]*\"|\"baseUrl\": \"$new_url\"|" $file > $file.tmp
+        sed "/\"lmstudio\"/,\$ s|\"baseURL\": \"[^\"]*\"|\"baseURL\": \"$new_url\"|; /\"lmstudio\"/,\$ s|\"baseUrl\": \"[^\"]*\"|\"baseUrl\": \"$new_url\"|" $file > $file.tmp
         and cat $file.tmp > $file
         and rm -f $file.tmp
         or begin
