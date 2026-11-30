@@ -25,6 +25,11 @@ import time
 
 FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}"
 POLL = 1.0  # seconds between playerctl sweeps
+
+# Widget plumbing some pages keep resident — e.g. a LiveChat widget's
+# notification channel, which sits uncorked at full volume under its own
+# marketing media.name — is never a track: drop it wherever it came from.
+NOISE_RE = re.compile(r"contact us via livechat", re.I)
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
                      "waybar-media.player")
 SOMAFM_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
@@ -114,7 +119,7 @@ def audio_streams():
             title = line.partition("= ")[2].strip().strip('"')
     if corked is False and app:
         streams.append((app, title))
-    return streams
+    return [(a, t) for (a, t) in streams if not NOISE_RE.search(t or "")]
 
 
 def clean_tab_title(raw):
