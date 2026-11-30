@@ -795,4 +795,16 @@ sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" \
   || warn "could not set gsettings dark theme (portal/gtk-theme)"
 pacman -S --needed --noconfirm --asdeps - < <(grep -v '^#' packages/pacman.txt | grep -v '^$') >/dev/null 2>&1 || true
 
+step "Local LLM: ollama + ROCm backend (+ suggested model pulls)"
+# packages/pacman.txt installs the plain ollama build; this full-AMD kit adds
+# the ROCm ggml backend (hipblas + rocm lib only — same binary, same unit).
+pacman -S --needed --noconfirm ollama-rocm \
+  || warn "ollama-rocm not installed — GPU inference unavailable (CPU fallback still works)"
+systemctl enable --now ollama.service \
+  || warn "ollama.service not enabled — run: sudo systemctl enable --now ollama.service"
+# Model pulls are multi-GB and machine-dependent: recommend the set pinned in
+# the repo-tracked pi config instead of pulling. Keeps pi/opencode defaults
+# flowing from GitHub — no second list to maintain.
+echo "  Recommended model pulls: pinned in dot-files/.pi/agent/models.json -> providers.ollama.models"
+
 step "Done. Next: reboot, then run ~/dot-files/arch/verify-install.sh (as your user, no sudo needed for most checks)."
