@@ -92,7 +92,7 @@ tai --force myproj        # duplicate session even if one exists
 tai -H pi myproj          # pick the leading harness (default hermes)
 ```
 
-Edit the projects root and default harness at the top of `bin/tai` (`TAI_PROJECTS_DIR`, `TAI_HARNESS`). An uninstalled harness degrades to a plain shell in its panes.
+Edit the projects root and default harness at the top of `bin/tai` (`TAI_PROJECTS_DIR`, `TAI_HARNESS`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
 
 ---
 

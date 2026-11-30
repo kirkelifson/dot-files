@@ -100,7 +100,6 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+q` (or `$mod+Shift+c`) | close window |
 | `$mod+Shift+q` | swaynag confirmation → exit sway |
 | `$mod+Shift+l` | lock now (fish replaces lock view; real lock on first input) |
-| Mod held + left-drag / right-drag | move / resize a floating window |
 
 ### Screenshots & media
 
@@ -123,8 +122,8 @@ the prefix through to a nested tmux (or a CLI like Claude Code).
 | Keys | Action |
 |---|---|
 | `C-a r` | reload tmux config |
-| `C-a \|` | split pane left/right |
-| `C-a _` | split pane top/bottom |
+| `C-a \|` | duplicate focused pane left/right (same command + cwd) |
+| `C-a _` | duplicate focused pane top/bottom (same command + cwd) |
 | `C-a c` | new window (in current directory) |
 | `C-a h j k l` | move focus left / down / up / right |
 | `C-a H J K L` | resize pane 5 cells (repeatable) |

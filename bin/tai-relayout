@@ -7,7 +7,8 @@
 # against live geometry and retries, because a resize storm can tear reads and
 # leave a half-applied pass. Skips any window that doesn't look like a tai
 # `agents` layout (identified positionally: one full-width pane along the
-# bottom), so other windows are never touched.
+# bottom, plus exactly the canonical five panes), so other windows are
+# never touched — a manual split inside the agents window must survive.
 #
 # Layout ratios must match bin/tai's create_session:
 #   agent column  70% wide, agent 1 = 45% of the column height
@@ -69,6 +70,10 @@ main() {
   [ -n "$win" ] || return 0
   # Only ever touch windows tai created.
   [ "$(tmux display-message -p -t "$win" '#{window_name}' 2>/dev/null)" = agents ] || return 0
+
+  # Manual splits (tai-dup-split or otherwise) change the pane count: relayout
+  # would re-cut them out of existence on the next window resize.
+  [ "$(tmux list-panes -t "$win" 2>/dev/null | grep -c .)" -eq 5 ] || return 0
 
   # Serialize: a resize storm fires the hook repeatedly; overlapping runs read
   # each other's half-finished geometry and wreck the layout.

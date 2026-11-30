@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# tai-dup-split — split the focused pane into a duplicate of itself.
+#
+# Used by `bind |` and `bind _` in ~/.tmux.conf. The new pane runs the same
+# start command as the pane it splits from — a tai agent pane relaunches its
+# harness, the monitor relaunches tai-monitor, a plain shell pane gets a
+# plain shell — and always starts in the source pane's current working
+# directory. A pane with no start command falls back to the default shell.
+#
+#   tai-dup-split -h    split side-by-side (like `|`)
+#   tai-dup-split -v    split stacked (like `_`)
+
+set -euo pipefail
+die() { echo "tai-dup-split: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h) axis=(-h) ;;
+  -v) axis=(-v) ;;
+  *) die "usage: tai-dup-split -h | -v" ;;
+esac
+
+[ -n "${TMUX:-}" ] || die "not inside tmux"
+
+dir="$(tmux display-message -p '#{pane_current_path}')"
+qcmd="$(tmux display-message -p '#{pane_start_command}')"
+
+# tmux formats wrap pane_start_command in double quotes when the command
+# needs shell quoting (cmd_quote). Undo that ONE layer, else a multi-word
+# command ("sleep 300") becomes a shell word "sleep 300" and the duplicate
+# pane exits instantly with command-not-found. Commands needing no quoting
+# come back bare and pass through unchanged.
+cmd="$qcmd"
+if [ "${cmd#\"}" != "$cmd" ] && [ "${cmd%\"}" != "$cmd" ]; then
+  cmd="${cmd#\"}"
+  cmd="${cmd%\"}"
+  cmd="${cmd//\\\"/\"}"
+  cmd="${cmd//\\\\/\\}"
+fi
+
+# Pass the command only when there is one: an empty command argument to
+# split-window spawns a pane that dies instantly instead of the shell.
+if [ -n "$cmd" ]; then
+  tmux split-window "${axis[@]}" -c "$dir" "$cmd"
+else
+  tmux split-window "${axis[@]}" -c "$dir"
+fi

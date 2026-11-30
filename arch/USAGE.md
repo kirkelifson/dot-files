@@ -99,6 +99,7 @@ Prefix `C-a`; the tmux-side bindings are in
 | `tai` | Standalone project-centric agentic tmux sessions (per-harness named) |
 | `tai-monitor` | Lazygit monitor pane for `tai` sessions |
 | `tai-relayout` | Re-applies `tai` window proportions after resize (window-resized hook) |
+| `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 
 ## Shell (fish)
 
