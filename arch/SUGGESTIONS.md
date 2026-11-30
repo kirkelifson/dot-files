@@ -14,6 +14,11 @@ each item notes where it would live.
    Related: decide whether the hermes dashboard should be LAN-wide at all —
    plain HTTP on 0.0.0.0 also disables browser secure-context features; a
    loopback bind + SSH tunnel is the safer default.
+   Verified on the machine: nftables and iptables are already installed
+   (deps of podman and iproute2, not new kit packages), nftables.service
+   is disabled, and /etc/nftables.conf is the untouched Arch example — it
+   allows only port 22, so switching it on as-is would lock out the real
+   8631 listener. The kit should rewrite that conf and enable the unit.
 
 2. **Pin every unversioned fetch in post-install.** Unversioned URLs run
    unreviewed future content into a root context on every fresh install;
@@ -62,7 +67,9 @@ each item notes where it would live.
 
 9. **Small sharp tools**: `tshark` (packet inspection when the 2.5GbE
     NIC misbehaves), `xh` (curl with JSON ergonomics), `aria2`
-    (resumable/parallel downloads).
+    (resumable/parallel downloads). Plus `ethtool` — already installed
+    by hand here for the kit's r8169 link checks; belongs in
+    packages/pacman.txt.
 
 ## Gaming
 
@@ -101,6 +108,8 @@ each item notes where it would live.
 16. **Mirrorlist automation.** Add `reflector` + `reflector.timer` so
     pacman always uses fast, fresh mirrors — big `pacman -Syu` runs (and
     the VM test's package-cache seeding) get noticeably faster.
+    Verified: reflector is on this machine already (installed by hand,
+    timer still off) but absent from every package list.
 
 17. **CI smoke-boot for the ISO.** `arch/test/` is local-only by design,
     but a *separate*, minimal public CI job could boot the built ISO
@@ -114,6 +123,60 @@ each item notes where it would live.
     sbctl keys exist). Setting `SOURCE_DATE_EPOCH` / normalizing mtimes
     gets close to reproducible ISOs, so two builds of the same commit are
     byte-comparable — a strong tamper check for a security-sensitive image.
+
+## Machine-state gaps — working here, not automated
+
+19. **Nothing enables the PipeWire user units.** packages/pacman.txt
+    installs the stack, but no package ships a systemd preset
+    (/usr/lib/systemd/user-preset holds only 90-systemd.preset) and
+    archinstall's services list enables only NetworkManager — audio works
+    on this machine solely because the units were enabled by hand
+    (pipewire.socket, pipewire-pulse.socket, pipewire-pulse.service,
+    wireplumber.service, p11-kit-server.socket). A fresh install boots
+    with no sound (bare pipewire = Dummy Output). post-install already
+    has the `sudo -u "$TARGET_USER" env XDG_RUNTIME_DIR=…` pattern —
+    enable those five units with it next to the sunshine step.
+
+20. **Hermes Agent is invisible to the kit.** post-install never mentions
+    hermes; the dashboard, proxy and gateway live only in hand-written
+    units on this machine (~/.config/systemd/user/hermes-{dashboard,
+    proxy,gateway}.service + a hermes-dashboard.service.d/
+    10-restart-prevent.conf drop-in; all four verified secret-free —
+    state lives in ~/.hermes). Add the vendor-installer step (install.sh
+    run as $TARGET_USER with -H, gated on the hermes launcher path), ship
+    the three units + drop-in in arch/systemd/user/, and enable them —
+    with /home/xtc paths templated from $TARGET_USER and the install
+    root, not hardcoded. Ties into item 1: the dashboard binds plain
+    HTTP on 0.0.0.0:9119.
+
+21. **xorg-xwayland is missing from the package lists.** Explicitly
+    installed on this machine and required by nothing (Optional For:
+    sway), so a fresh kit install omits it — and X11-only apps (Steam's
+    client shell among them) have nothing to run under sway. Add it to
+    packages/pacman-gaming.txt.
+
+22. **paccache.timer is never enabled.** pacman-contrib is in the lists
+    but nothing turns on its cache trimmer, so /var/cache/pacman/pkg
+    grows unbounded (same SSD — @pkg subvol). One line in post-install
+    next to the snapper timers: `systemctl enable --now paccache.timer`
+    (defaults — weekly, keep 3 versions each — are fine).
+
+23. **The AUR install glob can sweep in -debug artifacts.** The paru
+    bootstrap does `pacman -U "$BUILD"/paru/paru-*.pkg.tar.zst` and
+    build_aur does `pacman -U "$BUILD/$pkg"/*.pkg.tar.zst`; a debug
+    package built alongside gets installed too — this machine carries a
+    stray explicit `paru-debug` from exactly that. Anchor both globs to
+    the base package name (e.g. paru-[0-9]*.pkg.tar.zst; in build_aur the
+    base name is $pkg) and `sudo pacman -Rns paru-debug` on this machine.
+
+24. **Nothing backs anything up.** The NAS exposes a backup share
+    (/mnt/proxima/backup, automounted via local-drives) and there is no
+    rsync/restic/borg, no timer, no script anywhere — snapper covers bit
+    rot and bad updates; it is not a copy of the data. Opt-in kit
+    candidate (tool in the kit like local-drives, machine config local):
+    a small borg (or plain rsync) timer pushing ~/dot-files, ~/.pi,
+    ~/.config and chosen data dirs to the share. Decide the scope before
+    automating so it doesn't grow into a whole-system sync project.
 
 ## Verified non-issues
 
@@ -130,3 +193,8 @@ Checked and found healthy — recorded so they aren't re-investigated:
 - **Boot security posture**: sshd is pubkey-only on a nonstandard port
   with AllowUsers; credentials and SSH keys are gitignored with gitleaks
   in CI.
+- **wpa_supplicant**: absent from the kit lists but a hard dependency of
+  NetworkManager — fresh installs get it automatically (not a gap).
+- **Terminal/UI fonts**: foot and waybar both use JetBrains Mono Nerd
+  Font, which the kit lists install; the otf-commit-mono/monaspace fonts
+  explicit on this machine are unused extras.
