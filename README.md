@@ -94,6 +94,8 @@ tai -H pi myproj          # pick the leading harness (default hermes)
 
 Edit the projects root and default harness at the top of `bin/tai` (`TAI_PROJECTS_DIR`, `TAI_HARNESS`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
 
+**Notifications carry the source workspace.** A `bin/notify-send` wrapper shadows `/usr/bin` (PATH puts `~/bin` first): it resolves the calling process to a sway window (direct pids in the tree, or for tmux panes via `$TMUX` → session → client pty → window) and prefixes the notification body with `[wN]`. Windowless daemons send untagged notifications — resolution is best-effort and never blocks or drops an alert.
+
 ---
 
 ### Known Traps & Gotchas

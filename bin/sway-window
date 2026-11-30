@@ -1,0 +1,92 @@
+"""Shared sway-window lookup helpers for repo Python scripts.
+
+Maps a tmux client tty (or a bare surface pid) to the sway window showing
+it: walking the i3 tree, carrying the workspace `num` down from workspace
+nodes to window nodes, and matching /proc fd 0/1/2 links against surface
+pids. The workspace number lives on the workspace node, NOT the window
+node — that and the recursion-depth cap are shared facts that must not
+drift between callers.
+
+No extension (repo bin/ convention): load with SourceFileLoader, the
+bin/somafm pattern. Consumers: bin/notify-send,
+arch/sway/scripts/hermes-follow (both run from symlinked repo paths, so
+they locate this file relative to their own realpath).
+
+Read-only: no notification, focus, or IPC writes here.
+"""
+
+import json
+import os
+import subprocess
+
+DEPTH_CAP = 6  # foobar: shell -> tmux server -> client -> foot -> mpv … chain
+
+
+def sway_tree():
+    """The full sway tree, {} when swaymsg is missing or unusable (fail-open)."""
+    try:
+        out = subprocess.run(["swaymsg", "-t", "get_tree"],
+                             capture_output=True, text=True, timeout=10)
+        return json.loads(out.stdout or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def holds_tty(pid, tty, depth=0):
+    """True when a process or any descendant has `tty` on its stdio fds.
+
+    Each tmux client (and its shell) owns the pts as fd 0/1/2, so walking
+    /proc/<pid>/fd/* against the pts path pins the client to its window.
+    """
+    for fd in (0, 1, 2):
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}") == tty:
+                return True
+        except OSError:
+            continue
+    if depth >= DEPTH_CAP:
+        return False
+    try:
+        out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(pid)],
+                             capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(holds_tty(int(kid), tty, depth + 1) for kid in out)
+
+
+def window_for_tty(tree, tty):
+    """(con_id, title, workspace-num) of the first window carrying `tty`.
+
+    Document-order walk: candidates are tested depth-first, so the topmost
+    window wins when several could claim the client. No match → all None.
+    """
+    def walk(node, num):
+        if node.get("type") == "workspace" and isinstance(node.get("num"), int):
+            num = node["num"]
+        if (node.get("type") in ("con", "floating_con") and node.get("pid")
+                and holds_tty(node["pid"], tty)):
+            workspace = num if num is not None and num >= 1 else None
+            return node["id"], node.get("name"), workspace
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            got = walk(child, num)
+            if got is not None:
+                return got
+        return None
+
+    return walk(tree, None) or (None, None, None)
+
+
+def workspace_for_pid(tree, pid):
+    """Workspace `num` of the sway window whose surface pid is `pid`, else None."""
+    def walk(node, num):
+        if node.get("type") == "workspace" and isinstance(node.get("num"), int):
+            num = node["num"]
+        if node.get("type") in ("con", "floating_con") and node.get("pid") == pid:
+            return num if num is not None and num >= 1 else None
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            got = walk(child, num)
+            if got is not None:
+                return got
+        return None
+
+    return walk(tree, None)

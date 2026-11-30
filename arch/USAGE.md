@@ -101,6 +101,7 @@ Prefix `C-a`; the tmux-side bindings are in
 | `tmux-worktree` (`C-a W`) | Git worktree for a branch + its own agents session |
 | `tmux-git-status` | Status-bar git: branch, ahead/behind, dirty, loud conflict warning |
 | `tmux-status-health` | Status-bar problem segment: `! N dead pane` (exited panes) / `! N failed unit` (systemd, system + user scope); empty when healthy |
+| `notify-send` | Wrapper (shadows `/usr/bin` via PATH): prefixes notification bodies with the caller's `[wN]` workspace — resolved from ancestor pids in the sway tree, or for tmux panes via `$TMUX` → session client pty → window. Best-effort, fails open (untagged) for windowless daemons |
 | `tai` | Standalone project-centric agentic tmux sessions (per-harness named); agent/monitor/ops panes stay on screen after exit (`remain-on-exit`); agent panes auto-respawn the harness on a clean exit via `tai-agent-respawn` |
 | `tai-agent-respawn` | `pane-died` hook target for `tai` agent panes: clean exit (status 0) respawns the harness in place (mapping a legacy plain `hermes` start command to `tai-hermes`); a crash stays frozen with scrollback until respawned via `ctrl+a e` |
 | `tai-hermes` | Resume-aware hermes launcher — the start command of `tai` hermes agent panes: resumes the project's latest hermes session when one exists (fresh otherwise), so hooks, dup-split and the Switch Agent menu all relaunch into the same thread |

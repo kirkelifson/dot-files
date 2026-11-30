@@ -1,0 +1,191 @@
+#!/usr/bin/python3
+"""notify-send wrapper: prefix notifications with the workspace of the caller.
+
+mako has no way to know which sway window sent a D-Bus notification, so this
+wrapper resolves the sender before passing it on:
+
+  1. ancestors  — walk /proc parent chain; the first ancestor that is a sway
+     window (surface pid) sits on the calling workspace
+  2. tmux pane  — callers inside tmux panes have no window ancestor (the pane
+     lives under the tmux server); their inherited TMUX=.../<sock>,<pid>,<sid>
+     names the session, whose tmux client tty maps to the sway window that
+     displays it (same pty-fd mapping bin/sway-pin / hermes-follow use)
+
+On success the body (or a fresh body) gains a "[wN]" prefix so mako shows
+which workspace number the alert came from. Resolution is best-effort and
+fail-open: any error passes the original notification through untouched —
+a workspace alias must never swallow an alert. Daemons without windows
+(systemd units, waybar itself) resolve to nothing by design.
+
+Also used transparently: scripts keep calling plain `notify-send`; ~/bin
+precedes /usr/bin in PATH, and this wrapper finds the real binary by scanning
+PATH entries whose realpath differs from itself, so it can never recurse.
+
+Usage: identical to /usr/bin/notify-send.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+REAL = "/usr/bin/notify-send"
+
+# Shared sway-window resolution (bin/sway-window, the somafm loader pattern):
+# the tty/pid -> window/workspace mapping lives in ONE file so its /proc and
+# tree-walk rules can't drift between consumers.
+_loader = importlib.machinery.SourceFileLoader(
+    "sway_window", str(Path(__file__).resolve().with_name("sway-window")))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+sway_window = importlib.util.module_from_spec(_spec)
+_loader.exec_module(sway_window)
+
+# notify-send options that swallow the next argument (everything else is a
+# flag or, after `--`, positional). -h is given a TYPE:NAME:VALUE triple.
+_VALUE_OPTS = {
+    "-u", "--urgency", "-t", "--expire-time", "-a", "--app-name",
+    "-i", "--icon", "-c", "--category", "-h", "--hint",
+    "-A", "--action", "-r", "--replace-id",
+}
+
+
+def find_real():
+    """First notify-send on PATH that is not this file (this dir wins PATH,
+    so step over it — hard-coded recursion instead of a lookup loop).""" 
+    me = os.path.realpath(__file__)
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        cand = os.path.join(d, "notify-send")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            if os.path.realpath(cand) != me:
+                return cand
+    return REAL
+
+
+def proc_ppid(pid):
+    try:
+        data = open(f"/proc/{pid}/stat").read()
+        return int(data.rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def proc_environ_tmux(pid):
+    try:
+        env = open(f"/proc/{pid}/environ").read().split("\0")
+    except OSError:
+        return None
+    for v in env:
+        if v.startswith("TMUX="):
+            return v[5:]
+    return None
+
+
+def ancestors(limit=12):
+    out, pid = [], os.getppid()
+    while pid and pid > 1 and len(out) < limit:
+        out.append(pid)
+        pid = proc_ppid(pid)
+    return out
+
+
+def tmux_workspace():
+    """Workspace of the sway window showing the tmux session the caller was
+    in — read from the caller's ($TMUX) session id, not from commands' paths."""
+    envs = [os.environ.get("TMUX")]
+    for pid in ancestors():
+        e = proc_environ_tmux(pid)
+        if e:
+            envs.append(e)
+    tree = None
+    for var in envs:
+        if not var:
+            continue
+        parts = var.split(",")
+        if len(parts) < 3 or not parts[2].isdigit():
+            continue
+        target = "$" + parts[2]  # tmux session-id target syntax
+        try:
+            name = subprocess.run(
+                ["tmux", "display-message", "-p", "-t", target, "#{session_name}"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout.strip()
+            ttys = subprocess.run(
+                ["tmux", "list-clients", "-t", target, "-F", "#{client_tty}"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if not ttys:
+            continue
+        tree = tree or sway_window.sway_tree()
+        for tty in ttys:
+            if not tty.startswith("/dev/pts/"):
+                continue
+            got = sway_window.window_for_tty(tree, tty)[2]
+            if got is not None:
+                return got
+    return None
+
+
+def resolve_workspace():
+    tree = sway_window.sway_tree()
+    for pid in [os.getpid()] + ancestors():  # own pid: an exec'd wrapper keeps
+        got = sway_window.workspace_for_pid(tree, pid)   # the caller's pid
+        if got is not None:
+            return got
+    return tmux_workspace()
+
+
+def shift_positional(argv):
+    """Return indices of the summary and body among argv (which is the
+    arguments; argv[0] is dropped). `--` marks everything after positional."""
+    positional = []
+    i = 0
+    seen_ddash = False
+    while i < len(argv):
+        a = argv[i]
+        if seen_ddash:
+            positional.append(i)
+            i += 1
+        elif a == "--":
+            seen_ddash = True
+            i += 1
+        elif a in _VALUE_OPTS:
+            i += 2  # option + its value (a missing value stays untagged)
+        elif a.startswith("-"):
+            i += 1
+        else:
+            positional.append(i)
+            i += 1
+    summary = positional[0] if positional else None
+    body = positional[1] if len(positional) > 1 else None
+    return summary, body
+
+
+def main():
+    argv = sys.argv[1:]
+    real = find_real()
+    try:
+        # Only tag when the notification will actually go out.
+        if os.path.exists(real):
+            si, bi = shift_positional(argv)
+            ws = resolve_workspace()
+            if ws is not None and (si is not None):
+                tag = f"[w{ws}] "
+                if bi is not None:
+                    argv[bi] = tag + argv[bi]
+                else:
+                    argv.append("[w" + str(ws) + "]")
+        os.execv(real, [real] + argv)
+    except Exception:
+        try:
+            os.execv(real, [real] + argv)
+        except OSError:
+            sys.exit("notify-send: cannot exec the real binary")
+
+if __name__ == "__main__":
+    main()
