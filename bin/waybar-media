@@ -1,220 +1,242 @@
 #!/usr/bin/env python3
-"""waybar-media: now-playing waybar module (MPRIS via playerctl).
-
-Continuous mode (no args): polls all MPRIS players once a second and emits
-{text,class,tooltip} JSON lines when anything changes. The bar shows the
-track title (never the app name) next to a play glyph.
-Firefox's single MPRIS bus points at a stale session when several tabs play
-(upstream bug 1710229: pausing one tab doesn't move the bus to the tab
-that's still playing), so an app with audio actually FLOWING (uncorked
-PulseAudio sink-input) but no "Playing" MPRIS player also counts as playing.
-"click" mode: toggles play/pause on the MPRIS player shown in the bar
-(state file written by the loop; falls back to playerctl's active player).
-Paused players stay visible (class "paused", dimmed) so the button that
-resumes them is always present while a player exists.
-"""
+"""Now-playing source discovery and controls shared with waybar-media-menu."""
 import importlib.machinery
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
 
-FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}"
-POLL = 1.0  # seconds between playerctl sweeps
-
-# Noise that never deserves the bar — dropped wherever the MPRIS bus or a
-# PulseAudio stream surfaces it: a LiveChat widget's notification channel
-# (uncorked at full volume under its own marketing media.name) and Synology
-# DSM's release-notes popup, whose promo video autoplays and reaches MPRIS
-# as a browser tab titled "Release notes for DSM ...". A NAS admin page or
-# widget is not music. bin/waybar-media-menu prunes the same list.
+FMT = "{{playerInstance}}\t{{status}}\t{{artist}}\t{{title}}"
+POLL = 1.0
+RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) if os.environ.get("XDG_RUNTIME_DIR") else None
+STATE = RUNTIME / "waybar-media.player" if RUNTIME else None
 NOISE_RE = re.compile(r"contact us via livechat|release notes for dsm", re.I)
-STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
-                     "waybar-media.player")
-SOMAFM_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
-                          "somafm", "mpv.pid")
-SOMAFM_NOW = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
-                          "somafm", "nowplaying")
 
-# bin/somafm as a library: its act_toggle() pauses/resumes the radio and
-# resumes the last channel from a dead player (the waybar-somafm-menu
-# pattern for loading an extension-less script)
-_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 _loader = importlib.machinery.SourceFileLoader(
-    "somafm", os.path.join(_SCRIPT_DIR, "somafm"))
+    "somafm", str(Path(__file__).resolve().with_name("somafm")))
 _spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
 somafm = importlib.util.module_from_spec(_spec)
 _loader.exec_module(somafm)
 
 
-def somafm_song():
-    """The radio's live icy artist - song, published by bin/somafm's watch;
-    None while the radio is not the audibly playing source."""
-    if not somafm_running():
-        return None
+def command_output(args):
     try:
-        with open(SOMAFM_NOW) as f:
-            return json.load(f).get("song") or None
-    except (OSError, ValueError):
-        return None
-
-
-def somafm_running():
-    """True while SomaFM's mpv (bin/somafm) owns playback — its stream and
-    any mpv MPRIS bus belong to the custom/somafm module, not this one."""
-    try:
-        os.kill(int(open(SOMAFM_PID).read().strip()), 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def snapshot():
-    """All MPRIS players as dicts: name, status, track."""
-    try:
-        out = subprocess.run(["playerctl", "-a", "metadata", "-f", FMT],
-                             capture_output=True, text=True, timeout=5).stdout
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return []
-    players = []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 4 or not parts[0]:
-            continue
-        name, status, artist, title = parts
-        # skip the artist when the title already leads with it ("x - x - song")
-        if artist and title.lower().startswith(artist.lower() + " - "):
-            artist = ""
-        track = " - ".join(x for x in (artist, title) if x) or "unknown track"
-        players.append({"name": name, "status": status, "track": track})
-    return players
+        return subprocess.run(args, capture_output=True, text=True, timeout=0.5).stdout
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return ""
 
 
 def audio_streams():
-    """(app, media.name) for every UNCORKED sink-input — streams actually
-    producing audio right now. media.name carries the real tab title even
-    when the app's MPRIS bus points at a stale session."""
     try:
-        out = subprocess.run(["pactl", "list", "sink-inputs"],
-                             capture_output=True, text=True,
-                             timeout=5).stdout
-    except (subprocess.TimeoutExpired, FileNotFoundError):
+        streams = json.loads(command_output(["pactl", "-f", "json", "list", "sink-inputs"]))
+    except ValueError:
         return []
-    streams = []
-    app = title = None
-    corked = None
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("Sink Input #"):
-            if corked is False and app:
-                streams.append((app, title))
-            app = title = None
-            corked = None
-        elif line.startswith("Corked:"):
-            corked = line.partition(":")[2].strip() == "yes"
-        elif line.startswith("application.name ="):
-            app = line.partition("= ")[2].strip().strip('"')
-        elif line.startswith("media.name ="):
-            title = line.partition("= ")[2].strip().strip('"')
-    if corked is False and app:
-        streams.append((app, title))
-    return [(a, t) for (a, t) in streams if not NOISE_RE.search(t or "")]
+    return [s for s in streams if s.get("corked") is False]
 
 
-def clean_tab_title(raw):
-    """'(667) Artist - Title - YouTube' -> 'Artist - Title'."""
-    t = re.sub(r"^\(\d+\)\s*", "", raw or "")
-    t = re.sub(r"\s*-\s*YouTube\s*$", "", t)
-    return t.strip() or None
+def clean_title(raw, app):
+    raw = " ".join(raw.split())
+    if app == "mpv":
+        return raw.removesuffix(" - mpv")
+    if app == "firefox":
+        return re.sub(r"\s*-\s*YouTube$", "", re.sub(r"^\(\d+\)\s*", "", raw))
+    return raw
+
+
+def mpv_request(path, *commands):
+    """Send a batch over a local socket; skip unsolicited mpv events."""
+    replies = {}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            deadline = time.monotonic() + 0.15
+            conn.settimeout(0.15)
+            conn.connect(str(path))
+            conn.sendall(b"".join(json.dumps({"command": cmd, "request_id": i}).encode() + b"\n"
+                                  for i, cmd in enumerate(commands)))
+            buf = b""
+            while len(replies) < len(commands):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                conn.settimeout(remaining)
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    msg = json.loads(line)
+                    i = msg.get("request_id")
+                    if i in range(len(commands)):
+                        replies[i] = msg.get("data") if msg.get("error") == "success" else None
+    except (OSError, ValueError):
+        pass  # mpv may have closed between discovery and connection
+    return [replies.get(i) for i in range(len(commands))]
+
+
+def playlist_sources():
+    if not RUNTIME:
+        return []
+    rows = []
+    for path in sorted(RUNTIME.glob("yt-menu.*/mpv.sock")):
+        paused, idle, title = mpv_request(path, ["get_property", "pause"],
+                                         ["get_property", "idle-active"],
+                                         ["get_property", "media-title"])
+        if isinstance(paused, bool) and idle is False and title:
+            name = path.parent.name
+            rows.append(source(name, "Paused" if paused else "Playing", title, f"ipc:{name}"))
+    return rows
+
+
+def source(name, status, track, target):
+    return {"name": name, "status": status, "track": track, "target": target}
+
+
+def mpris_players(playlists):
+    """MPRIS tier: every player with a status and a title, as an exact
+    control target ({playerName} is playerctl's unique instance selector)."""
+    players = []
+    for line in command_output(["playerctl", "-a", "metadata", "-f", FMT]).splitlines():
+        parts = line.split("\t", 3)
+        if len(parts) != 4 or not parts[0]:
+            continue
+        name, status, artist, title = parts
+        if status not in ("Playing", "Paused") or not title:
+            continue
+        app = name.split(".")[0].lower()
+        title = clean_title(title, app)
+        if NOISE_RE.search(title) or (app == "mpv" and title.startswith("SomaFM:")):
+            continue
+        if app == "mpv" and any(p["track"] == title for p in playlists):
+            continue  # optional mpv-mpris may also export the playlist
+        if artist and not title.casefold().startswith(artist.casefold() + " - "):
+            title = f"{artist} - {title}"
+        players.append(source(name, status, title, f"mpris:{name}"))
+    return players
+
+
+def stream_owned_by_better_tier(app, title, playlists):
+    """STREAM OWNERSHIP tier: does this uncorked stream belong to an instance
+    that already publishes a more precise row (yt-menu's IPC player, SomaFM's
+    labeled mpv sink, an active playlist's mpv)? Those instances are never
+    re-surfaced as generic stream guesses."""
+    return (app == "yt-menu"
+            or (app == "mpv" and (title.startswith("SomaFM:")
+                                  or any(p["track"] == title for p in playlists))))
+
+
+def stream_matches_paused_mpris(app, title, players):
+    """PAUSE PROTECTION tier: a same-app MPRIS row already carries this exact
+    title. Do not add a stream double for it — and do not upgrade a Paused
+    bus to Playing just because audio flows; the status may describe another
+    tab (Firefox bug 1710229)."""
+    return any(p["track"].casefold() == title.casefold()
+               for p in players if p["name"].split(".")[0].lower() == app)
+
+
+def app_has_playing_mpris(app, players):
+    """METADATA PREFERENCE tier: an app with a Playing MPRIS row is already
+    shown with real track metadata — its generic stream names add nothing.
+    Firefox is the exception: its stale bus is exactly what the stream
+    fallback exists for."""
+    if app == "firefox":
+        return False
+    return any(p["status"] == "Playing"
+               for p in players if p["name"].split(".")[0].lower() == app)
+
+
+def stream_rows(playlists, players):
+    """STREAM tier: PipeWire/PulseAudio rows for audio flowing without a
+    trustworthy MPRIS owner. Remaining rows are split so standalone mpv
+    instances rank above MPRIS, other apps below the radio row."""
+    mpv_streams, other_streams = [], []
+    for stream in audio_streams():
+        props = stream.get("properties", {})
+        app = props.get("application.name", "").lower()
+        title = clean_title(props.get("media.name", ""), app)
+        if not app or not title or NOISE_RE.search(title):
+            continue
+        if stream_owned_by_better_tier(app, title, playlists):
+            continue
+        if stream_matches_paused_mpris(app, title, players):
+            continue
+        if app_has_playing_mpris(app, players):
+            continue
+        row = source(f"{app}.stream-{stream['index']}", "Playing", title, None)
+        (mpv_streams if app == "mpv" else other_streams).append(row)
+    return mpv_streams, other_streams
+
+
+def somafm_row():
+    """RADIO tier: SomaFM as a synthetic row while playing, paused, or
+    stopped-but-resumable (the last channel it would resume); None once an
+    explicit stop cleared it."""
+    running, paused, _vol, song = somafm.player_state()
+    cid, _ = somafm.read_current()
+    if not (running or cid):
+        return None
+    label = "SomaFM"
+    try:
+        with open(somafm.CACHE_FILE) as f:
+            label = next((c.get("title", cid) for c in json.load(f).get("channels", [])
+                          if c.get("id") == cid), cid or label)
+    except (OSError, ValueError):
+        label = cid or label
+    track = somafm.clean_song(song, label) or label
+    return source("somafm", "Playing" if running and not paused else "Paused",
+                  track, "somafm")
+
+
+def snapshot():
+    """One source list for the bar and menu, with exact control targets.
+
+    Tiers, best first: playlist IPC (exact target) > standalone mpv streams
+    (the pre-IPC playlist case) > MPRIS players > SomaFM radio > other apps'
+    stream-title guesses.
+    """
+    playlists = playlist_sources()
+    players = mpris_players(playlists)
+    mpv_streams, other_streams = stream_rows(playlists, players)
+    radio = [row for row in [somafm_row()] if row]
+    return playlists + mpv_streams + players + radio + other_streams
 
 
 def render(players):
-    """(waybar payload, state-file name or None) for this snapshot.
-
-    Playing: the play glyph plus the track title — never the app name.
-    A track counts while its source audibly plays: a Playing MPRIS player,
-    or audio flowing in an uncorked sink-input without one (the Firefox
-    stale-bus case, bug 1710229, using the stream's media.name as track).
-
-    Paused: a Playing MPRIS player with no audio flowing (or whose status
-    flipped between sweeps) renders dimmed with a pause glyph and its class
-    set, so the module stays in the bar and clickable — hidden modules can't
-    take the play/pause click back. The pause double-duty of the glyph is
-    deliberate.
-
-    Empty only when there is genuinely nothing anywhere (no players at all),
-    so with "hide-empty-text" the module leaves the bar then.
-    """
-    streams = audio_streams()
-    # web-page/widget noise is never a track however the bus reports it —
-    # drop it before the playing OR paused branch can surface it
-    players = [p for p in players if not NOISE_RE.search(p["track"])]
-    playing = [p for p in players if p["status"] == "Playing"]
-    if somafm_running():
-        # the radio module owns the bar while SomaFM's mpv is alive — drop
-        # its sink stream (media.name "SomaFM: …", app "mpv") and any mpv
-        # MPRIS bus so this module never shows the same stream twice
-        streams = [(a, t) for (a, t) in streams
-                   if "mpv" not in a.lower() and "somafm" not in t.lower()]
-        players = [p for p in players
-                   if not p["name"].split(".")[0].lower().startswith("mpv")]
-    mpris_bases = {p["name"].split(".")[0].lower() for p in playing}
-    cands = [(p["track"], p["name"]) for p in playing]
-    if somafm_running():
-        # the radio's sink (media.name = forced station label, not the icy
-        # song) is dropped above; its live artist - song comes from the
-        # icy-title pulse instead — same treatment as other sources
-        somasong = somafm_song()
-        if somasong:
-            cands.append((somasong, "somafm"))
-    for app, raw in streams:
-        if app.lower() in mpris_bases:
-            continue  # MPRIS already reports this app playing — trust it
-        title = clean_tab_title(raw)
-        if title:
-            cands.append((title, None))
-    if cands:
-        track, player_name = cands[0]
-        return {
-            "text": "\uf04b %s" % track,  # Nerd Font play glyph + track
-            "class": "playing",
-            "tooltip": f"{track}\nclick play/pause · right-click: pause/play each source",
-        }, player_name
-    # Nothing audibly playing: show any paused player, dimmed, so the bar
-    # keeps a button that can resume playback.
-    paused = [p for p in players if p["status"] == "Paused"]
-    if paused:
-        track, player_name = paused[0]["track"], paused[0]["name"]
-        return {
-            "text": "\uf04c %s" % track,  # Nerd Font pause glyph + track
-            "class": "paused",
-            "tooltip": "paused — click to resume",
-        }, player_name
-    return {"text": "", "class": "none", "tooltip": ""}, None
+    playing = next((p for p in players if p["status"] == "Playing"), None)
+    paused = next((p for p in players if p["status"] == "Paused" and p["target"]
+                   and p["name"] != "somafm"), None)
+    player = playing or paused
+    if not player:
+        return {"text": "", "class": "none", "tooltip": ""}, None
+    track, target = player["track"], player["target"]
+    glyph = "\uf04b" if playing else "\uf04c"
+    hint = "click: play/pause · " if target else ""
+    return {"text": f"{glyph} {track}", "class": "playing" if playing else "paused",
+            "tooltip": f"{track}\n{hint}right-click: audio sources"}, target
 
 
-def click_toggle(player_name):
-    """Play/pause for whatever the bar shows. The somafm "player" has no
-    MPRIS bus: route to the radio's own toggle, which pauses/resumes and —
-    from a dead player — resumes the last channel."""
-    if player_name == "somafm":
+def click_toggle(target):
+    if target == "somafm":
         somafm.act_toggle()
-        return
-    subprocess.run(["playerctl", "-p", player_name, "play-pause"],
-                   capture_output=True, timeout=5)
+    elif target.startswith("mpris:") and target[6:]:
+        command_output(["playerctl", "-p", target[6:], "play-pause"])
+    elif RUNTIME and re.fullmatch(r"ipc:yt-menu\.[A-Za-z0-9]+", target):
+        mpv_request(RUNTIME / target[4:] / "mpv.sock", ["cycle", "pause"])
 
 
 def toggle():
-    name = ""
-    try:
-        name = open(STATE).read().strip()
-    except OSError:
-        pass
-    click_toggle(name)
+    if STATE:
+        try:
+            click_toggle(STATE.read_text().strip())
+        except OSError:
+            pass
 
 
 def main():
@@ -222,18 +244,22 @@ def main():
         toggle()
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    # waybar closes our stdout on reload/exit — die silently, no traceback
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    last = None
+    last_payload = last_target = None
+    if STATE:
+        STATE.unlink(missing_ok=True)
     while True:
-        players = snapshot()
-        payload, player_name = render(players)
-        if payload != last:
-            last = payload
-            if player_name:
-                with open(STATE, "w") as f:
-                    f.write(player_name)
+        payload, target = render(snapshot())
+        if STATE and target != last_target:
+            if target:
+                tmp = STATE.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(target)
+                tmp.replace(STATE)
+            else:
+                STATE.unlink(missing_ok=True)
+        if payload != last_payload:
             print(json.dumps(payload), flush=True)
+        last_payload, last_target = payload, target
         time.sleep(POLL)
 
 

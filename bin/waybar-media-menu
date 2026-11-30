@@ -1,35 +1,11 @@
 #!/usr/bin/python3
-"""waybar-media-menu: popup listing MPRIS sources that are PLAYING audio.
-
-Right-click the waybar now-playing module ("custom/media" on-click-right)
-to toggle.
-Same layer-shell pattern as bin/waybar-calendar: gtk3 + gtk-layer-shell +
-python-gobject, all in the official repos. Rows live-update every 500 ms;
-click a row's play/pause button to toggle that source; Esc closes. The
-SomaFM radio shows as its own row (mpv has no MPRIS bus): playing, paused,
-or stopped-but-resumable — resuming assumes the last channel played.
-
-Only apps actually outputting audio are listed: an MPRIS player counts when
-its bus says Playing, or when it has an uncorked PulseAudio sink-input
-(Firefox's stale-bus bug 1710229 reports "Paused" while audio still flows).
-Paused/idle MPRIS players are omitted — the bar module (waybar-media) keeps
-its own behavior; the SomaFM row is the deliberate exception (it stays
-while a channel is resumable).
-The menu is a child of its spawner and checks getppid() every refresh: if
-waybar (or the terminal that launched it) dies, the menu closes with it, so
-stuck orphans can't outlive the session that opened them.
-Paused MPRIS players ARE listed (marked paused) — a row is how a paused
-source gets resumed; the play/pause glyph on a row reflects its live state.
-"""
+"""Right-click the now-playing bar for audio sources and exact play/pause controls."""
 import importlib.machinery
 import importlib.util
-import json
 import os
 import signal
-import subprocess
 import sys
 import traceback
-import urllib.parse
 
 import gi
 
@@ -38,25 +14,18 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
 
-# reuse bin/somafm as a library (no .py extension — SourceFileLoader, the
-# waybar-somafm-menu pattern): player state, last channel, toggle/resume
+# Share discovery and controls with the bar; do not maintain a second list.
 _menu_dir = os.path.dirname(os.path.realpath(__file__))
 _loader = importlib.machinery.SourceFileLoader(
-    "somafm", os.path.join(_menu_dir, "somafm"))
+    "waybar_media", os.path.join(_menu_dir, "waybar-media"))
 _spec = importlib.util.spec_from_loader(_loader.name, _loader)
-somafm = importlib.util.module_from_spec(_spec)
-_loader.exec_module(somafm)
+assert _spec is not None
+media = importlib.util.module_from_spec(_spec)
+_loader.exec_module(media)
 
-LAUNCHER_PID = os.getppid()  # snapshot as early as possible (see sync)
-
+LAUNCHER_PID = os.getppid()
 PIDFILE = "/tmp/waybar-media-menu.pid"
 ERRLOG = "/tmp/waybar-media-menu.err"
-FMT = "{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}"
-# Same noise list as bin/waybar-media: web pages/widgets kept resident by a
-# browser — e.g. Synology DSM's release-notes popup, whose promo video
-# autoplays and reaches MPRIS as a tab titled "Release notes for DSM ..." —
-# are never audio sources.
-NOISE_RE = re.compile(r"contact us via livechat|release notes for dsm", re.I)
 REFRESH_MS = 500
 
 PRETTY = {
@@ -65,44 +34,8 @@ PRETTY = {
     "strawberry": "Strawberry", "audacious": "Audacious", "cellist": "Cellist",
     "elisa": "Elisa", "lollypop": "Lollypop", "smplayer": "SMPlayer",
     "cmus": "cmus", "ncspot": "ncspot", "jellyfin": "Jellyfin",
-    "somafm": "SomaFM",
+    "somafm": "SomaFM", "yt-menu": "YouTube (mpv)",
 }
-
-
-def somafm_station_title(cid):
-    """Channel title from the shared cache file ONLY — no network on the
-    UI thread (the cache is kept fresh by the menu's own spawner scripts
-    and the somafm watch module)."""
-    if not cid:
-        return ""
-    try:
-        with open(somafm.CACHE_FILE) as f:
-            cache = json.load(f)
-        for c in cache.get("channels", []):
-            if c.get("id") == cid:
-                return c.get("title", cid)
-    except Exception:
-        pass
-    return cid
-
-
-def somafm_entry():
-    """Synthetic source row for the SomaFM radio (mpv has no MPRIS bus):
-    shown while it is playing or paused, and when stopped but a last
-    channel is known — resuming assumes that channel (somafm.act_toggle).
-    An explicit stop (which clears the channel) removes the row."""
-    playing, paused, _vol, song = somafm.player_state()
-    cid, _ = somafm.read_current()
-    if not (playing or paused or cid):
-        return None
-    if playing:
-        state = "Paused" if paused else "Playing"
-    else:
-        state = "Paused"  # stopped but resumable — same click resumes it
-    station = somafm_station_title(cid)
-    song = somafm.clean_song(song, station)
-    track = " — ".join(x for x in (station, song) if x) or "SomaFM"
-    return {"name": "somafm", "status": state, "track": track, "art": None}
 
 CSS = b"""
 window {
@@ -152,71 +85,6 @@ def pretty(name):
     return PRETTY.get(base, base[:1].upper() + base[1:])
 
 
-def flowing_apps():
-    """Lowercased application.name of every UNCORKED sink-input — apps whose
-    audio is actually flowing right now (pulseaudio may be absent or busy;
-    an empty set is then treated as no extra evidence)."""
-    try:
-        out = subprocess.run(["pactl", "list", "sink-inputs"],
-                             capture_output=True, text=True,
-                             timeout=5).stdout
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return set()
-    apps = set()
-    app = None
-    corked = None
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("Sink Input #"):
-            if corked is False and app:
-                apps.add(app)
-            app = None
-            corked = None
-        elif line.startswith("Corked:"):
-            corked = line.partition(":")[2].strip() == "yes"
-        elif line.startswith("application.name ="):
-            app = line.partition("= ")[2].strip().strip('"').lower()
-    if corked is False and app:
-        apps.add(app)
-    return apps
-
-
-def snapshot():
-    """MPRIS players audibly playing: name, status, track, local art path
-    (or None). Only sources whose bus says Playing, OR whose app has an
-    uncorked sink-input while its paused bus lies (Firefox bug 1710229)."""
-    try:
-        out = subprocess.run(["playerctl", "-a", "metadata", "-f", FMT],
-                             capture_output=True, text=True,
-                             timeout=5).stdout.splitlines()
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return []
-    flowing = flowing_apps()
-    players = []
-    somafm_row = somafm_entry()
-    if somafm_row:
-        players.append(somafm_row)
-    for line in out:
-        parts = line.split("\t")
-        if len(parts) != 5 or not parts[0]:
-            continue
-        name, status, artist, title, art = parts
-        # audibly-flowing apps count as Playing even when their bus says
-        # Paused (Firefox stale-bus bug); everything else is Paused —
-        # still listed, since a row is how a paused source gets resumed
-        audible = status == "Playing" or name.split(".")[0].lower() in flowing
-        status = "Playing" if audible else "Paused"
-        track = " - ".join(x for x in (artist, title) if x) or "unknown track"
-        if NOISE_RE.search(track):
-            continue  # web-page noise (e.g. DSM release notes) is not music
-        path = None
-        if art.startswith("file://"):
-            path = urllib.parse.unquote(art[len("file://"):])
-        players.append({"name": name, "status": status, "track": track,
-                        "art": path})
-    return players
-
-
 class Menu:
     def __init__(self):
         self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
@@ -261,15 +129,10 @@ class Menu:
 
 
 
-    def toggle(self, _btn, name):
-        if name == "somafm":
-            # pause/resume the radio; a dead player resumes its last channel
-            somafm.act_toggle()
-        else:
-            subprocess.run(["playerctl", "-p", name, "play-pause"],
-                           capture_output=True, timeout=5)
-        GLib.timeout_add(250, self.sync)
-        return True
+    def toggle(self, _btn, target):
+        if target:
+            media.click_toggle(target)
+            self.sync()
 
     def sync(self):
         ppid = os.getppid()
@@ -296,16 +159,16 @@ class Menu:
         return True
 
     def _sync(self):
-        players = snapshot()
+        players = media.snapshot()
         seen = set()
-        for p in players:
+        for index, p in enumerate(players):
             seen.add(p["name"])
             row = self.row_by_name.get(p["name"])
             if row is None:
                 box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
                 btn = Gtk.Button(label="")
                 btn.set_relief(Gtk.ReliefStyle.NONE)
-                btn.connect("clicked", self.toggle, p["name"])
+                btn.connect("clicked", self.toggle, p["target"])
                 btn.set_size_request(34, -1)
                 lbl = Gtk.Label()
                 # fixed-width single line: every row is the same width and
@@ -325,7 +188,11 @@ class Menu:
                        "lbl": lbl}
                 self.row_by_name[p["name"]] = row
             playing = p["status"] == "Playing"
-            row["btn"].set_label("\uf04c" if playing else "\uf04b")
+            self.rows.reorder_child(row["box"], index)
+            controllable = bool(p["target"])
+            row["btn"].set_sensitive(controllable)
+            glyph = "\uf04c" if playing else "\uf04b"
+            row["btn"].set_label(glyph if controllable else "–")
             row["lbl"].set_label("%s: %s" % (pretty(p["name"]), p["track"]))
             row["lbl"].get_style_context().remove_class("paused")
             row["lbl"].get_style_context().remove_class("playing")

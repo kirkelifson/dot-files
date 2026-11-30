@@ -8,7 +8,7 @@
 #   yt-menu <url>      skip the menu, play the URL directly
 #
 # Playlists: ~/.config/yt-menu/playlists. Exactly ONE entry may be active:
-#   Name <TAB> URL
+#   Name URL   (URL = last token; the name may contain spaces, the URL never does)
 # Comment the others out with '#' — parked entries never load, and the
 # menu that appears (when nothing or several are active) lists them as
 # "(commented out)" so you always see what's configured. A URL may be a
@@ -35,7 +35,7 @@ seed_config() {
     mkdir -p "$CFG_DIR" 2>/dev/null || { toast "cannot create $CFG_DIR"; exit 1; }
     {
         printf '%s\n' \
-            '# yt-menu — exactly ONE active entry (uncommented):  Name <TAB> URL'
+            '# yt-menu — exactly ONE active entry (uncommented):  Name URL'
         printf '%s\n' '# Comment out what you are NOT playing; the active entry starts'
         printf '%s\n' '# immediately on launch (shuffled). URL = whole YouTube playlist'
         printf '%s\n' '# or a single video.'
@@ -65,10 +65,16 @@ default_browser() {
 }
 
 play() {
-    local url=$1 browser
+    local url=$1 browser runtime_dir
+    local -a ipc_args=()
     command -v mpv >/dev/null 2>&1 || { toast 'mpv is not installed'; exit 127; }
     browser=$(default_browser)
-    if mpv --fullscreen --shuffle "--ytdl-raw-options=cookies-from-browser=$browser" "$url"; then
+    # One private socket per player, so the bar can control the exact playlist.
+    if [[ -n ${XDG_RUNTIME_DIR:-} ]] && runtime_dir=$(mktemp -d "$XDG_RUNTIME_DIR/yt-menu.XXXXXXXX"); then
+        trap 'rm -f -- "$runtime_dir/mpv.sock"; rmdir -- "$runtime_dir"' EXIT
+        ipc_args=("--input-ipc-server=$runtime_dir/mpv.sock" --audio-client-name=yt-menu)
+    fi
+    if mpv --fullscreen --shuffle "${ipc_args[@]}" "--ytdl-raw-options=cookies-from-browser=$browser" "$url"; then
         exit 0
     fi
     toast 'playback failed — check the URL and that the browser is logged in'
@@ -86,9 +92,12 @@ menu() {
         /^[[:space:]]*$/ { next }
         {   line = $0; tag = "a"
             if (line ~ /^[ \t]*#/) { tag = "c"; sub(/^[ \t]*#+[ \t]*/, "", line) }
-            if (split(line, f, "\t") < 2 || f[1] == "" || f[2] == "") next
-            sub(/^[ \t]+/, "", f[1]); sub(/[ \t]+$/, "", f[1])
-            print tag "\t" f[1] "\t" f[2]
+            n = split(line, f, /[ \t]+/)
+            if (n < 1 || f[n] == "") next
+            if (tag == "c" && f[n] !~ /https?:\/\//) next # prose comments are not entries
+            name = f[1]; for (j = 2; j < n; j++) name = name " " f[j]
+            if (n == 1) name = f[n] # a bare URL line plays too
+            print tag "\t" name "\t" f[n]
         }' "$PLAYLISTS")
 
     local -a active_idx=()
@@ -117,7 +126,7 @@ menu() {
     done
     rows+=('URL…')
     if (( ${#rows[@]} == 1 )); then
-        toast "no playlists yet — add Name<TAB>URL lines to $PLAYLISTS"
+        toast "no playlists yet — add Name URL lines to $PLAYLISTS"
     fi
 
     local choice pick

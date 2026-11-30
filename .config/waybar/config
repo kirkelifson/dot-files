@@ -184,10 +184,8 @@
         "on-click": "sh -c 'exec $HOME/bin/waybar-yubikey verify'"
     },
 
-    // Now-playing: shows every MPRIS/flowing-audio source EXCEPT the SomaFM
-    // radio (waybar-media filters it via the mpv pid file — the somafm
-    // module's ♪, also the radio's control surface, is always on the bar).
-    // Play/pause only: the source picker lives on the VOL module
+    // Now-playing: prefer yt-menu's mpv over MPRIS and stream-title guesses.
+    // Left-click controls the displayed player; right-click lists sources.
     "custom/media": {
         "exec": "sh -c 'exec $HOME/bin/waybar-media'",
         "return-type": "json",

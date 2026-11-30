@@ -19,7 +19,7 @@ post-install.
 | `launcher` | Mod+d picker: apps, home files, shell commands, sway windows, calc, web search. `> cmd` runs, `= expr` calc, `web q` search; plain no-match runs as shell |
 | `sway-keys` | Mod+/ searchable cheat sheet of every sway binding; can run `exec` bindings from the menu |
 | `sway-pin` | Mod+Shift+p — floats the original window at its current frame and sticks it to every workspace on the same monitor; no copies or relaunches. Press again (or run `sway-pin unpin` with it focused) to unpin without closing it |
-| `yt-menu` | Mod+y — YouTube fullscreen in mpv: `~/.config/yt-menu/playlists` holds `Name <TAB> URL` lines of which exactly one is active (uncommented) and plays directly, shuffled; a menu explaining the state (marked `(commented out)` rows) appears only when 0 or 2+ entries are active. Auth via the default browser's cookies (`xdg-settings`) |
+| `yt-menu` | Mod+y — YouTube fullscreen in mpv: `~/.config/yt-menu/playlists` holds `Name URL` lines (URL = last token; the name may contain spaces) of which exactly one is active (uncommented) and plays directly, shuffled; a menu explaining the state (marked `(commented out)` rows) appears only when 0 or 2+ entries are active. Auth via the default browser's cookies (`xdg-settings`) |
 | `screensaver` | The idle chain's control point: `start` (aquarium), `should-lock`, `lock`, `start-force` (Mod+Shift+l). Consults `idle-gate` so fullscreen/mic-live windows suppress idle |
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire; resume covers return-to-desk lock-on-input |
 | `autotile` | smart dynamic tiling: browser workspaces → browser column (1/2, or 1/3 with two terminals) + row grid of terminals opposite; terminal-only → row grids (2x2, 3+2, 3+3...). Mod+a toggle; Mod+Shift+e swap halves; `retile` = Mod+Shift+t one-shot |
@@ -46,8 +46,8 @@ are the `exec` targets in `bin/`.
 | `waybar-net-rate` | `custom/net-rate` | Fixed-width live throughput |
 | `waybar-net-health` | `custom/net-health` | Gateway latency + packet loss quality check |
 | `waybar-bluetooth` + `waybar-bluetooth-menu` | `custom/bluetooth` | Device icons; click = connect/disconnect/scan/pair menu |
-| `waybar-media` | `custom/media` | Now-playing for every non-SomaFM source (MPRIS + flowing-audio fallback, Firefox stale-bus workaround). The somafm mpv is filtered by pid so the radio's stream never shows here; click = pause/play the shown source, right = per-source pause/play menu |
-| `waybar-media-menu` | (media module right-click) | Popup listing sources incl. SomaFM (playing/paused/stopped-but-resumable — resume assumes the last channel); click a row to pause/resume it |
+| `waybar-media` | `custom/media` | Now-playing prefers the active `yt-menu` playlist, then other players via MPRIS or PipeWire. SomaFM supplies its own track metadata. Left-click pauses or resumes the displayed player when controllable; right-click lists sources. |
+| `waybar-media-menu` | (media module right-click) | Lists the same sources, including paused players and resumable SomaFM. Rows without a control connection are display-only. |
 | `somafm` + `waybar-somafm-menu` | `custom/somafm` | SomaFM radio control, always on the bar: `▶ <station>` playing, `‖ <station>` paused, bare ♪ stopped (click play/pause; the now-playing module carries the artist - song). Right-click = channel picker popup, a resident daemon (first open ~0.2 s, later opens ~instant; lives ≤10 min hidden). Channel list cached durably in ~/.cache; listeners/lastPlaying refresh ~1 min from the stations API, the current song comes live off the stream |
 | `waybar-calendar` | `clock` click | Month-calendar popup |
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |
