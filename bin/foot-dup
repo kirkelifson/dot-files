@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""foot-dup — duplicate the focused foot terminal.
+
+Opens a new foot window in the focused terminal's same working directory,
+with the foreground process's command line (args and a job pipeline)
+pre-filled at the fresh fish prompt — NOT run: read it, edit it, press
+Enter.
+
+Keybinding: $mod+Shift+Return (arch/sway/config).
+
+Font carry-over: foot's ctrl+wheel zoom is per-instance and not
+introspectable, and sway tiles by pixels — so a zoomed source beside a
+default-font duplicate gets equal pixels but different cell grids, and
+window-size smallest then letterboxes the other terminal. The duplicate is
+therefore measured after mapping (kernel winsize on its pts + its sway
+rect, vs the source's cell size) and — when the grids disagree — respawned
+at a font size snapped to foot's own zoom grid (font-size-adjustment,
+default 0.5 pt per notation), which reproduces the manual wheel result
+exactly.
+
+How the "current running process" is found:
+  sway tree → focused foot → its child shell → /proc/<shell>/stat tpgid
+  (the terminal's real foreground pgid) → members of that pgid, ordered by
+  start time, rejoined with | as a pipeline. An idle shell duplicates as a
+  plain shell in the same directory (no prefill).
+
+Quoting is fish-shaped (the prefill lands in a fish reader): non-word args
+come out single-quoted with fish's \\' and \\\\ escapes.
+"""
+
+import fcntl
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+FOOT_APPS = {"foot", "footclient"}
+SHELLS = {"fish", "bash", "zsh", "sh", "dash", "nu"}
+SAFE_ARG = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
+DEFAULT_CWD = os.path.expanduser("~")
+FOOT_CONFIG = os.path.expanduser("~/.config/foot/foot.ini")
+DEBUG_LOG = f"/run/user/{os.getuid()}/foot-dup.log"
+
+
+def dlog(msg):
+    """One-line trace, only with FOOT_DUP_DEBUG set."""
+    if not os.environ.get("FOOT_DUP_DEBUG"):
+        return
+    try:
+        with open(DEBUG_LOG, "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+# foot defaults: 8 pt, 0.5 pt per zoom step (font-size-adjustment)
+FONT_DEFAULTS = ("monospace", 8.0, 0.5)
+# cell disagreement (cols or rows) beyond which the duplicate respawns
+CELL_TOLERANCE = 2
+# consecutive agreeing measurement reads before geometry counts as settled
+SETTLE_READS = 3
+# relative cell-width difference accepted as a font match (2%)
+CELL_MATCH_RATIO = 0.02
+
+
+def notify(msg):
+    try:
+        subprocess.Popen(["notify-send", "-a", "foot-dup", msg])
+    except OSError:
+        pass
+    print(f"foot-dup: {msg}", file=sys.stderr)
+
+
+def stat_named(pid):
+    """/proc/<pid>/stat fields we need, indexed per proc(5). comm may hold
+    spaces/parens — everything after the LAST ') ' is stable."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    comm_end = raw.rfind(") ")
+    nums = raw[comm_end + 2:].split()
+    # nums: state=0, ppid=1, pgrp=2, session=3, tty_nr=4, tpgid=5 after the
+    # parens (proc(5) fields 3..8), starttime = field 22 -> nums[19]
+    return {"pid": pid, "comm": raw[raw.find("(") + 1:comm_end],
+            "ppid": int(nums[1]), "pgrp": int(nums[2]), "tpgid": int(nums[5]),
+            "starttime": int(nums[19])}
+
+
+def child_pids(ppid):
+    out = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        st = stat_named(int(entry))
+        if st is not None and st["ppid"] == ppid:
+            out.append(int(entry))
+    return out
+
+
+def sway_tree():
+    try:
+        return json.loads(subprocess.run(
+            ["swaymsg", "-t", "get_tree", "--raw"], capture_output=True,
+            text=True, timeout=5).stdout)
+    except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
+        notify(f"cannot read sway tree: {type(exc).__name__}")
+        return None
+
+
+def focused_foot():
+    """Sway node of the focused foot client, or None."""
+    tree = sway_tree()
+    if tree is None:
+        return None
+
+    def walk(node):
+        if node.get("focused") and node.get("type") in ("con", "floating_con"):
+            return node
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            hit = walk(child)
+            if hit is not None:
+                return hit
+        return None
+
+    node = walk(tree)
+    if node is None or node.get("app_id") not in FOOT_APPS \
+            or not node.get("pid"):
+        return None
+    return node
+
+
+def node_by_pid(pid):
+    tree = sway_tree()
+    if tree is None:
+        return None
+
+    def walk(node):
+        if node.get("type") in ("con", "floating_con") \
+                and node.get("pid") == pid:
+            return node
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            hit = walk(child)
+            if hit is not None:
+                return hit
+        return None
+
+    return walk(tree)
+
+
+def shell_of_foot(foot_pid):
+    """The shell foot spawned — or its direct -e program when foot runs
+    standalone (launcher, file manager). Oldest child wins."""
+    kids = child_pids(foot_pid)
+    shells = [p for p in kids
+              if (s := stat_named(p)) and s["comm"] in SHELLS]
+    pool = shells or kids
+    return min(pool, key=lambda p: (stat_named(p) or {"starttime": 0})["starttime"]) \
+        if pool else None
+
+
+def cwd_of(pid):
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return DEFAULT_CWD
+    return cwd if os.path.isdir(cwd) else DEFAULT_CWD
+
+
+def tty_winsize(pid):
+    """(rows, cols) of pid's controlling terminal via TIOCGWINSZ — the same
+    grid tmux reports for attached clients; works on another process's pts
+    for processes of the same user."""
+    try:
+        tty = os.readlink(f"/proc/{pid}/fd/0")
+        if not tty.startswith("/dev/pts/"):
+            return None
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY)
+        try:
+            buf = fcntl.ioctl(fd, termios.TIOCGWINSZ,
+                              struct.pack("HHHH", 0, 0, 0, 0))
+            rows, cols = struct.unpack("HHHH", buf)[:2]
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    return (rows, cols) if rows and cols else None
+
+
+def tmux_window_ws(shell_pid):
+    """(rows, cols) of the tmux window the shell's pts currently displays,
+    when that pts is a tmux client's tty; None otherwise.
+
+    Diagnostic helper only (the live path uses the pts grid directly): the
+    pts of an attached client carries the window grid, so this usually
+    equals tty_winsize and exists for debugging the letterbox/crop state."""
+    try:
+        tty = os.readlink(f"/proc/{shell_pid}/fd/0")
+    except OSError:
+        return None
+    if not tty.startswith("/dev/pts/"):
+        return None
+    try:
+        out = subprocess.run(
+            ["tmux", "list-clients", "-F", "#{client_tty}"],
+            capture_output=True, text=True, timeout=5).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if tty not in out.splitlines():
+        return None
+    try:
+        ws = subprocess.run(
+            ["tmux", "display-message", "-p", "-t", tty,
+             "#{window_height} #{window_width}"],
+            capture_output=True, text=True, timeout=5).stdout.split()
+        rows, cols = int(ws[0]), int(ws[1])
+    except (subprocess.TimeoutExpired, OSError, IndexError, ValueError):
+        return None
+    return (rows, cols) if rows and cols else None
+
+
+def fg_members(shell_pid):
+    """The foreground job of shell_pid's terminal: every process sharing the
+    shell's tpgid (proc(5) field: the pgid that owns the tty for now),
+    oldest-first = pipeline order. Empty when the shell holds the fg itself
+    (idle prompt)."""
+    shell = stat_named(shell_pid)
+    if shell is None:
+        return []
+    members = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        st = stat_named(int(entry))
+        if st is not None and st["pgrp"] == shell["tpgid"]:
+            members.append(st)
+    members.sort(key=lambda s: (s["starttime"], s["pid"]))
+    if shell["pgrp"] == shell["tpgid"]:
+        return [s for s in members if s["pid"] != shell_pid]
+    return members
+
+
+def fish_quote(s):
+    """A fish single-quoted literal that re-parses to exactly s (fish honors
+    only \\' and \\\\ inside single quotes)."""
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def display_cmd(members, shell_pid):
+    """Runnable string for the fg job. Direct children of the shell join as
+    a pipeline with |; re-parented members fall back to the oldest argv."""
+    if not members:
+        return None
+    kids = set(child_pids(shell_pid))
+    direct = [s for s in members if s["pid"] in kids]
+    chosen = direct if direct else [members[0]]
+    parts = []
+    for s in chosen:
+        try:
+            with open(f"/proc/{s['pid']}/cmdline", "rb") as f:
+                raw_args = f.read().split(b"\0")
+        except OSError:
+            continue
+        args = [a.decode("utf-8", "replace") for a in raw_args if a]
+        if args:
+            parts.append(" ".join(
+                a if SAFE_ARG.fullmatch(a) else fish_quote(a) for a in args))
+    return " | ".join(parts) or None
+
+
+def foot_font():
+    """(family, size, adjustment-in-points) from foot.ini. A non-point
+    font-size-adjustment (px/percent) returns adj=None — the snapped carry
+    only works for point-based zooms."""
+    family, size, adj = FONT_DEFAULTS
+    try:
+        with open(FOOT_CONFIG) as f:
+            text = f.read()
+    except OSError:
+        return family, size, adj
+    m = re.search(r'^\s*font\s*=\s*(.+?)\s*$', text, re.M)
+    if m:
+        spec = m.group(1).strip().strip('"')
+        if ":size=" in spec:
+            family, _, sz = spec.rpartition(":size=")
+            try:
+                size = float(sz)
+            except ValueError:
+                size = FONT_DEFAULTS[1]
+        else:
+            family = spec
+    m = re.search(r"^\s*font-size-adjustment\s*=\s*([0-9.]+)\s*$", text,
+                  re.M)
+    if m:
+        adj = float(m.group(1))
+    elif re.search(r"^\s*font-size-adjustment\s*=", text, re.M):
+        adj = None  # px/percent/other form: snapping unsupported
+    return family, size, adj
+
+
+def spawn(cwd, prefill, font=None):
+    """Start the duplicate foot; returns the Popen. `font` is a
+    (family, size) override for the carry."""
+    args = ["foot", "-D", cwd]
+    if font:
+        args += ["-f", f"{font[0]}:size={font[1]:g}"]
+    if prefill:
+        # One-shot handler armed only in this fish instance: fires on the
+        # FIRST prompt (the reader is live there, so the text actually
+        # lands), pre-fills the buffer, then removes itself for later
+        # prompts. `commandline` at -C startup time does not stick.
+        init = ("function __foot_dup --on-event fish_prompt; "
+                f"commandline -r {fish_quote(prefill)}; "
+                "functions -e __foot_dup; end")
+        args += ["--", "fish", "-C", init]
+    else:
+        args += ["--", "fish"]
+    return subprocess.Popen(args)
+
+
+def measure_dup(pid, deadline_s=4.0):
+    """(cell_w, cell_h), (rows, cols) of a running foot once it has mapped,
+    raised stable geometry, and stopped moving; None if never measurable.
+    Requires SETTLE_READS consecutive agreeing reads (3 polls apart) — the
+    first read of a fresh window can still be mid-tile; the last read is
+    the deadline fallback. `pid` is the bare foot pid."""
+    def alive(p):
+        try:
+            os.kill(p, 0)
+            return True
+        except OSError:
+            return False
+
+    deadline = time.time() + deadline_s
+    streak = 0
+    prev = None
+    while time.time() < deadline and alive(pid):
+        shell = shell_of_foot(pid)
+        win = tty_winsize(shell) if shell else None
+        node = node_by_pid(pid)
+        cur = None
+        if win and node and node.get("rect", {}).get("width"):
+            rect = node["rect"]
+            cur = (win, rect["width"], rect["height"])
+        if cur is not None and cur == prev:
+            streak += 1
+            if streak >= SETTLE_READS:
+                break
+        else:
+            streak = 0
+        prev = cur if cur is not None else prev
+        time.sleep(0.2)
+    if prev is None:
+        return None
+    rows, cols = prev[0]
+    return (prev[1] / cols, prev[2] / rows), (rows, cols)
+
+
+def carry_font(cwd, prefill, node, src_shell):
+    """Spawn the duplicate and, when its cell grid disagrees with the
+    source's, respawn it at a zoom-grid-snapped font size. Each respawn is
+    re-measured and corrected against the source — bounded, so residual
+    sizing noise converges instead of compounding."""
+    family, size, adj = foot_font()
+    # The pts of an attached (even letterboxed or cropped) client carries the
+    # tmux window grid, and rect/width over that grid is the terminal's
+    # rendered cell size — the physical font size to clone.
+    src_ws = tty_winsize(src_shell) if src_shell else None
+    rect = node.get("rect", {})
+    if not (src_shell and src_ws and adj
+            and rect.get("width") and rect.get("height")):
+        dlog(f"plain spawn: src_shell={src_shell} src_ws={src_ws} rect={rect}")
+        spawn(cwd, prefill)
+        return
+    target_cell = rect["width"] / src_ws[1]
+
+    # Estimate the target font size from the CELL-SIZE ratio only: the glyph
+    # advance is exactly linear in points, so size ∝ target_cell/cell_now.
+    # (A pure column-count version was tried and is wrong across tiles of
+    # different pixel widths; grid *counts* only line up when both terminals
+    # have equal pixels — cell size is the invariant.) Size snaps onto
+    # foot's zoom grid so a manual ctrl+wheel size is reproduced exactly.
+    def snapped_size(base_size, measure):
+        cells, _ws = measure
+        size_est = base_size * target_cell / cells[0]
+        steps = round((size_est - size) / adj)
+        steps = max(-steps_limit, min(steps_limit, steps))
+        return size + steps * adj
+
+    steps_limit = round((30 - size) / adj)  # absurdly zoomed ceiling
+    proc = spawn(cwd, prefill)
+    cur_size = size
+    for attempt in range(3):  # fit + up to two verification passes
+        got = measure_dup(proc.pid)
+        if got is None:
+            if attempt:
+                notify("foot-dup: could not re-measure the duplicate — "
+                       "set the font manually with ctrl+=/ctrl+-")
+            return  # measured nothing; the plain duplicate stays
+        cells, ws = got
+        dlog(f"attempt={attempt} size={cur_size} measured={ws} "
+             f"cells={cells[0]:.3f}x{cells[1]:.3f}")
+        # match = physical cell width within 2% of the target cell — grid
+        # counts can only ever coincide for equal-pixel tiles, a condition
+        # sway, not this script, controls
+        off_ratio = abs(cells[0] - target_cell) / target_cell
+        if off_ratio < CELL_MATCH_RATIO:
+            if attempt:  # locked on after a correction
+                notify(f"foot-dup: font matched at {cur_size:g}pt")
+            return  # grids agree (or the correction nailed it)
+        delta = snapped_size(cur_size, (cells, ws)) - cur_size
+        dlog(f"delta={delta} -> cur_size={cur_size + delta}")
+        if delta == 0:
+            return  # estimate says we are already on-grid; leave it
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        time.sleep(0.2)
+        cur_size += delta
+        proc = spawn(cwd, prefill, font=(family, cur_size))
+    notify(f"foot-dup: applied {cur_size:g}pt — residual {off_ratio:.1%} "
+           f"cell mismatch; adjust with ctrl+=/ctrl+-")
+
+
+def main():
+    node = focused_foot()
+    if node is None:
+        notify("focus a foot terminal to duplicate it")
+        return 1
+    src_shell = shell_of_foot(node["pid"])
+    cwd = cwd_of(node["pid"] if src_shell is None else src_shell)
+    prefill = None
+    if src_shell is not None:
+        prefill = display_cmd(fg_members(src_shell), src_shell)
+    try:
+        carry_font(cwd, prefill, node, src_shell)
+    except OSError as exc:
+        notify(f"could not spawn foot: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
