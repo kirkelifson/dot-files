@@ -27,6 +27,7 @@ post-install.
 | `set-wallpaper` | Mod+w (or `set-wallpaper <name>`); also mirrors the choice into the SDDM background |
 | `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper |
 | `toggle-nightlight` | Mod+n — single toggle for gammastep; writes the state file the waybar module reads |
+| `foot-dup` | Mod+Shift+Return — duplicate the focused foot: same working directory, the foreground process's command line (incl. pipeline members) pre-filled at the prompt, not started |
 
 File browsing: yazi (terminal) via Mod+Shift+f or the `y` fish alias — the
 session ships no GUI file manager by design.
@@ -99,6 +100,7 @@ Prefix `C-a`; the tmux-side bindings are in
 | `tai` | Standalone project-centric agentic tmux sessions (per-harness named) |
 | `tai-monitor` | Lazygit monitor pane for `tai` sessions |
 | `tai-relayout` | Re-applies `tai` window proportions after resize (window-resized hook) |
+| `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 | `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 
 ## Shell (fish)

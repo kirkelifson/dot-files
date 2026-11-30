@@ -11,8 +11,6 @@ set $term foot
 set $browser firefox
 
 font pango:monospace 12
-default_border pixel 2
-default_floating_border pixel 2
 input type:keyboard {
     repeat_delay 300
     repeat_rate 50
@@ -93,6 +91,9 @@ exec dex -a
 
 ######## Launcher / terminal / clipboard ########
 bindsym $mod+Return exec $term
+# Duplicate: new foot in the focused terminal's cwd with its foreground
+# process pre-filled at the prompt — nothing starts until you press Enter
+bindsym $mod+Shift+Return exec ~/bin/foot-dup
 # browser: $mod+b is splith (i3-standard), so $mod+i
 bindsym $mod+i exec $browser
 # launcher: fzf in a floating foot window — apps, home files, shell commands
@@ -192,11 +193,9 @@ bindsym $mod+Shift+minus move scratchpad
 # Show / cycle through scratchpad windows
 bindsym $mod+minus scratchpad show
 
-######## Mouse: move/resize floating views (left-drag / right-drag) ########
 floating_modifier $mod
 
 ######## Float / fullscreen / close / exit ########
-bindsym $mod+space floating toggle
 bindsym $mod+f fullscreen toggle
 # close window: $mod+q (Mod+Shift+c kept as alias; i3 muscle memory)
 bindsym $mod+q kill
@@ -228,14 +227,7 @@ bindsym $mod+w exec ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
 # Float dialog-ish windows
-for_window [app_id="pavucontrol"] floating enable
-for_window [app_id="nm-connection-editor"] floating enable
-for_window [title="Picture-in-Picture"] floating enable, sticky enable
-for_window [window_role="pop-up"] floating enable
-for_window [window_role="dialog"] floating enable
-for_window [window_type="dialog"] floating enable
 # launcher: centered floating picker window
-for_window [app_id="launcher"] floating enable, resize set width 1200 px height 700 px, move position center
 # Steam Big Picture (Moonlight "Steam" tile): open on its own workspace so it
 # never buries the desktop — BPM maps as a fullscreen view on the CURRENT
 # workspace and reads as "the desktop closed", though it never actually exits.

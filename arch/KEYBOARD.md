@@ -27,6 +27,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | Keys | Action |
 |---|---|
 | `$mod+Return` | foot terminal (from foot server: instant) |
+| `$mod+Shift+Return` | duplicate the focused foot: same cwd, foreground process pre-filled at the prompt — Enter runs it (`bin/foot-dup`) |
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
@@ -100,7 +101,6 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+q` (or `$mod+Shift+c`) | close window |
 | `$mod+Shift+q` | swaynag confirmation → exit sway |
 | `$mod+Shift+l` | lock now (fish replaces lock view; real lock on first input) |
-
 ### Screenshots & media
 
 | Keys | Action |
@@ -123,8 +123,8 @@ the prefix through to a nested tmux (or a CLI like Claude Code).
 |---|---|
 | `C-a r` | reload tmux config |
 | `C-a \|` | duplicate focused pane left/right (same command + cwd) |
+| `C-a \|` | duplicate focused pane left/right (same command + cwd) |
 | `C-a _` | duplicate focused pane top/bottom (same command + cwd) |
-| `C-a c` | new window (in current directory) |
 | `C-a h j k l` | move focus left / down / up / right |
 | `C-a H J K L` | resize pane 5 cells (repeatable) |
 | `C-a f` | tmux-sessionizer — pick/attach a project session |
