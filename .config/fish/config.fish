@@ -8,7 +8,13 @@ export PATH="$PATH:/Users/kirk/.docker/bin"
 set -gx EDITOR nvim
 set -gx VISUAL $EDITOR
 set -gx BUNDLER_EDITOR $EDITOR
+set -gx BUNDLE_IGNORE_FUNDING_REQUESTS true
 set -gx PS_FORMAT "pid,user:20,cmd:200,etime,pcpu,rss"
+
+# ssh-agent (systemd user service) — CLI shells that don't inherit systemd env
+if test -z "$SSH_AUTH_SOCK" -a -S "$XDG_RUNTIME_DIR/ssh-agent.socket"
+    set -gx SSH_AUTH_SOCK "$XDG_RUNTIME_DIR/ssh-agent.socket"
+end
 
 # Locale
 set -gx LC_ALL en_US.UTF-8

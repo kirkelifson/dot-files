@@ -1,0 +1,9 @@
+[Unit]
+Description=SSH key agent (per-user, socket at %t/ssh-agent.socket)
+
+[Service]
+ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-agent.socket
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
