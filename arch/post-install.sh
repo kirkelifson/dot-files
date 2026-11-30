@@ -463,6 +463,24 @@ global_prep_cmd = [{"name":"Moonlight session","do":"/home/$TARGET_USER/bin/suns
 EOF
 fi
 
+step "ChatGPT desktop app (Codex GUI) — official OpenAI pacman repo"
+# OpenAI supports Arch directly (learn.chatgpt.com/docs/linux/linux-app). Its
+# installer verifies the repo signing-key fingerprint against a pinned value,
+# adds /etc/pacman.d/openai-chatgpt.conf (SigLevel = Required), and installs
+# chatgpt-bin from the signed repo (a full pacman -Syu with normal prompts).
+# Updates flow through plain `pacman -Syu` afterwards — no AUR, no builds.
+if pacman -Q chatgpt-bin >/dev/null 2>&1; then
+  echo "  chatgpt-bin $(pacman -Q chatgpt-bin | awk '{print $2}') — updates come with pacman -Syu"
+else
+  AI_INSTALLER=$(mktemp)
+  curl --proto '=https' --tlsv1.2 -fsL -o "$AI_INSTALLER" \
+    https://persistent.oaistatic.com/codex-app-prod/linux/install-arch.sh \
+    || warn "could not download the official OpenAI installer — see learn.chatgpt.com/docs/linux/linux-app"
+  [[ -s $AI_INSTALLER ]] && { bash "$AI_INSTALLER" \
+    || warn "OpenAI installer failed — download it and run 'sudo bash install-arch.sh' manually"; }
+  rm -f "$AI_INSTALLER"
+fi
+
 step "Plexamp (Plex music client, pinned ${PLEXAMP_VER}) — x64 AppImage"
 # Same version-aware pattern as Sunshine: the pin stamp (/opt/plexamp/VERSION)
 # is the installed version — exact match = no-op; any other = warn (never
