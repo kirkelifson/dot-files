@@ -19,8 +19,10 @@
 #   tai                       fzf-pick an existing session
 #   tai <project|path>        attach to its session (any harness), else create
 #                             one with the default harness; a path (absolute,
-#                             relative or cast-quoted ~) is used as-is and is
-#                             NOT projects-root-relative — only a bare name is
+#                             relative or cast-quoted ~) is canonicalized to
+#                             its full path (so `tai .` works from inside a
+#                             project) and is NOT projects-root-relative —
+#                             only a bare name is
 #   tai --new <name|path>     mkdir (under $TAI_PROJECTS_DIR unless a path is
 #                             given), git init, register a hermes project,
 #                             build the session
@@ -131,7 +133,15 @@ resolve_dir() { # $1 = path or project name; prints the project directory
     '~' | '~'/*) p="${p/#\~/$HOME}" ;;
   esac
   if [ -d "$p" ]; then
-    [ "$p" = "/" ] && printf '%s' "$p" || printf '%s' "${p%/}"
+    # Canonicalize: a relative argument (".", "..", subdirs) must resolve to
+    # the full path or the session name/lookup collapses to "_" and
+    # `tmux -c` gets the tmux server's cwd instead of the project dir.
+    local full
+    if full="$(cd -- "$p" 2>/dev/null && pwd -P)"; then
+      printf '%s' "$full"
+    else
+      [ "$p" = "/" ] && printf '%s' "$p" || printf '%s' "${p%/}"
+    fi
   else
     [ -d "$projects_root/$p" ] || mkdir -p "$projects_root"
     printf '%s' "$projects_root/$p"
