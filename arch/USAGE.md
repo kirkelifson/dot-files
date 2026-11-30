@@ -148,6 +148,7 @@ sourced in the interactive block.
 | `git-top-contributors` | Contributors by commit count |
 | `grep-rails PATTERN` | Rails-tree grep (app/config/lib/spec) |
 | `hex2int` | Hex → integer |
+| `foot-font` | Switch the foot terminal font — `cycle` (bound to Mod+o) or a name prefix (`foot-font iosevka`); appends the mono/CJK/emoji fallback chain |
 | `oldest-line` | Find the oldest changed line in a repo |
 | `osx-restart-dock/finder/menubar` | macOS UI restarts |
 | `password` | Random password generator (Ruby) |

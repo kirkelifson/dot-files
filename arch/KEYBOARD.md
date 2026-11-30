@@ -34,6 +34,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | `$mod+y` | YouTube: fullscreen mpv; the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/yt-menu`; cookies from the default browser) |
 | `$mod+Shift+f` | file manager — yazi in its own foot window (`y` alias in fish too) |
 | `$mod+slash` | searchable keybinding cheat sheet (`bin/sway-keys`) |
+| `$mod+o` | switch foot terminal font (cycles JetBrainsMono ↔ Iosevka; applies to new windows) |
 | `$mod+Shift+r` | reload sway config in place |
 
 ### Workspaces (dwm tags → 1..9)

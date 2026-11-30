@@ -231,8 +231,13 @@ fastfetch
 # terminal audio visualizer (PipeWire stack is complete — works out of the box)
 cava
 
-# fonts (FiraCode for terminal/UI, keeps Nerd Font glyphs for prompts)
+# fonts (JetBrains Mono for terminal/UI — foot-font cycles to Iosevka;
+# FiraCode kept as a third option/fallback)
 ttf-firacode-nerd
+ttf-jetbrains-mono-nerd
+ttf-iosevka-nerd
+# broad script coverage (Gurmukhi, Cherokee, Runic...) beyond Noto base
+noto-fonts-extra
 # emoji fallback — without it every emoji in foot/waybar is a tofu box
 noto-fonts-emoji
 # fallback for U+2624 ☤ (Hermes status-bar brand glyph) — FiraCode lacks it

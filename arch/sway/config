@@ -198,6 +198,9 @@ bindsym $mod+minus scratchpad show
 
 floating_modifier $mod
 
+######## Terminal font: cycle JetBrainsMono <-> Iosevka (new windows) ########
+bindsym $mod+o exec ~/bin/foot-font cycle
+
 ######## Float / fullscreen / close / exit ########
 bindsym $mod+f fullscreen toggle
 # close window: $mod+q (Mod+Shift+c kept as alias; i3 muscle memory)
