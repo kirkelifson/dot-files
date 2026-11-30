@@ -119,7 +119,7 @@ Functions in `~/.config/fish/functions/`.
 | `cmdgen` (`Ctrl+G`) | Replace the command line with a Hermes-generated shell command |
 | `bt-scan` (+ `__bt_*` helpers) | Scan nearby Bluetooth devices: vendor, UUIDs, signal bars |
 | `bt-watch` | Live signal strength for one Bluetooth device |
-| `lmstudio` | Probe an LM Studio endpoint and list served models |
+| `ollama-host` | Show or retarget the ollama endpoint (opencode/pi/hermes `*local` aliases); bare host defaults to `:11434`, `local` resets. Named `-host` so the real `ollama` CLI stays unshadowed |
 | `dotfiles-lint` | Run the dot-files CI lint suite locally (shellcheck/fish -n/Brewfile/actionlint/gitleaks) |
 | `fish_prompt` | Custom prompt; failed commands are logged to `failed_history` by the postexec hook in config.fish |
 
