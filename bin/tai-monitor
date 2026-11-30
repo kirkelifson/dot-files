@@ -4,7 +4,7 @@
 # Defaults to lazygit in the pane's working directory (the project dir). When
 # it exits, a menu rotates through the other views; pick one with a keypress:
 #
-#   [1] btop (system stats)   [3] lazydocker
+#   [1] btop (system stats)   [3] lazydocker   [5] ops (health watcher)
 #   [2] network log           [4] lazygit        [q] quit to a shell
 
 run_view() {
@@ -33,21 +33,29 @@ run_view() {
         echo 'lazygit not installed'; sleep 2
       fi
       ;;
+    5)
+      if command -v tai-ops >/dev/null 2>&1; then
+        exec tai-ops # the watcher loops; leave by killing or respawning the pane
+      else
+        echo 'tai-ops not installed'; sleep 2
+      fi
+      ;;
   esac
 }
 
 first="${1:-4}" # default view: lazygit
 while :; do
   clear
-  printf 'monitor: [1] stats  [2] net log  [3] lazydocker  [4] lazygit  [q] quit\n'
+  printf 'monitor: [1] stats  [2] net log  [3] lazydocker  [4] lazygit  [5] ops  [q] quit\n'
   if [ -n "$first" ]; then
     k="$first"
     first=""
   else
     read -rsn1 k || exit 0
-    [ "$k" = q ] && exit 0
+    [ "$k" = q ] && exec "${SHELL:-/bin/sh}" # "[q] quit" is honest: the pane
+    # stays alive as a shell (dead panes only happen to real crashes now)
   fi
   case "$k" in
-    1 | 2 | 3 | 4) run_view "$k" ;;
+    1 | 2 | 3 | 4 | 5) run_view "$k" ;;
   esac
 done

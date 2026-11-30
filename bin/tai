@@ -6,10 +6,10 @@
 #
 #   +----------------------------------+--------------+
 #   |                                  | monitor      |
-#   | harness pane 1                   |              |
+#   | harness pane 1                   | (lazygit)    |
 #   |                                  +--------------+
-#   |                                  | term (shell) |
-#   +----------------------------------+              |
+#   |                                  | ops          |
+#   +----------------------------------+ (health)     |
 #   | harness pane 2                   |              |
 #   +----------------------------------+--------------+
 #   | free shell (full-width work terminal, 7 rows)   |
@@ -40,7 +40,7 @@
 projects_root="${TAI_PROJECTS_DIR:-$HOME/projects}"
 default_harness="${TAI_HARNESS:-hermes}"
 
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^# Settings/p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "tai: $*" >&2; exit 1; }
 
 session_exists() { tmux has-session -t="$1" 2>/dev/null; }
@@ -51,7 +51,12 @@ harness_pane_cmd() {
   # default-command shell (fish here), so keep the fallback fish-safe.
   local h="$1"
   if command -v "$h" >/dev/null 2>&1; then
-    printf '%s' "$h"
+    case "$h" in
+      # Resume-aware launcher: a respawned hermes pane drops back into the
+      # project's latest conversation (bin/tai-hermes).
+      hermes) printf '%s' "tai-hermes" ;;
+      *) printf '%s' "$h" ;;
+    esac
   else
     printf "echo 'tai: %s not installed — plain shell instead'; exec %s" \
       "$h" "${SHELL:-/bin/sh}"
@@ -60,7 +65,7 @@ harness_pane_cmd() {
 
 create_session() { # $1 = project dir, $2 = harness; prints the session name
   local dir="$1" harness="$2"
-  local safename base name i agent_cmd p1 p2 mon_id term_id shell_id
+  local safename base name i agent_cmd p1 p2 mon_id ops_id shell_id
 
   safename="$(basename "$dir" | tr . _)"
   base="$harness-$safename"
@@ -102,9 +107,10 @@ create_session() { # $1 = project dir, $2 = harness; prints the session name
   # right column (30%): monitor on top, full column height at first
   mon_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -h -l 30% \
     -c "$dir" tai-monitor)"
-  # monitor column: term takes the bottom 75%, monitor keeps the top 25%
-  term_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$mon_id" -v -l 75% \
-    -c "$dir")"
+  # monitor column: ops watcher takes the bottom 45% (failed services,
+  # journal errors, containers — bin/tai-ops), monitor keeps the top 55%
+  ops_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$mon_id" -v -l 45% \
+    -c "$dir" tai-ops)"
   # left side, agent panes stacked: agent 2 slightly taller (55%)
   p2="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -v -l 55% \
     -c "$dir" "$agent_cmd")"
@@ -112,8 +118,21 @@ create_session() { # $1 = project dir, $2 = harness; prints the session name
   tmux select-pane -t "$p1" -T "$harness:1"
   tmux select-pane -t "$p2" -T "$harness:2"
   tmux select-pane -t "$mon_id" -T monitor
-  tmux select-pane -t "$term_id" -T term
+  tmux select-pane -t "$ops_id" -T ops
   tmux select-pane -t "$shell_id" -T shell
+  # Keep exited panes on screen: a crashed agent keeps its scrollback and
+  # shows up as "! N dead pane" in the status bar (bin/tmux-status-health)
+  # instead of vanishing silently. Agent panes additionally respawn the
+  # harness on a CLEAN exit (status 0, e.g. Ctrl+C) via the pane-died hook
+  # (bin/tai-agent-respawn); a crash stays frozen for inspection, and any
+  # pane can be respawned by hand with prefix+e (Switch Agent menu).
+  for pid in "$p1" "$p2" "$mon_id" "$ops_id"; do
+    tmux set-option -p -t "$pid" remain-on-exit on
+  done
+  for pid in "$p1" "$p2"; do
+    tmux set-hook -p -t "$pid" pane-died \
+      "run-shell '$HOME/bin/tai-agent-respawn $pid'"
+  done
   # The hook fires per resize event, often mid-stretch (that's why it's
   # delayed by 1s and serialized with flock inside tai-relayout): tmux
   # re-stretches panes whenever the client size changes, so the ratios need

@@ -83,7 +83,7 @@ Edit `search_dirs` in `bin/tmux-sessionizer` to configure which directories to s
 
 ### tai — agentic project sessions
 
-Project-centric tmux sessions named after the leading agent harness (`hermes-myproj`, `pi-myproj`, ...), laid out with two agent panes and a monitor pane (lazygit by default, with btop / network log / lazydocker on its in-pane menu via `bin/tai-monitor`) across the top, and a full-width free shell along the bottom:
+Project-centric tmux sessions named after the leading agent harness (`hermes-myproj`, `pi-myproj`, ...): two agent panes stacked (70% of the width), a right column with lazygit on top (btop / network log / lazydocker / the `tai-ops` health watcher on its in-pane menu via `bin/tai-monitor`) and the `bin/tai-ops` watcher below (failed services, journal errors, running containers — refreshed passively, no CPU/mem duplication of waybar), and a full-width free shell along the bottom. Agent/monitor/ops panes have `remain-on-exit`: a crashed pane keeps its scrollback and raises `! N dead pane` in the status bar. Agent panes run through `bin/tai-hermes`: it starts hermes fresh when the project has no sessions, and otherwise resumes the project's latest conversation — so an accidental `Ctrl+C` (the pane respawns itself on a clean exit via `bin/tai-agent-respawn`) drops you back into the same thread; a crash stays frozen for inspection, and any pane can be respawned by hand via `ctrl+a e`.
 
 ```bash
 tai --new myproj          # mkdir + git init + hermes project + session

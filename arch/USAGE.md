@@ -100,8 +100,11 @@ Prefix `C-a`; the tmux-side bindings are in
 | `tmux-fit-layout` | client-attached hook: fit the agents grid to laptop vs external width |
 | `tmux-worktree` (`C-a W`) | Git worktree for a branch + its own agents session |
 | `tmux-git-status` | Status-bar git: branch, ahead/behind, dirty, loud conflict warning |
-| `tai` | Standalone project-centric agentic tmux sessions (per-harness named) |
-| `tai-monitor` | Lazygit monitor pane for `tai` sessions |
+| `tai` | Standalone project-centric agentic tmux sessions (per-harness named); agent/monitor/ops panes stay on screen after exit (`remain-on-exit`); agent panes auto-respawn the harness on a clean exit via `tai-agent-respawn` |
+| `tai-agent-respawn` | `pane-died` hook target for `tai` agent panes: clean exit (status 0) respawns the harness in place (mapping a legacy plain `hermes` start command to `tai-hermes`); a crash stays frozen with scrollback until respawned via `ctrl+a e` |
+| `tai-hermes` | Resume-aware hermes launcher — the start command of `tai` hermes agent panes: resumes the project's latest hermes session when one exists (fresh otherwise), so hooks, dup-split and the Switch Agent menu all relaunch into the same thread |
+| `tai-monitor` | Lazygit monitor pane for `tai` sessions (in-pane menu: btop, network log, lazydocker, `tai-ops`) |
+| `tai-ops` | Passive dev-environment watcher pane: failed services, error-priority journal (10 min), running containers; `TAI_OPS_INTERVAL` sets the refresh |
 | `tai-relayout` | Re-applies `tai` window proportions after resize (window-resized hook) |
 | `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 

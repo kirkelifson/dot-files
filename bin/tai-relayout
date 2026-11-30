@@ -3,7 +3,7 @@
 #
 # tai registers this as the window-resized hook (delayed + serialized), because
 # tmux re-stretches panes whenever the client size changes, which distorts the
-# fixed 7-row shell and the monitor/term ratios. It verifies its own work
+# fixed 7-row shell and the monitor column ratios. It verifies its own work
 # against live geometry and retries, because a resize storm can tear reads and
 # leave a half-applied pass. Skips any window that doesn't look like a tai
 # `agents` layout (identified positionally: one full-width pane along the
@@ -12,8 +12,7 @@
 #
 # Layout ratios must match bin/tai's create_session:
 #   agent column  70% wide, agent 1 = 45% of the column height
-#   monitor       top 25% of the column height
-#   term          the rest of the monitor column
+#   monitor       top 55% of the right column height (below: tai-ops, 45%)
 #   shell         7 fixed rows along the bottom
 
 apply_pass() { # $1 = window, $2 = width, $3 = height; prints nothing
@@ -31,7 +30,7 @@ apply_pass() { # $1 = window, $2 = width, $3 = height; prints nothing
   [ "$top" -ge 10 ] || return 1
   aw=$((w * 70 / 100))
   ah=$((top * 45 / 100))
-  mh=$((top * 25 / 100))
+  mh=$((top * 55 / 100))
 
   panes="$(tmux list-panes -t "$win" -F '#{pane_id} #{pane_top} #{pane_left} #{pane_height}')"
 
@@ -54,7 +53,7 @@ check_pass() { # $1 = window; rc 0 when every ratio matches the LIVE geometry
   w="$(tmux display-message -p -t "$win" '#{window_width}')" || return 1
   h="$(tmux display-message -p -t "$win" '#{window_height}')" || return 1
   local top=$((h - 8))
-  local aw=$((w * 70 / 100)) ah=$((top * 45 / 100)) mh=$((top * 25 / 100))
+  local aw=$((w * 70 / 100)) ah=$((top * 45 / 100)) mh=$((top * 55 / 100))
   [ "$top" -ge 10 ] || return 1
 
   tmux list-panes -t "$win" -F '#{pane_width} #{pane_height} #{pane_top} #{pane_left}' |

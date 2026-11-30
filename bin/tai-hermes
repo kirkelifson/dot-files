@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# tai-hermes — hermes launcher for tai agent panes: a relaunch drops back into
+# the project's latest conversation instead of a blank session.
+#
+# The point: an accidental Ctrl+C exits the hermes TUI, and tai's pane-died
+# hook (bin/tai-agent-respawn) respawns the pane's start command — this
+# script — into the same thread. `hermes --resume latest --in <dir>` looks
+# dir-scoped but silently falls back to the GLOBAL most-recent session when
+# the directory has none (verified live: an empty scratch dir resumed an
+# unrelated thread, rc=0) — so the `sessions list --workspace` gate decides
+# between resume and fresh, never blindly resume.
+set -euo pipefail
+
+if hermes sessions list --limit 1 --workspace "$PWD" 2>/dev/null | grep -q '[^[:space:]]'; then
+  exec hermes --resume latest --in "$PWD"
+fi
+exec hermes

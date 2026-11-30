@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# tai-ops — dev-environment health watcher for tai sessions (the pane below
+# the lazygit monitor). A passive refresh loop, not a menu: the interactive
+# views (btop / net log / lazydocker / lazygit) stay in bin/tai-monitor; this
+# pane only surfaces things that are wrong or worth reacting to:
+#
+#   failed services  — systemd units in a failed state (system + user scope)
+#   journal errors   — error-priority journal lines from the last 10 minutes
+#   containers       — running podman/docker containers
+#
+# System stats (CPU/mem/disk/network) live in the user's waybar; they are
+# deliberately not repeated here.
+#
+# Environment: TAI_OPS_INTERVAL — refresh interval in seconds (default 10).
+
+interval="${TAI_OPS_INTERVAL:-10}"
+
+# Routine journal chatter that is not actionable; extend as needed.
+journal_exclude='(New session|New seat|Removed session|Removed seat|session opened|session closed)'
+
+c_hdr=$'\033[38;5;73m'
+c_bad=$'\033[38;5;203m'
+c_ok=$'\033[38;5;71m'
+c_dim=$'\033[38;5;245m'
+c_off=$'\033[0m'
+
+trap '' INT # survive an accidental Ctrl-C in the pane; kill the pane instead
+
+print_block() { # $1 = header, $2 = multiline body (empty -> healthy)
+  printf '\n%s%s%s\n' "$c_hdr" "$1" "$c_off"
+  if [ -z "$2" ]; then
+    printf '  %snone%s\n' "$c_ok" "$c_off"
+    return
+  fi
+  local line
+  while read -r line; do printf '  %s%s%s\n' "$c_bad" "$line" "$c_off"; done <<EOF
+$2
+EOF
+}
+
+render() {
+  clear
+  printf '%sops%s — failed services · journal errors · containers %s(refresh: %ss)\n' \
+    "$c_hdr" "$c_off" "$c_dim" "$interval"
+
+  if command -v systemctl >/dev/null 2>&1; then
+    failed="$( {
+      systemctl --failed --no-legend 2>/dev/null |
+        awk '{ u = $2; $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, ""); print "[system] " u " · " $0 }'
+      systemctl --user --failed --no-legend 2>/dev/null |
+        awk '{ u = $2; $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, ""); print "[user]   " u " · " $0 }'
+    })"
+    print_block "failed services" "$failed"
+  fi
+
+  if command -v journalctl >/dev/null 2>&1; then
+    errs="$(journalctl --since "10 minutes ago" -p err -n 15 --no-pager -o short \
+      2>/dev/null | grep -viE "$journal_exclude" | grep -v '^-- ')"
+    print_block "journal errors (10 min)" "$errs"
+  fi
+
+  if command -v podman >/dev/null 2>&1; then
+    containers="$(podman ps --format '{{.Names}} | {{.Status}}' 2>/dev/null)"
+  elif command -v docker >/dev/null 2>&1; then
+    containers="$(docker ps --format '{{.Names}} | {{.Status}}' 2>/dev/null)"
+  else
+    containers=""
+  fi
+  print_block "running containers" "$containers"
+}
+
+while :; do
+  render
+  sleep "$interval"
+done

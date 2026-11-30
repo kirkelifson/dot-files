@@ -136,7 +136,7 @@ the prefix through to a nested tmux (or a CLI like Claude Code).
 | `C-a H J K L` | resize pane 5 cells (repeatable) |
 | `C-a f` | tmux-sessionizer — pick/attach a project session |
 | `C-a A` | tmux-agents — multi-agent layout for current directory |
-| `C-a e` | switch the agent CLI in the focused pane (menu: claude/opencode/gemini/grok/hermes) |
+| `C-a e` | switch the focused pane's program (menu: claude/opencode/gemini/grok/hermes, plus monitor/ops — also respawns a dead pane) |
 | `C-a G` / `M` / `D` | jump to git / monitor / debug window |
 | `C-a W` | open a git worktree + its own agents session |
 | `C-a T` / `V` | layout: tiled grid / main-vertical stack |
