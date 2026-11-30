@@ -31,6 +31,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
+| `$mod+y` | YouTube: fullscreen mpv; the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/yt-menu`; cookies from the default browser) |
 | `$mod+Shift+f` | file manager — yazi in its own foot window (`y` alias in fish too) |
 | `$mod+slash` | searchable keybinding cheat sheet (`bin/sway-keys`) |
 | `$mod+Shift+r` | reload sway config in place |
@@ -101,6 +102,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+q` (or `$mod+Shift+c`) | close window |
 | `$mod+Shift+q` | swaynag confirmation → exit sway |
 | `$mod+Shift+l` | lock now (fish replaces lock view; real lock on first input) |
+
 ### Screenshots & media
 
 | Keys | Action |
@@ -123,8 +125,8 @@ the prefix through to a nested tmux (or a CLI like Claude Code).
 |---|---|
 | `C-a r` | reload tmux config |
 | `C-a \|` | duplicate focused pane left/right (same command + cwd) |
-| `C-a \|` | duplicate focused pane left/right (same command + cwd) |
 | `C-a _` | duplicate focused pane top/bottom (same command + cwd) |
+| `C-a c` | new window (in current directory) |
 | `C-a h j k l` | move focus left / down / up / right |
 | `C-a H J K L` | resize pane 5 cells (repeatable) |
 | `C-a f` | tmux-sessionizer — pick/attach a project session |

@@ -18,6 +18,7 @@ post-install.
 |---|---|
 | `launcher` | Mod+d picker: apps, home files, shell commands, sway windows, calc, web search. `> cmd` runs, `= expr` calc, `web q` search; plain no-match runs as shell |
 | `sway-keys` | Mod+/ searchable cheat sheet of every sway binding; can run `exec` bindings from the menu |
+| `yt-menu` | Mod+y — YouTube fullscreen in mpv: `~/.config/yt-menu/playlists` holds `Name <TAB> URL` lines of which exactly one is active (uncommented) and plays directly, shuffled; a menu explaining the state (marked `(commented out)` rows) appears only when 0 or 2+ entries are active. Auth via the default browser's cookies (`xdg-settings`) |
 | `screensaver` | The idle chain's control point: `start` (aquarium), `should-lock`, `lock`, `start-force` (Mod+Shift+l). Consults `idle-gate` so fullscreen/mic-live windows suppress idle |
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire; resume covers return-to-desk lock-on-input |
 | `autotile` | smart dynamic tiling: browser workspaces → browser column (1/2, or 1/3 with two terminals) + row grid of terminals opposite; terminal-only → row grids (2x2, 3+2, 3+3...). Mod+a toggle; Mod+Shift+e swap halves; `retile` = Mod+Shift+t one-shot |
@@ -100,7 +101,6 @@ Prefix `C-a`; the tmux-side bindings are in
 | `tai` | Standalone project-centric agentic tmux sessions (per-harness named) |
 | `tai-monitor` | Lazygit monitor pane for `tai` sessions |
 | `tai-relayout` | Re-applies `tai` window proportions after resize (window-resized hook) |
-| `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 | `tai-dup-split` (`C-a \|` / `C-a _`) | Split by duplicating the focused pane: same start command + cwd (agent panes relaunch the harness) |
 
 ## Shell (fish)

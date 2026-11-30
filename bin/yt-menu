@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# yt-menu — Mod+y: watch YouTube fullscreen in mpv, driven by a local playlist
+# file. Cookies come from the DEFAULT browser (xdg-settings), so logged-in /
+# age-gated / subscribed content resolves exactly like in that browser.
+#
+#   yt-menu            play the single ACTIVE playlist right away (shuffled);
+#                      a picker appears only when 0 or 2+ entries are active
+#   yt-menu <url>      skip the menu, play the URL directly
+#
+# Playlists: ~/.config/yt-menu/playlists. Exactly ONE entry may be active:
+#   Name <TAB> URL
+# Comment the others out with '#' — parked entries never load, and the
+# menu that appears (when nothing or several are active) lists them as
+# "(commented out)" so you always see what's configured. A URL may be a
+# whole YouTube playlist or a single video.
+#
+# In player: f fullscreen · p pause · n / < next / previous video
+#            [ / ] speed · q quit
+#            playlists SHUFFLE on play; remove --shuffle in play() below to
+#            play in file order
+
+set -u
+
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/yt-menu"
+PLAYLISTS="$CFG_DIR/playlists"
+
+toast() { # keybinding execs swallow stderr — surface failures as toasts
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a yt-menu "$1"
+    fi
+}
+
+seed_config() {
+    [[ -e $PLAYLISTS ]] && return 0
+    mkdir -p "$CFG_DIR" 2>/dev/null || { toast "cannot create $CFG_DIR"; exit 1; }
+    {
+        printf '%s\n' \
+            '# yt-menu — exactly ONE active entry (uncommented):  Name <TAB> URL'
+        printf '%s\n' '# Comment out what you are NOT playing; the active entry starts'
+        printf '%s\n' '# immediately on launch (shuffled). URL = whole YouTube playlist'
+        printf '%s\n' '# or a single video.'
+        printf '%s\n' ''
+        printf '%s\n' '# Example (uncomment ONLY one):'
+        printf '%s\n' \
+            '#   cooking <TAB> https://www.youtube.com/playlist?list=PLxxxxxxxx'
+    } > "$PLAYLISTS" || { toast "cannot write $PLAYLISTS"; exit 1; }
+}
+
+default_browser() {
+    local db
+    db=$(xdg-settings get default-web-browser 2>/dev/null) || db=''
+    db=${db%.desktop}
+    db=${db##*.}
+    db=${db,,}
+    case $db in
+        firefox | firefox-esr | librewolf | waterfox | icecat | zen) echo firefox ;;
+        google-chrome | chrome) echo chrome ;;
+        chromium | chromium-browser) echo chromium ;;
+        brave | brave-browser) echo brave ;;
+        edge | microsoft-edge) echo edge ;;
+        opera | opera-beta) echo opera ;;
+        vivaldi | vivaldi-stable) echo vivaldi ;;
+        *) echo firefox ;;
+    esac
+}
+
+play() {
+    local url=$1 browser
+    command -v mpv >/dev/null 2>&1 || { toast 'mpv is not installed'; exit 127; }
+    browser=$(default_browser)
+    if mpv --fullscreen --shuffle "--ytdl-raw-options=cookies-from-browser=$browser" "$url"; then
+        exit 0
+    fi
+    toast 'playback failed — check the URL and that the browser is logged in'
+    exit 1
+}
+
+menu() {
+    local -a tags=() names=() urls=()
+    local tag nm u i
+    while IFS=$'\t' read -r tag nm u; do
+        tags+=("$tag")
+        names+=("$nm")
+        urls+=("$u")
+    done < <(awk -F'\t' '
+        /^[[:space:]]*$/ { next }
+        {   line = $0; tag = "a"
+            if (line ~ /^[ \t]*#/) { tag = "c"; sub(/^[ \t]*#+[ \t]*/, "", line) }
+            if (split(line, f, "\t") < 2 || f[1] == "" || f[2] == "") next
+            sub(/^[ \t]+/, "", f[1]); sub(/[ \t]+$/, "", f[1])
+            print tag "\t" f[1] "\t" f[2]
+        }' "$PLAYLISTS")
+
+    local -a active_idx=()
+    for i in "${!tags[@]}"; do
+        [[ ${tags[i]} == a ]] && active_idx+=("$i")
+    done
+
+    # the normal case: one active playlist, no prompt — just say what plays
+    if (( ${#active_idx[@]} == 1 )); then
+        i=${active_idx[0]}
+        toast "▶ ${names[i]} (shuffled)"
+        play "${urls[i]}" # exits
+    fi
+
+    # 0 or 2+ active: explain the state and list everything, parked included
+    if (( ${#active_idx[@]} > 1 )); then
+        toast "${#active_idx[@]} playlists active — comment out all but one in $PLAYLISTS"
+    fi
+    local -a rows=()
+    for i in "${!tags[@]}"; do
+        if [[ ${tags[i]} == a ]]; then
+            rows+=("${names[i]}")
+        else
+            rows+=("${names[i]}  (commented out)")
+        fi
+    done
+    rows+=('URL…')
+    if (( ${#rows[@]} == 1 )); then
+        toast "no playlists yet — add Name<TAB>URL lines to $PLAYLISTS"
+    fi
+
+    local choice pick
+    choice=$(printf '%s\n' "${rows[@]}" | wofi --dmenu --insensitive -p youtube) || exit 0
+    [[ -n $choice ]] || exit 0 # empty selection = cancel
+    if [[ $choice == 'URL…' ]]; then
+        pick=$(wofi --dmenu -p 'youtube URL' </dev/null) || exit 0
+        [[ -n $pick ]] || exit 0 # empty custom entry = cancel
+        play "$pick"
+    elif [[ $choice == *' (commented out)' ]]; then
+        toast "uncomment that line in $PLAYLISTS (one active playlist at a time)"
+        exit 0
+    else
+        for i in "${!tags[@]}"; do
+            if [[ ${tags[i]} == a && ${names[i]} == "$choice" ]]; then
+                play "${urls[i]}" # exits
+            fi
+        done
+        toast "playlist '$choice' no longer in $PLAYLISTS"
+        exit 1
+    fi
+}
+
+case ${1-} in
+    '')
+        seed_config
+        menu
+        ;;
+    -h | --help)
+        awk 'NR > 1 && /^#/{sub(/^# ?/, ""); print}' "$0" # header comments
+        ;;
+    *)
+        seed_config
+        play "$1"
+        ;;
+esac
