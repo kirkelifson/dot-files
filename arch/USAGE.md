@@ -29,7 +29,7 @@ post-install.
 | `set-wallpaper` | Mod+w (or `set-wallpaper <name>`); also mirrors the choice into the SDDM background |
 | `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper |
 | `toggle-nightlight` | Mod+n — single toggle for gammastep; writes the state file the waybar module reads |
-| `hermes-follow` | Mod+m toggle or click on the bar's `hermes` banner (left, next to the workspace list) — watches hermes-* tmux panes for prompt transitions; on a finished turn a toast flashes the pending switch, the banner turns red for a 3 s grace window (stop typing), then focus moves to that window and a transient 5s toast confirms. Multiple completions queue, one grace after another. Not a sway mode (modes disarm all other bindings); the banner is a waybar module styled like the mode indicator, backed by the watcher's pidfile + grace state file |
+| `hermes-follow` | Mod+m toggle or click on the bar's `hermes` banner (left, next to the workspace list). Watches `hermes-*` tmux panes for turn completion or a blocking prompt. The banner turns red for a 3 s grace window before focus switches; the warning and confirmation toasts show the target terminal's `[wN]` when it can be resolved. Events queue. This is a Waybar banner, not a Sway mode, so other bindings stay active. |
 | `foot-dup` | Mod+Shift+Return — duplicate the focused foot: same working directory, the foreground process's command line (incl. pipeline members) pre-filled at the prompt, not started |
 
 File browsing: yazi (terminal) via Mod+Shift+f or the `y` fish alias — the

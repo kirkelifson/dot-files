@@ -13,8 +13,8 @@ instead — the waybar module reads it and toggles it. Missing/stale handling:
 the file self-clears on arm-exit, logout, and reboot.
 
 Why tmux and not notifications: the prompt is a per-pane signal — it tells us
-exactly which agent finished. Notifications from linux-notify carry only the
-surface name, not the window.
+which agent is waiting. The follow toasts use the same target window as the
+focus action, not the daemon's inherited environment.
 
 Busy panes render the spinner/status bar with no prompt; waiting panes render
 either the "❯" input row or a mid-turn prompt card (approval / confirm /
@@ -27,6 +27,8 @@ Single instance: pidfile in $XDG_RUNTIME_DIR. All tmux commands are read-only.
 Subcommands: toggle | waybar (module JSON) | panes (debug list)
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -36,6 +38,17 @@ import time
 import signal
 import sys
 from pathlib import Path
+
+# Shared sway-window resolution (bin/sway-window, the somafm loader pattern).
+# This file runs from a repo symlink, so realpath lands inside dot-files and
+# the module is found two levels up (arch/sway/scripts → repo bin/).
+_repo_bin = Path(__file__).resolve().parents[3] / "bin"
+_loader = importlib.machinery.SourceFileLoader(
+    "sway_window", str(_repo_bin / "sway-window"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+sway_window = importlib.util.module_from_spec(_spec)
+_loader.exec_module(sway_window)
 
 POLL_SECONDS = 1.5
 GRACE_SECONDS = 3.0  # red banner + advance toast before focus actually moves
@@ -54,15 +67,18 @@ PROMPT_WINDOW = 12  # card footers sit above the metrics status line at the bott
 _tmux_cmd = None
 
 
-def notify(msg):
+def notify(msg, workspace):
+    if isinstance(workspace, int) and workspace >= 1:
+        msg = f"[w{workspace}] {msg}"
     try:
+        # Skip caller-based tagging: only the target window is authoritative.
         subprocess.run(
-            ["notify-send", "-u", "low", "-t", str(TOAST_MS), "-a", "hermes-follow",
+            ["/usr/bin/notify-send", "-u", "low", "-t", str(TOAST_MS), "-a", "hermes-follow",
              "hermes-follow", msg],
             timeout=5, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         pass
 
 
@@ -100,55 +116,30 @@ def session_clients(session):
     return ttys  # list-clients orders by creation — last is the newest attach
 
 
-def window_pid_for_tty(tty):
-    """Sway window whose terminal descendants carry `tty` on their stdio fds.
+def window_for_tty(tty, tree):
+    """Return the Sway container ID, title and workspace number for a client tty.
 
-    Each tmux client lives inside one terminal window; the client (and its
-    shell) has the pts as fd 0/1/2, so matching /proc/<pid>/fd/* against the
-    pts path pins the client to its sway window.
+    Delegates to bin/sway-window: the /proc fd matching, the depth cap and
+    the workspace-num-on-the-workspace-node rule are shared with
+    bin/notify-send (one copy, the somafm loader pattern).
     """
-    tree = sway_tree()
-    candidates = []
+    return sway_window.window_for_tty(tree, tty)
 
-    def walk(node):
-        pid = node.get("pid")
-        if node.get("type") in ("con", "floating_con") and pid:
-            candidates.append((pid, node.get("name"), node.get("id")))
-        for child in node.get("nodes", []) + node.get("floating_nodes", []):
-            walk(child)
 
-    walk(tree)
-
-    def holds_tty(root_pid, depth=0):
-        # BFS over descendant processes; any one whose fd 0/1/2 is the pts wins
-        for fd in (0, 1, 2):
-            try:
-                link = os.readlink(f"/proc/{root_pid}/fd/{fd}")
-            except OSError:
-                continue
-            if link == tty:  # e.g. /dev/pts/15
-                return True
-        if depth >= 6:
-            return False
-        try:
-            out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(root_pid)],
-                                 capture_output=True, text=True, timeout=5).stdout.split()
-        except Exception:
-            return False
-        return any(holds_tty(int(pid), depth + 1) for pid in out)
-
-    for pid, name, con_id in candidates:
-        if holds_tty(pid):
-            return con_id, name
-    return None, None
+def session_window(session):
+    """Return the first attached client with a matching Sway container."""
+    ttys = session_clients(session)
+    if ttys:
+        tree = sway_tree()
+        for tty in ttys:
+            con_id, name, workspace = window_for_tty(tty, tree)
+            if con_id is not None:
+                return con_id, name, workspace
+    return None, None, None
 
 
 def sway_tree():
-    try:
-        out = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True, timeout=10)
-        return json.loads(out.stdout or "{}")
-    except Exception:
-        return {}
+    return sway_window.sway_tree()
 
 
 def sway_focused_id():
@@ -176,6 +167,11 @@ def sway_focus(con_id):
 def watch():
     state = {}  # pane_id -> bool(idle)
     while True:
+        # Abort the moment this watcher loses pidfile ownership (stale pidfile
+        # replaced, disarm raced a spawn): a watcher without the pidfile is
+        # invisible to the waybar banner and to disarm — a silent focus thief.
+        if armed_pid() != os.getpid():
+            return
         try:
             panes = hermes_panes()
             seen = set(panes.keys())
@@ -210,19 +206,18 @@ def grace_focus(session):
     completion gets its own grace window, one after the other."""
     STATEFILE.write_text(f"pending:{session}")
     poke_waybar()
-    notify(f"focus → {session} in {GRACE_SECONDS:.0f}s")
-    time.sleep(GRACE_SECONDS)
-    # re-resolve: the client may have detached during the grace window
-    for tty in session_clients(session):
-        con_id, name = window_pid_for_tty(tty)
-        if con_id is None:
-            continue
-        if con_id != sway_focused_id():
+    try:
+        _, _, workspace = session_window(session)
+        notify(f"focus → {session} in {GRACE_SECONDS:.0f}s", workspace)
+        time.sleep(GRACE_SECONDS)
+        # Re-resolve: the client may have moved or detached during the grace window.
+        con_id, name, workspace = session_window(session)
+        if con_id is not None and con_id != sway_focused_id():
             sway_focus(con_id)
-            notify(f"focus → {name or session} ({session})")
-        break
-    STATEFILE.unlink(missing_ok=True)
-    poke_waybar()
+            notify(f"focus → {name or session} ({session})", workspace)
+    finally:
+        STATEFILE.unlink(missing_ok=True)
+        poke_waybar()
 
 
 def armed_pid():
@@ -244,29 +239,61 @@ def poke_waybar():
 
 
 def arm():
+    # Single instance must be decided ATOMICALLY: a blind spawn lets a second
+    # `arm` overwrite the pidfile of the first, and a later disarm then kills
+    # only the pid it reads — the other watcher survives with no pidfile and
+    # the waybar banner shows OFF while focus still gets stolen (seen live).
+    PIDFILE.parent.mkdir(parents=True, exist_ok=True)
     pid = armed_pid()
     if pid is not None:
         return  # state lives in the waybar magnet module, no toast
-    PIDFILE.parent.mkdir(parents=True, exist_ok=True)
-    STATEFILE.unlink(missing_ok=True)  # stale pending from a killed watcher
-    PIDFILE.write_text(str(os.getpid()))
-    poke_waybar()
+    claimed = False
     try:
+        fd = os.open(PIDFILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        claimed = True
+        poke_waybar()
         watch()
+    except FileExistsError:
+        return  # another arm won the claim while we were starting
     finally:
-        if armed_pid() == os.getpid():
+        if claimed and armed_pid() == os.getpid():
             PIDFILE.unlink(missing_ok=True)
+            STATEFILE.unlink(missing_ok=True)
             poke_waybar()
 
 
+def find_watchers():
+    """Pids of every `hermes-follow arm` daemon, by /proc cmdline scan (never
+    pkill -f: it self-matches the invoking shell whose cmdline merely mentions
+    the script)."""
+    me = os.getpid()
+    pids = []
+    for ent in Path("/proc").iterdir():
+        if not ent.name.isdigit() or int(ent.name) == me:
+            continue
+        try:
+            argv = (ent / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        # argv = [python, <this script>, arm] — match the script by realpath
+        # (the path may be a different symlink to the same file)
+        if len(argv) >= 3 and argv[2] == "arm" and argv[1]:
+            try:
+                if os.path.samefile(argv[1], __file__):
+                    pids.append(int(ent.name))
+            except OSError:
+                continue
+    return pids
+
+
 def disarm():
-    pid = armed_pid()
-    if pid is None:
-        return  # toggling off when off is a no-op, no toast
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        pass
+    for pid in find_watchers():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
     PIDFILE.unlink(missing_ok=True)
     STATEFILE.unlink(missing_ok=True)
     poke_waybar()

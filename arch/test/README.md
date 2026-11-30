@@ -13,6 +13,8 @@ CVE report against the security-tracker feed.
 
 On the Arch desktop, run `python3 arch/test/test_sway_pin.py` to check pinning
 against a separate headless Sway/foot session. It does not touch the live desktop.
+Run `python3 arch/test/test_hermes_follow.py` for target-workspace toast attribution;
+it sends no notifications and never moves focus.
 Run `python3 arch/test/test_waybar_media.py` for source selection and play/pause
 regressions; it tests mpv on a private socket with no video or audio output.
 
