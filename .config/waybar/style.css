@@ -51,6 +51,22 @@ window#waybar {
     padding: 0 12px;
 }
 
+/* ── hermes-follow armed banner (arch/sway/scripts/hermes-follow): same
+     highlight as #mode, next to the workspace list; hidden when disarmed;
+     pending = a focus move is 2s away — stop typing ── */
+#custom-hermes-follow {
+    background: #50b4b4;
+    color: #141418;
+    font-weight: bold;
+    padding: 0 12px;
+}
+#custom-hermes-follow.pending {
+    background: #cc6666; /* matches sway's client.urgent */
+    color: #141418;
+    font-weight: bold;
+    padding: 0 12px;
+}
+
 /* ── window title ── */
 #window {
     color: #888888;

@@ -9,6 +9,7 @@
     "modules-left": [
         "sway/workspaces",
         "sway/mode",
+        "custom/hermes-follow",
         "sway/window"
     ],
     "modules-center": [],
@@ -142,6 +143,22 @@
         "signal": 9,
         "on-click": "sh -c 'exec $HOME/bin/waybar-nightlight toggle'",
         "on-click-right": "sh -c 'exec $HOME/bin/waybar-nightlight toggle'"
+    },
+
+    // Hermes follow (arch/sway/scripts/hermes-follow): mode-banner style.
+    // Armed → highlighted "hermes" text next to the workspace list; disarmed
+    // → the script emits nothing and hide-empty-text hides the module.
+    // State is the watcher's pidfile in $XDG_RUNTIME_DIR, shared with mod+m;
+    // signal 6 → instant refresh after toggling.
+    "custom/hermes-follow": {
+        "exec": "sh -c 'exec $HOME/.config/sway/scripts/hermes-follow waybar'",
+        "return-type": "json",
+        "format": "{text}",
+        "hide-empty-text": true,
+        "interval": 3,
+        "signal": 6,
+        "on-click": "sh -c 'exec $HOME/.config/sway/scripts/hermes-follow toggle'",
+        "on-click-right": "sh -c 'exec $HOME/.config/sway/scripts/hermes-follow toggle'"
     },
 
     "custom/keepawake": {

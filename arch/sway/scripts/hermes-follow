@@ -1,0 +1,322 @@
+#!/usr/bin/python3
+"""hermes-follow — toggle/auto-focus helper: focus hermes windows when turns finish.
+
+mod+m and the waybar module run `toggle`. While armed, polls the tmux panes
+of hermes-* sessions and fires when a pane transitions busy -> idle-with-prompt
+(the agent finished its turn and is waiting for input). The pane's session is
+mapped to the tmux client tty attached to it, and that client's terminal is
+focused in sway.
+
+No sway mode: entering a mode disarms every default-mode binding (workspaces,
+focus, layouts all go dead), so armed state is a pidfile in $XDG_RUNTIME_DIR
+instead — the waybar module reads it and toggles it. Missing/stale handling:
+the file self-clears on arm-exit, logout, and reboot.
+
+Why tmux and not notifications: the prompt is a per-pane signal — it tells us
+exactly which agent finished. Notifications from linux-notify carry only the
+surface name, not the window.
+
+Busy panes render the spinner/status bar with no prompt; waiting panes render
+either the "❯" input row or a mid-turn prompt card (approval / confirm /
+clarify — those swap the input row for a dialog whose selector is "▸", so
+❯ is absent exactly when the agent is blocked on you). If the skin ever
+changes these markers, update PROMPT_RE/BLOCKING_RE below.
+
+Single instance: pidfile in $XDG_RUNTIME_DIR. All tmux commands are read-only.
+
+Subcommands: toggle | waybar (module JSON) | panes (debug list)
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import signal
+import sys
+from pathlib import Path
+
+POLL_SECONDS = 1.5
+GRACE_SECONDS = 3.0  # red banner + advance toast before focus actually moves
+PIDFILE = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hermes-follow.pid"
+STATEFILE = PIDFILE.with_suffix(".state")  # "pending:<session>" during the grace window
+PROMPT_RE = re.compile(r"^❯\s*$|^❯\s+\S")  # idle input row: bare "❯" or "❯ <text>"
+# Mid-turn prompts also wait on the user. The TUI renders approval / confirm /
+# clarify cards with "▸ N." rows and a hint footer — no ❯ anywhere — so a pane
+# blocked on an approval must be spotted by those footers, not the input row.
+BLOCKING_RE = re.compile(
+    r"⚠ approval required|Enter confirm · Y/N quick"
+    r"|Tab/Shift\+Tab switch question|type what Hermes should do instead"
+)
+PROMPT_WINDOW = 12  # card footers sit above the metrics status line at the bottom
+
+_tmux_cmd = None
+
+
+def notify(msg):
+    try:
+        subprocess.run(
+            ["notify-send", "-u", "low", "-t", str(TOAST_MS), "-a", "hermes-follow",
+             "hermes-follow", msg],
+            timeout=5, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        pass
+
+
+def tmux(*args):
+    """Run tmux against the user's live server (read-only commands only)."""
+    global _tmux_cmd
+    if _tmux_cmd is None:
+        _tmux_cmd = shutil.which("tmux") or "/usr/bin/tmux"
+    return subprocess.run([_tmux_cmd, *args], capture_output=True, text=True, timeout=10)
+
+
+def hermes_panes():
+    """{session_name: [pane_id, ...]} for tmux sessions running hermes agents."""
+    sessions = {}
+    for line in (tmux("list-panes", "-a", "-F", "#{session_name}|#{pane_id}").stdout or "").splitlines():
+        name, _, pane = line.partition("|")
+        if name.startswith("hermes-"):
+            sessions.setdefault(name, []).append(pane)
+    return {s: p for s, p in sessions.items() if p}
+
+
+def pane_idle(pane):
+    """True when the hermes input prompt (❯) is visible on the pane's screen."""
+    cap = tmux("capture-pane", "-p", "-t", pane)
+    if cap.returncode != 0:
+        return False  # dead pane is not idle; weightless
+    tail = [ln for ln in (cap.stdout or "").splitlines()[-PROMPT_WINDOW:]]
+    return any(PROMPT_RE.match(ln) or BLOCKING_RE.search(ln) for ln in tail)
+
+
+def session_clients(session):
+    """tty paths of tmux clients displaying this session, newest first."""
+    out = tmux("list-clients", "-t", session, "-F", "#{client_tty}")
+    ttys = [ln for ln in (out.stdout or "").splitlines() if ln.startswith("/dev/pts/")]
+    return ttys  # list-clients orders by creation — last is the newest attach
+
+
+def window_pid_for_tty(tty):
+    """Sway window whose terminal descendants carry `tty` on their stdio fds.
+
+    Each tmux client lives inside one terminal window; the client (and its
+    shell) has the pts as fd 0/1/2, so matching /proc/<pid>/fd/* against the
+    pts path pins the client to its sway window.
+    """
+    tree = sway_tree()
+    candidates = []
+
+    def walk(node):
+        pid = node.get("pid")
+        if node.get("type") in ("con", "floating_con") and pid:
+            candidates.append((pid, node.get("name"), node.get("id")))
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            walk(child)
+
+    walk(tree)
+
+    def holds_tty(root_pid, depth=0):
+        # BFS over descendant processes; any one whose fd 0/1/2 is the pts wins
+        for fd in (0, 1, 2):
+            try:
+                link = os.readlink(f"/proc/{root_pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link == tty:  # e.g. /dev/pts/15
+                return True
+        if depth >= 6:
+            return False
+        try:
+            out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(root_pid)],
+                                 capture_output=True, text=True, timeout=5).stdout.split()
+        except Exception:
+            return False
+        return any(holds_tty(int(pid), depth + 1) for pid in out)
+
+    for pid, name, con_id in candidates:
+        if holds_tty(pid):
+            return con_id, name
+    return None, None
+
+
+def sway_tree():
+    try:
+        out = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True, timeout=10)
+        return json.loads(out.stdout or "{}")
+    except Exception:
+        return {}
+
+
+def sway_focused_id():
+    tree = sway_tree()
+
+    def find_focused(node):
+        if node.get("focused"):
+            return node.get("id")
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            got = find_focused(child)
+            if got:
+                return got
+        return None
+
+    return find_focused(tree)
+
+
+def sway_focus(con_id):
+    # criteria + command must be ONE argv word: swaymsg eats a bare leading --
+    subprocess.run(["swaymsg", f"[con_id={con_id}] focus"],
+                   timeout=10, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def watch():
+    state = {}  # pane_id -> bool(idle)
+    while True:
+        try:
+            panes = hermes_panes()
+            seen = set(panes.keys())
+            for session, ids in panes.items():
+                idle_any = False
+                for pane in ids:
+                    idle = pane_idle(pane)
+                    prev = state.setdefault(pane, idle)  # init to current: no fire on arm
+                    state[pane] = idle
+                    if idle and not prev:
+                        idle_any = True
+                if not idle_any:
+                    continue
+                grace_focus(session)
+            for gone in list(state):
+                if gone not in {p for ps in panes.values() for p in ps}:
+                    del state[gone]
+        except subprocess.SubprocessError:
+            time.sleep(3)
+        except Exception as exc:  # never die on transient probe errors
+            sys.stderr.write(f"hermes-follow: {exc!r}\n")
+            sys.stderr.flush()
+        time.sleep(POLL_SECONDS)
+
+
+WAYBAR_SIGNAL = 6  # waybar custom/hermes-follow has "signal": 6 → instant refresh
+TOAST_MS = 5000    # transient toasts auto-dismiss (mako honors input expire-time)
+
+
+def grace_focus(session):
+    """Red-banner warning window, then move focus. Fires queue up: each
+    completion gets its own grace window, one after the other."""
+    STATEFILE.write_text(f"pending:{session}")
+    poke_waybar()
+    notify(f"focus → {session} in {GRACE_SECONDS:.0f}s")
+    time.sleep(GRACE_SECONDS)
+    # re-resolve: the client may have detached during the grace window
+    for tty in session_clients(session):
+        con_id, name = window_pid_for_tty(tty)
+        if con_id is None:
+            continue
+        if con_id != sway_focused_id():
+            sway_focus(con_id)
+            notify(f"focus → {name or session} ({session})")
+        break
+    STATEFILE.unlink(missing_ok=True)
+    poke_waybar()
+
+
+def armed_pid():
+    """Live watcher pid from the pidfile, or None (stale files count as off)."""
+    if not PIDFILE.exists():
+        return None
+    try:
+        pid = int(PIDFILE.read_text().strip() or 0)
+    except ValueError:
+        PIDFILE.unlink(missing_ok=True)
+        return None
+    return pid if pid and Path(f"/proc/{pid}").exists() else None
+
+
+def poke_waybar():
+    subprocess.run(["pkill", "-RTMIN+%d" % WAYBAR_SIGNAL, "-x", "waybar"],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+def arm():
+    pid = armed_pid()
+    if pid is not None:
+        return  # state lives in the waybar magnet module, no toast
+    PIDFILE.parent.mkdir(parents=True, exist_ok=True)
+    STATEFILE.unlink(missing_ok=True)  # stale pending from a killed watcher
+    PIDFILE.write_text(str(os.getpid()))
+    poke_waybar()
+    try:
+        watch()
+    finally:
+        if armed_pid() == os.getpid():
+            PIDFILE.unlink(missing_ok=True)
+            poke_waybar()
+
+
+def disarm():
+    pid = armed_pid()
+    if pid is None:
+        return  # toggling off when off is a no-op, no toast
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    PIDFILE.unlink(missing_ok=True)
+    STATEFILE.unlink(missing_ok=True)
+    poke_waybar()
+
+
+def toggle():
+    """arm ⇄ disarm; disarms in-process, arms as a detached daemon child."""
+    if armed_pid() is not None:
+        disarm()
+        return
+    subprocess.Popen(
+        [sys.executable, __file__, "arm"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def waybar():
+    """Module payload — mode-banner style text on the bar's left side.
+
+    Armed: highlighted "hermes" text next to the workspace list (styled like
+    #mode in style.css); during a grace window the class flips to "pending"
+    (red) so the user can stop typing before focus moves. Disarmed: emit
+    NOTHING so waybar hides the module, like sway/mode in the default state.
+    """
+    if armed_pid() is None:
+        return
+    if STATEFILE.exists():
+        session = STATEFILE.read_text().strip().partition(":")[2]
+        print(json.dumps({"text": "hermes", "class": "pending",
+                          "tooltip": f"focus → {session} in {GRACE_SECONDS:.0f}s"}))
+    else:
+        print(json.dumps({"text": "hermes", "class": "on",
+                          "tooltip": f"hermes-follow armed — finished turns announce {GRACE_SECONDS:.0f}s, then pull focus\n(click or mod+m: stop following)"}))
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "toggle"
+    if cmd == "toggle":
+        toggle()
+    elif cmd == "waybar":  # module exec — statuses, never acts
+        waybar()
+    elif cmd == "arm":  # internal: the daemon child spawned by toggle
+        arm()
+    elif cmd == "disarm":
+        disarm()
+    elif cmd == "panes":  # debug: show the panes the watcher tracks
+        print(json.dumps(hermes_panes(), indent=1))
+    else:
+        sys.exit("usage: hermes-follow [toggle|waybar|arm|disarm|panes]")
+
+
+if __name__ == "__main__":
+    main()

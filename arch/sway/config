@@ -177,6 +177,14 @@ mode "resize" {
 }
 bindsym $mod+r mode "resize"
 
+######## Hermes follow — focus agent windows as turns finish ########
+# mod+m toggles follow state. NOT a sway mode: modes disarm every default
+# binding (workspaces die inside the mode), so armed state lives in a
+# $XDG_RUNTIME_DIR pidfile — the waybar magnet module reads and toggles it.
+# While armed, a hermes session finishing a turn pulls focus to its window;
+# every completion also toasts.
+bindsym $mod+m exec ~/.config/sway/scripts/hermes-follow toggle
+
 ######## Layout templates ########
 # autotile on/off — dynamic dwm-style splits vs full manual control
 bindsym $mod+a exec sh -c 'pgrep -f scripts/autotile >/dev/null && pkill -f scripts/autotile || /usr/bin/python3 ~/.config/sway/scripts/autotile'

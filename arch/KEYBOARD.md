@@ -119,6 +119,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `XF86MonBrightnessUp` / `Down` | brightness +5% / −5% |
 | `$mod+n` | toggle night light (gammastep) — same toggle as the bar icon |
 | `$mod+w` | pick a wallpaper interactively (`set-wallpaper`) |
+| `$mod+m` | toggle hermes-follow: while armed, a hermes turn finishing flashes a toast and shows the bar banner in red for 3 s, then pulls focus to its window (completions queue) |
 
 ## Terminal multiplexer — tmux
 
