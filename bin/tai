@@ -52,8 +52,8 @@ harness_pane_cmd() {
   local h="$1"
   if command -v "$h" >/dev/null 2>&1; then
     case "$h" in
-      # Resume-aware launcher: a respawned hermes pane drops back into the
-      # project's latest conversation (bin/tai-hermes).
+      # Shared launcher for agent panes (bin/tai-hermes): fresh chat by
+      # default; auto-resume is opt-in via `tai-hermes --resume`.
       hermes) printf '%s' "tai-hermes" ;;
       *) printf '%s' "$h" ;;
     esac
