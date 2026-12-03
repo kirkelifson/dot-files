@@ -308,14 +308,19 @@ def foot_font():
     m = re.search(r'^\s*font\s*=\s*(.+?)\s*$', text, re.M)
     if m:
         spec = m.group(1).strip().strip('"')
-        if ":size=" in spec:
-            family, _, sz = spec.rpartition(":size=")
+        # Multi-family spec ("F:size=14, DejaVu Sans Mono, ..."): only the
+        # FIRST entry is foot's primary — its own :size= belongs to it. A
+        # rpartition over the whole line used to swallow the fallback list
+        # into the size and break every downstream point estimate.
+        first = spec.split(",")[0].strip()
+        if ":size=" in first:
+            family, _, sz = first.rpartition(":size=")
             try:
                 size = float(sz)
             except ValueError:
                 size = FONT_DEFAULTS[1]
         else:
-            family = spec
+            family = first
     m = re.search(r"^\s*font-size-adjustment\s*=\s*([0-9.]+)\s*$", text,
                   re.M)
     if m:
