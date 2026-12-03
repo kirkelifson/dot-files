@@ -86,6 +86,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 |---|---|
 | `h` / `l` | shrink / grow width 20 px |
 | `j` / `k` | grow / shrink height 20 px |
+| `y` / `u` / `b` / `n` | diagonal: up-left / up-right / down-left / down-right, 20 px on both axes |
 | arrows | same, arrow keys |
 
 ### Scratchpad

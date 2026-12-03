@@ -164,6 +164,12 @@ mode "resize" {
     bindsym l resize grow width 20 px
     bindsym j resize grow height 20 px
     bindsym k resize shrink height 20 px
+    # Diagonal: y/u/b/n move both edges at once (y=up-left, u=up-right,
+    # b=down-left, n=down-right)
+    bindsym y resize shrink width 20 px; resize shrink height 20 px
+    bindsym u resize grow width 20 px; resize shrink height 20 px
+    bindsym b resize shrink width 20 px; resize grow height 20 px
+    bindsym n resize grow width 20 px; resize grow height 20 px
     bindsym Left resize shrink width 20 px
     bindsym Right resize grow width 20 px
     bindsym Down resize grow height 20 px
