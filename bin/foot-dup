@@ -11,12 +11,16 @@ Keybinding: $mod+Shift+Return (arch/sway/config).
 Font carry-over: foot's ctrl+wheel zoom is per-instance and not
 introspectable, and sway tiles by pixels — so a zoomed source beside a
 default-font duplicate gets equal pixels but different cell grids, and
-window-size smallest then letterboxes the other terminal. The duplicate is
-therefore measured after mapping (kernel winsize on its pts + its sway
-rect, vs the source's cell size) and — when the grids disagree — respawned
-at a font size snapped to foot's own zoom grid (font-size-adjustment,
-default 0.5 pt per notation), which reproduces the manual wheel result
-exactly.
+window-size smallest then letterboxes the other terminal. The correction
+is therefore computed BEFORE the duplicate maps: an invisible probe foot
+(sway for_window: parked on the hidden workspace "foot-dup-probe") renders
+at the config font, its cell px give the family's px-per-point (cell size
+is linear in points), and the source's cell target yields a font size
+snapped to foot's own zoom grid (font-size-adjustment, default 0.5 pt per
+notation). The duplicate thus maps exactly once, at its final font — no
+kill/respawn dance re-tiling the workspace multiple times. A single
+post-map verification guards the math; at most one correction respawn is
+ever allowed.
 
 How the "current running process" is found:
   sway tree → focused foot → its child shell → /proc/<shell>/stat tpgid
@@ -389,10 +393,12 @@ def measure_dup(pid, deadline_s=4.0):
 
 
 def carry_font(cwd, prefill, node, src_shell):
-    """Spawn the duplicate and, when its cell grid disagrees with the
-    source's, respawn it at a zoom-grid-snapped font size. Each respawn is
-    re-measured and corrected against the source — bounded, so residual
-    sizing noise converges instead of compounding."""
+    """Spawn the duplicate once, at a font size computed from an invisible
+    probe measurement so it matches the source's cell grid on its FIRST
+    map: the visible workspace reflows exactly once, instead of the old
+    spawn/kill/respawn dance. One verification pass guards the math; at
+    most one correction respawn is ever allowed, then the rest is left to
+    ctrl+=/ctrl+-."""
     family, size, adj = foot_font()
     # The pts of an attached (even letterboxed or cropped) client carries the
     # tmux window grid, and rect/width over that grid is the terminal's
@@ -410,49 +416,101 @@ def carry_font(cwd, prefill, node, src_shell):
     # advance is exactly linear in points, so size ∝ target_cell/cell_now.
     # (A pure column-count version was tried and is wrong across tiles of
     # different pixel widths; grid *counts* only line up when both terminals
-    # have equal pixels — cell size is the invariant.) Size snaps onto
-    # foot's zoom grid so a manual ctrl+wheel size is reproduced exactly.
-    def snapped_size(base_size, measure):
-        cells, _ws = measure
-        size_est = base_size * target_cell / cells[0]
-        steps = round((size_est - size) / adj)
-        steps = max(-steps_limit, min(steps_limit, steps))
-        return size + steps * adj
+    # have equal pixels — cell size is the invariant.) The ratio is measured
+    # on an invisible probe so the duplicate maps once, at its final size.
+    def snapped(est):
+        return round(max(4.0, min(40.0, est)) / adj) * adj
 
-    steps_limit = round((30 - size) / adj)  # absurdly zoomed ceiling
-    proc = spawn(cwd, prefill)
-    cur_size = size
-    for attempt in range(3):  # fit + up to two verification passes
+    font = None
+    probe_measured = probe_cells(family, size)
+    if probe_measured and probe_measured[0]:
+        est = size * target_cell / probe_measured[0]
+        cand = snapped(est)
+        dlog(f"probe cell={probe_measured[0]:.3f} target={target_cell:.3f} "
+             f"est={est:.2f} -> {cand:g}pt")
+        if cand != size:
+            font = (family, cand)
+    else:
+        dlog("probe unmeasurable; verification pass carries the font")
+
+    proc = spawn(cwd, prefill, font=font)
+    cur_size = size if font is None else font[1]
+    off_ratio = 0.0
+    for attempt in range(2):  # verify + at most one correction
         got = measure_dup(proc.pid)
         if got is None:
-            if attempt:
-                notify("foot-dup: could not re-measure the duplicate — "
-                       "set the font manually with ctrl+=/ctrl+-")
-            return  # measured nothing; the plain duplicate stays
+            notify("foot-dup: could not re-measure the duplicate — "
+                   "set the font manually with ctrl+=/ctrl+-")
+            return
         cells, ws = got
-        dlog(f"attempt={attempt} size={cur_size} measured={ws} "
-             f"cells={cells[0]:.3f}x{cells[1]:.3f}")
         # match = physical cell width within 2% of the target cell — grid
         # counts can only ever coincide for equal-pixel tiles, a condition
         # sway, not this script, controls
         off_ratio = abs(cells[0] - target_cell) / target_cell
+        dlog(f"attempt={attempt} size={cur_size} measured={ws} "
+             f"cells={cells[0]:.3f} off={off_ratio:.1%}")
         if off_ratio < CELL_MATCH_RATIO:
-            if attempt:  # locked on after a correction
-                notify(f"foot-dup: font matched at {cur_size:g}pt")
-            return  # grids agree (or the correction nailed it)
-        delta = snapped_size(cur_size, (cells, ws)) - cur_size
-        dlog(f"delta={delta} -> cur_size={cur_size + delta}")
-        if delta == 0:
-            return  # estimate says we are already on-grid; leave it
+            return  # grids agree
+        est = cur_size * target_cell / cells[0]
+        cand = snapped(est)
+        if attempt or cand == cur_size:
+            break  # correction spent, or the grid cannot get closer
+        dlog(f"delta={cand - cur_size} -> {cand:g}pt")
         try:
             proc.kill()
         except OSError:
             pass
         time.sleep(0.2)
-        cur_size += delta
-        proc = spawn(cwd, prefill, font=(family, cur_size))
-    notify(f"foot-dup: applied {cur_size:g}pt — residual {off_ratio:.1%} "
+        cur_size = cand
+        proc = spawn(cwd, prefill, font=(family, cand))
+    notify(f"foot-dup: font is {cur_size:g}pt — residual {off_ratio:.1%} "
            f"cell mismatch; adjust with ctrl+=/ctrl+-")
+
+
+PROBE_APP_ID = "foot-dup-probe"
+PROBE_WS = "foot-dup-probe"
+
+
+def spawn_probe(family, size):
+    """An invisible foot rendering at `size`, whose only job is to give the
+    family's px-per-point cell size without the duplicate having to map
+    first. sway's for_window rule parks it on the hidden workspace."""
+    return subprocess.Popen(
+        ["foot", "-a", PROBE_APP_ID, "-f", f"{family}:size={size:g}",
+         "--", "sh", "-c", "sleep 20"])
+
+
+def park_probe():
+    """Move any probe to its hidden workspace when sway's for_window rule
+    could not (fresh rule, target workspace not yet created)."""
+    try:
+        subprocess.run(
+            ["swaymsg", f'[app_id="{PROBE_APP_ID}"] move container to '
+                        f"workspace {PROBE_WS}"],
+            capture_output=True, timeout=5)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+
+
+def probe_cells(family, size):
+    """(cell_w, cell_h) px for the family at `size`, measured on an
+    invisible probe; None when it cannot be measured. The probe is always
+    reaped, even on failure."""
+    probe = spawn_probe(family, size)
+    try:
+        time.sleep(0.05)  # foot maps in tens of ms; park before first frame
+        park_probe()
+        got = measure_dup(probe.pid, deadline_s=2.5)
+        return None if got is None else got[0]
+    finally:
+        try:
+            probe.kill()
+        except OSError:
+            pass
+        try:
+            probe.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def main():
