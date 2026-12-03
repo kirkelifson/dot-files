@@ -80,12 +80,6 @@ exec wl-paste --watch cliphist store
 # copy-on-select: mirror the Wayland primary selection (select text in any
 # terminal → it lands on the system clipboard for Ctrl+V elsewhere)
 exec wl-paste -p -n --watch wl-copy
-# autotile     — smart tiling: browser workspaces get a browser column
-#                (1/2, or 1/3 with two terminals) and the other side holds
-#                a row grid of terminals (2x2 for four); terminal-only
-#                workspaces get a row grid (2+1, 2x2, 3+2, 3+3...).
-#                Mod+Shift+e swaps the halves. Toggle with $mod+a.
-exec /usr/bin/python3 ~/.config/sway/scripts/autotile
 # foot server  — foot terminal: pre-forked server makes new windows instant
 exec foot --server
 # dim-inactive — dims non-focused windows to 85% opacity; restores on focus
@@ -94,9 +88,13 @@ exec /usr/bin/python3 ~/.config/sway/scripts/dim-inactive
 exec dex -a
 
 ######## Launcher / terminal / clipboard ########
-bindsym $mod+Return exec $term
+# smart-term: split first (long axis of the focused window — beside a wide
+# one, below a tall one), so the new foot is born in its final tile; real
+# spawn-time placement, no post-hoc jumping, no slivers
+bindsym $mod+Return exec ~/.config/sway/scripts/smart-term
 # Duplicate: new foot in the focused terminal's cwd with its foreground
 # process pre-filled at the prompt — nothing starts until you press Enter
+# (foot-dup also pre-splits along the long axis)
 bindsym $mod+Shift+Return exec ~/bin/foot-dup
 # browser: $mod+b is splith (i3-standard), so $mod+i
 bindsym $mod+i exec $browser
@@ -186,9 +184,7 @@ bindsym $mod+r mode "resize"
 bindsym $mod+m exec ~/.config/sway/scripts/hermes-follow toggle
 
 ######## Layout templates ########
-# autotile on/off — dynamic dwm-style splits vs full manual control
-bindsym $mod+a exec sh -c 'pgrep -f scripts/autotile >/dev/null && pkill -f scripts/autotile || /usr/bin/python3 ~/.config/sway/scripts/autotile'
-# Whole-workspace presets (override autotile's per-container choices):
+# Whole-workspace presets (override manual per-container choices):
 #   tabbed (full-height windows, like browser tabs)
 bindsym $mod+t layout tabbed
 #   stacked (title bars stacked vertically) — $mod+s is screenshot, so $mod+u
@@ -196,7 +192,7 @@ bindsym $mod+u layout stacking
 #   back to auto/manual tiling
 #   default tiling (splith) — NOTE: sway 1.12 dropped `layout default`
 bindsym $mod+g layout splith
-# retile now — re-arrange with autotile's rules (one-shot; daemon untouched)
+# retile now — apply the row grid / master-stack to this workspace (one-shot)
 bindsym $mod+Shift+t exec /usr/bin/python3 ~/.config/sway/scripts/autotile retile
 # swap the two halves/thirds of the focused workspace (browser ↔ others)
 bindsym $mod+Shift+e exec /usr/bin/python3 ~/.config/sway/scripts/autotile swap

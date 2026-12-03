@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+"""smart-term — $mod+Return: open foot in its final tile.
+
+Splits the focused container along its LONG axis first (wide → beside,
+tall → below), then launches foot, so the new terminal is born where it
+belongs and never needs a post-hoc move. Repeated spawns naturally build
+balanced stacks/grids: each new terminal halves whatever it lands in along
+its long side, so slivers cannot form.
+
+This replaces the autotile daemon for terminals (that one tiled after the
+window was already rendered, so every spawn visibly jumped into place; the
+long-axis pre-split decides the placement before there is anything to
+render). Whole-workspace row grids remain available on demand:
+  Mod+Shift+t  apply the grid once   (autotile retile)
+  Mod+Shift+e  swap the two halves   (autotile swap)
+
+Floating focus or an empty workspace: no split, plain foot.
+"""
+import subprocess
+import sys
+
+import i3ipc
+
+i3 = i3ipc.Connection()
+node = i3.get_tree().find_focused()
+
+if node is not None and node.type == "con":
+    floating = False
+    walk = node
+    while walk is not None:
+        if walk.type == "floating_con":
+            floating = True
+            break
+        walk = walk.parent
+    if not floating and node.rect.width and node.rect.height:
+        axis = "horizontal" if node.rect.width >= node.rect.height else "vertical"
+        i3.command(f"split {axis}")
+
+try:
+    subprocess.Popen(["foot"])
+except OSError as exc:
+    print(f"smart-term: could not launch foot: {exc}", file=sys.stderr)
+    sys.exit(1)

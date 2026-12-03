@@ -457,6 +457,17 @@ def main():
         return 1
     src_shell = shell_of_foot(node["pid"])
     cwd = cwd_of(node["pid"] if src_shell is None else src_shell)
+    # Pre-split along the source's long axis: the duplicate is born in its
+    # final tile instead of landing wherever sway's default tiling puts it
+    # and jumping on the next event. Same rule as scripts/smart-term.
+    rect = node.get("rect", {})
+    if rect.get("width") and rect.get("height"):
+        axis = "horizontal" if rect["width"] >= rect["height"] else "vertical"
+        try:
+            subprocess.run(["swaymsg", f"split {axis}"],
+                           capture_output=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
     prefill = None
     if src_shell is not None:
         prefill = display_cmd(fg_members(src_shell), src_shell)

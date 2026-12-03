@@ -1,5 +1,16 @@
 #!/usr/bin/python3
-"""autotile — browser-first tiling for sway.
+"""autotile — workspace re-arranging, ON DEMAND (one-shot commands only).
+
+  autotile retile   apply the row grid / master-stack to the focused
+                    workspace now (Mod+Shift+t)
+  autotile swap     swap the halves/thirds of a two-column workspace
+                    (Mod+Shift+e)
+
+There is no daemon by default any more: spawns place themselves via
+scripts/smart-term (pre-split along the long axis), and re-tiles fired on
+every window open/close/manual move read as "my arrangement keeps winding
+itself back". The daemon path still exists (serve/main with no argument) for
+manual experiments, but nothing in the sway config starts it.
 
 Policy:
 - Workspaces with a browser: master/stack. Browsers keep one side; every
@@ -10,9 +21,7 @@ Policy:
 - Workspaces without a browser: a row grid — 2 side-by-side, 3 -> 2 top +
   1 bottom, 4 -> 2x2, 5 -> 3 top + 2 bottom, 6 -> 3 + 3.
 - The browser's side is never forced: it stays wherever it is. Mod+Shift+e
-  swaps the two halves/thirds in one press; Mod+Shift+t re-arranges now;
-  Mod+a toggles the daemon. Hand-set column ratios survive until a rebuild
-  is actually needed.
+  swaps the two halves/thirds in one press; Mod+Shift+t re-arranges now.
 
 sway 1.12 IPC facts this relies on (verified headless):
 - `move container to mark M` inserts the moved window beside the marked one
@@ -24,13 +33,24 @@ sway 1.12 IPC facts this relies on (verified headless):
   wrappers are always born from `split vertical`/`split horizontal`.
 - a workspace left EMPTY dissolves and is recreated on demand.
 
-Run from sway config:  exec /usr/bin/python3 ~/.config/sway/scripts/autotile
-Stop with:             pkill -f autotile
-One-shot commands:     autotile [retile|swap]
+Event feed: raw i3-ipc framing (same recipe as scripts/dim-inactive), NOT
+i3ipc's own main loop — i3ipc 2.2.1's main() runs
+`while not _event_socket_poll(): pass`, and once the event connection goes
+bad, poll returns False instantly forever — the daemon keeps running as a
+100% CPU deaf spin, silently dead to every window event (hit live: 2.5 days
+hot, zero retiles). The raw socket blocks in recv and raises on EOF, so the
+daemon reconnects instead of wedging. Re-tiles fire only on window new/close
+— manual moves and focus/workspace switches never rebuild anything.
 """
+import glob
+import json
 import math
 import os
+import socket
+import struct
+import subprocess
 import sys
+import time
 
 import i3ipc
 
@@ -55,7 +75,100 @@ MARK_STACK = "autotile_stack"
 MARK_ROW = "autotile_row"
 TMP_WS = "autotile_tmp"
 
+# --- raw i3-ipc event framing (dim-inactive's proven recipe) ---
+MAGIC = b"i3-ipc"
+SUBSCRIBE = 2
+WINDOW_EVENT = 0x80000003
+MAX_RECONNECTS = 5
+STABLE_SECONDS = 60  # a connection alive this long resets the failure budget
+
 _BUSY = False
+
+
+def socket_path():
+    path = os.environ.get("SWAYSOCK")
+    if path:
+        return path
+    # sway 1.12 dropped `swaymsg --get-socketpath`; fall back to a glob and
+    # prefer the newest socket (stale ones outlive their session).
+    cands = sorted(glob.glob(f"/run/user/{os.getuid()}/sway-ipc.*.sock"),
+                   key=lambda p: -os.stat(p).st_mtime)
+    if cands:
+        return cands[0]
+    raise RuntimeError("no sway IPC socket: set SWAYSOCK")
+
+
+def recv_exact(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("sway IPC connection closed")
+        buf += chunk
+    return bytes(buf)
+
+
+def recv_msg(sock):
+    """One IPC message: (type, payload bytes)."""
+    header = recv_exact(sock, 14)
+    if header[:6] != MAGIC:
+        raise ConnectionError("bad IPC header")
+    length, mtype = struct.unpack("=II", header[6:14])
+    return mtype, recv_exact(sock, length)
+
+
+def send_msg(sock, mtype, payload=b""):
+    sock.sendall(MAGIC + struct.pack("=II", len(payload), mtype) + payload)
+
+
+def listen(i3, mark_stable):
+    """Block on window events and run handle() per event. Raises on any
+    connection failure so serve() can reconnect."""
+    path = socket_path()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(path)
+    send_msg(sock, SUBSCRIBE, b'["window"]')
+    _mtype, payload = recv_msg(sock)
+    reply = json.loads(payload)
+    success = (reply[0].get("success") if isinstance(reply, list)
+               else reply.get("success"))
+    if not success:
+        raise ConnectionError(f"subscribe rejected: {payload!r}")
+    print(f"autotile: watching {path}", file=sys.stderr, flush=True)
+    connected_since = time.monotonic()
+    while True:
+        if time.monotonic() - connected_since > STABLE_SECONDS:
+            mark_stable()
+            connected_since = time.monotonic()
+        mtype, payload = recv_msg(sock)
+        if mtype != WINDOW_EVENT:
+            continue
+        # Only a window APPEARING or disappearing re-tiles. Manual moves,
+        # focus switches (visiting a workspace fires a focus event on every
+        # window!) and title churn must never rebuild: the user's manual
+        # arrangement is theirs.
+        change = json.loads(payload).get("change")
+        if change in ("new", "close"):
+            handle(i3)
+
+
+def serve(i3):
+    failures = 0
+
+    def mark_stable():
+        nonlocal failures
+        failures = 0
+
+    while failures < MAX_RECONNECTS:
+        try:
+            listen(i3, mark_stable)
+        except Exception as exc:
+            failures += 1
+            print(f"autotile: reconnecting after: {exc}",
+                  file=sys.stderr, flush=True)
+            time.sleep(2)
+    print("autotile: giving up after repeated failures",
+          file=sys.stderr, flush=True)
 
 
 def app_of(con):
@@ -380,7 +493,7 @@ def handle(i3, _e=None):
 
 
 def main():
-    i3 = i3ipc.Connection()
+    i3 = i3ipc.Connection()  # sync channel: tree reads + commands
     if len(sys.argv) > 1:
         tree = i3.get_tree()
         focused = tree.find_focused()
@@ -397,10 +510,7 @@ def main():
         else:
             grid(i3, tree, focused, ws)
         return
-    i3.on("window::new", handle)
-    i3.on("window::close", handle)
-    i3.on("window::move", handle)
-    i3.main()
+    serve(i3)
 
 
 if __name__ == "__main__":

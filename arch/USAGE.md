@@ -126,7 +126,7 @@ post-install.
 | `yt-menu` | Mod+y — YouTube fullscreen in mpv: `~/.config/yt-menu/playlists` holds `Name URL` lines (URL = last token; the name may contain spaces) of which exactly one is active (uncommented) and plays directly, shuffled; a menu explaining the state (marked `(commented out)` rows) appears only when 0 or 2+ entries are active. Auth via the default browser's cookies (`xdg-settings`) |
 | `screensaver` | The idle chain's control point: `start` (aquarium), `should-lock`, `lock`, `start-force` (Mod+Shift+l). Consults `idle-gate` so fullscreen/mic-live windows suppress idle |
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire; resume covers return-to-desk lock-on-input |
-| `autotile` | smart dynamic tiling: browser workspaces → browser column (1/2, or 1/3 with two terminals) + row grid of terminals opposite; terminal-only → row grids (2x2, 3+2, 3+3...). Mod+a toggle; Mod+Shift+e swap halves; `retile` = Mod+Shift+t one-shot |
+| `autotile` | workspace re-arranging on demand only (no daemon): `retile` = Mod+Shift+t applies the row grid / master-stack now, Mod+Shift+e swaps halves. Spawns place themselves via `smart-term` (long-axis pre-split) instead |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus |
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |
 | `generate-wallpapers` | Regenerates the wallpaper tiles in `~/.config/sway/wallpapers/` |

@@ -26,8 +26,8 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 
 | Keys | Action |
 |---|---|
-| `$mod+Return` | foot terminal (from foot server: instant) |
-| `$mod+Shift+Return` | duplicate the focused foot: same cwd, foreground process pre-filled at the prompt — Enter runs it (`bin/foot-dup`) |
+| `$mod+Return` | foot terminal, placed before it renders: splits the focused window along its long axis (wide → beside, tall → below), so the new foot is born in its final tile — no slivers, no jumping (`arch/sway/scripts/smart-term`) |
+| `$mod+Shift+Return` | duplicate the focused foot: same cwd, foreground process pre-filled at the prompt — Enter runs it; the duplicate also pre-splits along the long axis (`bin/foot-dup`) |
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
@@ -60,8 +60,9 @@ Moving windows between tiles: `$mod+Shift+<direction>` picks up the focused
 window and inserts it next to the neighboring one — inside a column/row that
 reorders it past the neighbor (swap positions), across a column/row it moves
 it into that group (and can drop it inside the neighbor column/row). Move it
-repeatedly in the same direction to travel; the autotile daemon re-groups a
-browser workspace only when you open or close a window.
+repeatedly in the same direction to travel; nothing re-arranges itself after
+that — your manual layout is final (opening/closing a window never rebuilds
+it). Group layouts are opt-in: `$mod+Shift+t` applies the row grid now.
 
 
 ### Layout & resize
@@ -71,7 +72,7 @@ browser workspace only when you open or close a window.
 | `$mod+b` / `$mod+v` | split horizontally (right) / vertically (below) |
 | `$mod+h` / `$mod+l` | quick-nudge resize: shrink / grow width 40 px |
 | `$mod+e` | toggle split ↔ tabbed layout |
-| `$mod+a` | toggle autotile on/off (browser workspaces: browser 1/2 — or 1/3 with two terminals — and the other side a row grid of terminals; terminal-only workspaces: row grids like 2+1, 2x2, 3+2, 3+3) |
+| `$mod+a` | (unbound — no window manager daemon runs; spawn-time smart splits handle placement, `$mod+Shift+t` re-grids a workspace on demand) |
 | `$mod+t` | workspace layout: tabbed |
 | `$mod+u` | workspace layout: stacking (`$mod+s` is screenshot) |
 | `$mod+g` | workspace layout: back to plain tiling (splith) |
