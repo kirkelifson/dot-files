@@ -262,6 +262,10 @@ and `arch/flash-usb.sh` writes it to the USB stick when you plug it in.
 > boot order, and re-pins file capabilities. Everything is idempotent, but
 > review the diff if you've tuned things by hand.
 
+Hermes (gateway, dashboard, Discord) runs as opt-in user services, not part of
+the ISO or the root post-install. See [Hermes on Arch](USAGE.md#hermes-on-arch)
+to set it up on a running Arch host without re-running post-install.
+
 **When an ISO rebuild IS needed** (these are the only things baked in):
 
 - `arch/iso/packages-bootstrap.txt` — the install-time package list
@@ -293,6 +297,7 @@ arch/
 ├── find-usb.sh                ← list USB/removable disks to find the device id
 ├── flash-usb.sh               ← write the built ISO to the device YOU pass in
 ├── post-install.sh            ← run on the INSTALLED system (sudo): GPU/gaming/dotfiles/sshd/sddm/sway/streaming/update-nudge
+├── setup-hermes-gateway.sh    ← opt-in Hermes gateway as a systemd user service over SSH
 ├── local-drives               ← data drive automount from /etc/dot-files/drives.tsv (host-local, never committed; opt-in after first apply)
 ├── verify-install.sh          ← run as your user after install: health check
 ├── ssh/authorized_keys        ← pubkey-only sshd (host-local copy, never symlinked)

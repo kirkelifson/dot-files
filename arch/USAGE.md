@@ -9,6 +9,110 @@ The configs own the behavior; this file only catalogues. If a script
 changes, re-sync the line here. Everything under `bin/` is on PATH via
 `~/bin → ~/dot-files/bin`.
 
+## Hermes on Arch
+
+Three user services on the Arch host, all run as `xtc` under the user's
+systemd manager (needs `sudo loginctl enable-linger xtc`, once):
+
+| Unit | What it is | Set up by |
+|---|---|---|
+| `hermes-gateway.service` | Agent gateway: Desktop-over-SSH clients **and** messaging (Discord) | `setup-hermes-gateway.sh` (below) |
+| `hermes-dashboard.service` | Web dashboard (config, keys, sessions) on `:9119` | manual, [Dashboard](#hermes-dashboard) |
+| `hermes-proxy.service` | OpenAI-compatible proxy to OAuth providers (`hermes proxy`) | manual, optional |
+
+Discord is not a separate service: it is an adapter inside the gateway, so
+it only needs config plus a gateway restart ([Discord](#hermes-discord)).
+
+### Gateway over SSH
+
+From the Mac, use the existing `arch` SSH alias (public-key SSH as `xtc`,
+port `8631`). Enable the Arch user's systemd manager at boot once with
+`sudo loginctl enable-linger xtc` on Arch, if not already enabled. Then run
+the setup from a dot-files checkout:
+
+```bash
+ssh arch 'bash -s' < arch/setup-hermes-gateway.sh
+```
+
+If a manual Hermes gateway is already running, wait for any active work to
+finish, then use `ssh arch 'bash -s -- --adopt-running' < arch/setup-hermes-gateway.sh`.
+The handover drains the old process before starting the service. If SSH
+disconnects during the drain, wait for the old gateway to exit, then re-run
+setup without `--adopt-running`. Re-running setup against an active service
+leaves it running. The script installs Hermes only if missing and does not replace
+its profiles or configure a dashboard or messaging adapter.
+
+- Chat: `ssh -t arch hermes`. On a fresh install, run `ssh -t arch hermes model`
+  to configure the provider first. A Mac-local LM Studio `localhost` URL
+  won't resolve to the Mac from Arch; use an Arch-reachable provider.
+- Desktop: **Settings → Gateways → Add connection → SSH**, enter the SSH
+  destination (currently `xtc@10.0.0.90:8631`), then use **Test**.
+- Service: `ssh arch 'systemctl --user is-enabled hermes-gateway.service; systemctl --user is-active hermes-gateway.service'`.
+  The SSH client uses the gateway's loopback listener; no extra inbound port
+  is needed. A separately installed dashboard is not changed by this setup.
+
+<a id="hermes-dashboard"></a>
+### Dashboard
+
+`hermes dashboard` is the browser UI (config, API keys, sessions). Don't
+confuse it with `hermes serve` (headless backend for the Desktop app — not
+needed here, Desktop reaches the gateway over SSH) or `hermes webapp` (the
+Desktop workspace in a browser, served by the gateway when `webapp.enabled:
+true` in `config.yaml`). Dashboard and `serve` both default to port 9119, so
+don't run both on one host.
+
+Keep the dashboard on loopback and reach it over SSH rather than exposing
+plain HTTP to the LAN. Install the unit on Arch as `xtc` from a Bash shell:
+
+```bash
+hermes dashboard password          # username/password; also the webapp sign-in
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/hermes-dashboard.service <<EOF
+[Unit]
+Description=Hermes Agent web dashboard (hermes dashboard)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$(command -v hermes) dashboard --host 127.0.0.1 --port 9119 --no-open
+Restart=on-failure
+RestartSec=5
+# exit 78 = permanent config refusal (e.g. no auth): park instead of crash-looping
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now hermes-dashboard.service
+```
+
+From the Mac, run
+`ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9119:127.0.0.1:9119 arch`,
+then browse to `http://localhost:9119`.
+Status: `hermes dashboard --status`; logs: `journalctl --user -u hermes-dashboard`.
+
+<a id="hermes-discord"></a>
+### Discord
+
+1. Follow [Discord setup steps 1–4](HERMES-DISCORD.md#1-create-the-discord-application)
+   to create, invite, and configure the bot. Keep the gateway service installed
+   above rather than installing a second one.
+2. For cron or `hermes send` output, set `DISCORD_HOME_CHANNEL` and optionally
+   `DISCORD_HOME_CHANNEL_THREAD_ID` in `~/.hermes/.env`.
+3. Optional, in `~/.hermes/config.yaml` — channels where it answers without
+   an @mention:
+   ```yaml
+   discord:
+     free_response_channels: '<channel id>'
+     free_response_auto_thread: true
+   ```
+4. `systemctl --user restart hermes-gateway.service`, then check
+   `hermes gateway status` / `journalctl --user -u hermes-gateway` for the
+   Discord connection. Test with `hermes send` or a DM to the bot.
+
+Secrets stay in `~/.hermes/.env` on the host — never in this repo.
+
 ## Desktop session (sway)
 
 Wired from `arch/sway/config` → shipped as `~/.config/sway/scripts/` by
