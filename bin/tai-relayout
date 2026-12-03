@@ -11,13 +11,13 @@
 # never touched — a manual split inside the agents window must survive.
 #
 # Layout ratios must match bin/tai's create_session:
-#   agent column  70% wide, agent 1 = 45% of the column height
-#   monitor       top 55% of the right column height (below: tai-ops, 45%)
+#   2x2 grid      each column 50% of the window width, each row 50% of the
+#                 space above the shell (equal squares as the aspect allows)
 #   shell         7 fixed rows along the bottom
 
 apply_pass() { # $1 = window, $2 = width, $3 = height; prints nothing
   local win="$1" w="$2" h="$3"
-  local shell_id top aw ah mh panes monitor_id agent1_id
+  local shell_id top aw ah panes monitor_id agent1_id agent2_id
 
   # Bottom shell: the one pane spanning the full window width at the bottom.
   shell_id="$(tmux list-panes -t "$win" -F '#{pane_id} #{pane_width} #{pane_top} #{pane_height}' |
@@ -26,11 +26,10 @@ apply_pass() { # $1 = window, $2 = width, $3 = height; prints nothing
   [ "$(printf '%s\n' "$shell_id" | grep -c .)" -eq 1 ] || return 1
   tmux resize-pane -t "$shell_id" -y 7 || return 1
 
-  top=$((h - 8)) # rows available to agent + monitor columns
+  top=$((h - 8)) # rows available to the 2x2 pane grid
   [ "$top" -ge 10 ] || return 1
-  aw=$((w * 70 / 100))
-  ah=$((top * 45 / 100))
-  mh=$((top * 55 / 100))
+  aw=$((w * 50 / 100))
+  ah=$((top * 50 / 100))
 
   panes="$(tmux list-panes -t "$win" -F '#{pane_id} #{pane_top} #{pane_left} #{pane_height}')"
 
@@ -40,11 +39,17 @@ apply_pass() { # $1 = window, $2 = width, $3 = height; prints nothing
     awk -v sh_top="$((h - 7))" '$2 == 0 && $3 > 0 && $2 + $4 <= sh_top {print $1}')"
   agent1_id="$(printf '%s\n' "$panes" |
     awk -v sh_top="$((h - 7))" '$2 == 0 && $3 == 0 && $2 + $4 <= sh_top {print $1}')"
+  agent2_id="$(printf '%s\n' "$panes" |
+    awk -v sh_top="$((h - 7))" '$2 > 0 && $3 == 0 && $2 + $4 <= sh_top {print $1}')"
   [ -n "$agent1_id" ] || return 1
   [ -n "$monitor_id" ] || return 1
+  [ -n "$agent2_id" ] || return 1
 
   tmux resize-pane -t "$agent1_id" -x "$aw" || return 1
-  tmux resize-pane -t "$monitor_id" -y "$mh"
+  # Same width for both left-column panes: the grid's rows must share one
+  # column boundary or check_pass never settles.
+  tmux resize-pane -t "$agent2_id" -x "$aw" || return 1
+  tmux resize-pane -t "$monitor_id" -y "$ah"
   tmux resize-pane -t "$agent1_id" -y "$ah"
 }
 
@@ -53,15 +58,17 @@ check_pass() { # $1 = window; rc 0 when every ratio matches the LIVE geometry
   w="$(tmux display-message -p -t "$win" '#{window_width}')" || return 1
   h="$(tmux display-message -p -t "$win" '#{window_height}')" || return 1
   local top=$((h - 8))
-  local aw=$((w * 70 / 100)) ah=$((top * 45 / 100)) mh=$((top * 55 / 100))
+  local aw=$((w * 50 / 100)) ah=$((top * 50 / 100))
   [ "$top" -ge 10 ] || return 1
 
   tmux list-panes -t "$win" -F '#{pane_width} #{pane_height} #{pane_top} #{pane_left}' |
-    awk -v aw="$aw" -v ah="$ah" -v mh="$mh" -v w="$w" '
-      $4 == 0 && $3 == 0 { if ($1 != aw || $2 != ah) bad = 1 }
-      $4 >  0 && $3 == 0 { seen_m = 1; if ($1 != w - aw - 1 || $2 != mh) bad = 1 }
-      $1 == w            { seen_s = 1; if ($2 != 7) bad = 1 }
-      END { if (bad || !seen_m || !seen_s) exit 1 }'
+    awk -v aw="$aw" -v ah="$ah" -v rw="$((w - aw - 1))" -v bh="$((top - ah - 1))" -v bot="$((h - 7))" -v w="$w" '
+      $4 == 0 && $3 == 0 { seen_a1 = 1; if ($1 != aw || $2 != ah) bad = 1 }
+      $4 >  0 && $3 == 0 { seen_m  = 1; if ($1 != rw || $2 != ah) bad = 1 }
+      $4 == 0 && $3 > 0 && $2 + $3 <= bot { seen_a2 = 1; if ($1 != aw || $2 != bh) bad = 1 }
+      $4 >  0 && $3 > 0 && $2 + $3 <= bot { seen_o  = 1; if ($1 != rw || $2 != bh) bad = 1 }
+      $1 == w            { seen_s  = 1; if ($2 != 7) bad = 1 }
+      END { if (bad || !seen_a1 || !seen_m || !seen_a2 || !seen_o || !seen_s) exit 1 }'
 }
 
 main() {
