@@ -91,6 +91,7 @@ class InstallTests(unittest.TestCase):
                     link_config_dirs
                     link_config_dirs
                     test -L "$HOME/.config/fish"
+                    test -L "$HOME/.config/mpv"
                     if [ "$os" = Linux ]; then
                         test -L "$HOME/.config/mako"
                         test -L "$HOME/.config/gtk-3.0"

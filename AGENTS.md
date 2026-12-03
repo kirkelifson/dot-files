@@ -15,9 +15,9 @@ the home directory; it is idempotent and safe to re-run at any time.
   file; skim that final block to see the whole flow. Heavy steps (bulk
   packages, runtime compilation, `chsh`) are skipped when `$CI` is set, or
   forced locally with `DOTFILES_CI=1 ./install` (e.g. a fast relink).
-- `.config/` — fish, nvim, ghostty, waybar, fastfetch, cava, opencode, mise,
+- `.config/` — fish, nvim, ghostty, waybar, fastfetch, cava, mpv, opencode, mise,
   mako, gtk-3.0, gtk-4.0. `install`
-  links fish/waybar/fastfetch/cava, nvim, ghostty, the mise fragment, and the
+  links fish/waybar/fastfetch/cava/mpv, nvim, ghostty, the mise fragment, and the
   agent-config file links (opencode/pi) (Omarchy
   exceptions below); ghostty on macOS links into
   `~/Library/Application Support/com.mitchellh.ghostty/`. mako (Wayland

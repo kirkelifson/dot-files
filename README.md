@@ -41,6 +41,7 @@ The install script is idempotent — safe to run multiple times. It will:
 | `.config/mako/` | Notification daemon config (persistent top-right toasts; linked on Linux only, not Omarchy) |
 | `.config/gtk-3.0/`, `.config/gtk-4.0/` | Dark-theme defaults for GTK apps (linked on Linux only, not Omarchy) |
 | `bun-globals.txt` | JS packages installed globally on every platform with bun (pi coding agent, Cloudflare CLI) |
+| `.config/mpv/mpv.conf` | mpv subtitle/OSD font size (~10% of player height, scales with the window) |
 
 ### FreeBSD
 
