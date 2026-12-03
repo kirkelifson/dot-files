@@ -257,6 +257,10 @@ output * bg ~/.config/sway/wallpapers/truchet.png tile
 bindsym $mod+w exec ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
+# foot-dup's probe: render the config font once on a hidden workspace so
+# bin/foot-dup can measure px-per-point before its duplicate ever maps.
+# The script parks its own probe too; this rule makes the parking seamless.
+for_window [app_id="foot-dup-probe"] move container to workspace foot-dup-probe
 # Float dialog-ish windows
 for_window [app_id="pavucontrol"] floating enable, border pixel $float_border
 for_window [app_id="nm-connection-editor"] floating enable, border pixel $float_border
