@@ -113,8 +113,9 @@ Useful but easy to miss:
   two-pane window
 - `C-a` `[` then `/` — search scrollback; `n`/`N` repeat forward/backward
 - The status bar tells you state: `^A` prefix held, `COPY` in copy mode,
-  red window = bell (an agent rang for you), health segment appears only
-  on dead panes or failed units
+  `ZOOM` pane zoomed, left side shows session + host + the focused pane's
+  directory; red window = bell (an agent rang for you), health segment
+  appears only on dead panes or failed units
 - `C-a` `r` after editing `.tmux.conf` — no need to re-attach
 
 ---
