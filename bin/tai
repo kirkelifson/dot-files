@@ -4,16 +4,17 @@
 # One tmux session per project, named after the agent harness that leads it
 # (e.g. hermes-myproj, pi-myproj). Default layout of the `agents` window:
 #
-#   +----------------------------------+--------------+
-#   |                                  | monitor      |
-#   | harness pane 1                   | (lazygit)    |
-#   |                                  +--------------+
-#   |                                  | ops          |
-#   +----------------------------------+ (health)     |
-#   | harness pane 2                   |              |
-#   +----------------------------------+--------------+
-#   | free shell (full-width work terminal, 7 rows)   |
-#   +--------------------------------------------------+
+#   +------------------+------------------+
+#   |                  |                  |
+#   | harness pane 1   | monitor          |
+#   |                  | (lazygit)        |
+#   +------------------+------------------+
+#   |                  |                  |
+#   | harness pane 2   | ops              |
+#   |                  | (health)         |
+#   +------------------+------------------+
+#   | free shell (full-width, 7 rows)     |
+#   +-------------------------------------+
 #
 # Usage:
 #   tai                       fzf-pick an existing session
@@ -104,34 +105,30 @@ create_session() { # $1 = project dir, $2 = harness; prints the session name
   # bottom shell: 7 fixed rows; re-applied by the window-resized hook
   shell_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -v -l 7 \
     -c "$dir")"
-  # right column (30%): monitor on top, full column height at first
-  mon_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -h -l 30% \
-    -c "$dir" tai-monitor)"
-  # monitor column: ops watcher takes the bottom 45% (failed services,
-  # journal errors, containers — bin/tai-ops), monitor keeps the top 55%
-  ops_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$mon_id" -v -l 45% \
-    -c "$dir" tai-ops)"
-  # left side, agent panes stacked: agent 2 slightly taller (55%)
-  p2="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -v -l 55% \
+  # Four equal panes in a 2x2 grid above the shell — best-effort squares,
+  # every split takes 50% of what it splits: agent panes stacked in the
+  # left column, monitor over the ops watcher in the right column.
+  p2="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -v -l 50% \
     -c "$dir" "$agent_cmd")"
+  mon_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$p1" -h -l 50% \
+    -c "$dir" tai-monitor)"
+  ops_id="$(tmux split-window -d -P -F '#{pane_id}' -t "$p2" -h -l 50% \
+    -c "$dir" tai-ops)"
 
   tmux select-pane -t "$p1" -T "$harness:1"
   tmux select-pane -t "$p2" -T "$harness:2"
   tmux select-pane -t "$mon_id" -T monitor
   tmux select-pane -t "$ops_id" -T ops
   tmux select-pane -t "$shell_id" -T shell
-  # Keep exited panes on screen: a crashed agent keeps its scrollback and
-  # shows up as "! N dead pane" in the status bar (bin/tmux-status-health)
-  # instead of vanishing silently. Agent panes additionally respawn the
-  # harness on a CLEAN exit (status 0, e.g. Ctrl+C) via the pane-died hook
-  # (bin/tai-agent-respawn); a crash stays frozen for inspection, and any
-  # pane can be respawned by hand with prefix+e (Switch Agent menu).
+  # Crash keeps its pane for inspection: remain-on-exit 'failed' freezes a
+  # nonzero exit on screen (scrollback + "! N dead pane" in the status bar,
+  # bin/tmux-status-health). A CLEAN exit (status 0 — Ctrl+C, Ctrl+D,
+  # quitting the harness) closes the pane instead, so quitting the whole
+  # window stays a single keystroke and nothing respawns behind your back;
+  # respawn by hand with prefix+e (Switch Agent menu) when you want a
+  # harness back.
   for pid in "$p1" "$p2" "$mon_id" "$ops_id"; do
-    tmux set-option -p -t "$pid" remain-on-exit on
-  done
-  for pid in "$p1" "$p2"; do
-    tmux set-hook -p -t "$pid" pane-died \
-      "run-shell '$HOME/bin/tai-agent-respawn $pid'"
+    tmux set-option -p -t "$pid" remain-on-exit failed
   done
   # The hook fires per resize event, often mid-stretch (that's why it's
   # delayed by 1s and serialized with flock inside tai-relayout): tmux
