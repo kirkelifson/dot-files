@@ -26,6 +26,12 @@ How the "current running process" is found:
 
 Quoting is fish-shaped (the prefill lands in a fish reader): non-word args
 come out single-quoted with fish's \\' and \\\\ escapes.
+
+Some agents boot as an interpreter with a giant -c script (hermes CLI:
+python3 -I -c '<closure repair>'), which would prefill as an unreadable
+incantation. COMMAND_ALIASES matches a distinctive substring of the leaked
+command line and collapses the prefill to the mapped plain command — extend
+the table as new agents arrive.
 """
 
 import fcntl
@@ -44,6 +50,14 @@ SAFE_ARG = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 DEFAULT_CWD = os.path.expanduser("~")
 FOOT_CONFIG = os.path.expanduser("~/.config/foot/foot.ini")
 DEBUG_LOG = f"/run/user/{os.getuid()}/foot-dup.log"
+
+# (leaked-argv marker, plain command) — when a foreground job's command line
+# contains the marker, the prefill collapses to the plain command instead.
+# Markers must be distinctive enough to never false-match an unrelated
+# command that merely mentions the word.
+COMMAND_ALIASES = [
+    ("hermes-agent", "hermes"),
+]
 
 
 def dlog(msg):
@@ -253,7 +267,9 @@ def fish_quote(s):
 
 def display_cmd(members, shell_pid):
     """Runnable string for the fg job. Direct children of the shell join as
-    a pipeline with |; re-parented members fall back to the oldest argv."""
+    a pipeline with |; re-parented members fall back to the oldest argv.
+    A job whose command line matches COMMAND_ALIASES collapses to the
+    mapped plain command."""
     if not members:
         return None
     kids = set(child_pids(shell_pid))
@@ -267,9 +283,15 @@ def display_cmd(members, shell_pid):
         except OSError:
             continue
         args = [a.decode("utf-8", "replace") for a in raw_args if a]
-        if args:
-            parts.append(" ".join(
-                a if SAFE_ARG.fullmatch(a) else fish_quote(a) for a in args))
+        if not args:
+            continue
+        line = " ".join(
+            a if SAFE_ARG.fullmatch(a) else fish_quote(a) for a in args)
+        for marker, alias in COMMAND_ALIASES:
+            if marker in line:
+                line = alias
+                break
+        parts.append(line)
     return " | ".join(parts) or None
 
 
