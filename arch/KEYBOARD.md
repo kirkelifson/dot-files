@@ -31,7 +31,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
-| `$mod+y` | YouTube: fullscreen mpv; the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/yt-menu`; cookies from the default browser) |
+| `$mod+y` | YouTube: mpv as a normal tiled window (one-shot nudge toward the video's aspect); the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/yt-menu`; cookies from the default browser) |
 | `$mod+Shift+f` | file manager — yazi in its own foot window (`y` alias in fish too) |
 | `$mod+slash` | searchable keybinding cheat sheet (`bin/sway-keys`) |
 | `$mod+o` | switch foot terminal font (cycles JetBrainsMono ↔ Iosevka; applies to new windows) |

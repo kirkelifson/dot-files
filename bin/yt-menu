@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# yt-menu — Mod+y: watch YouTube fullscreen in mpv, driven by a local playlist
+# yt-menu — Mod+y: watch YouTube in mpv, driven by a local playlist
 # file. Cookies come from the DEFAULT browser (xdg-settings), so logged-in /
 # age-gated / subscribed content resolves exactly like in that browser.
 #
@@ -64,6 +64,37 @@ default_browser() {
     esac
 }
 
+yt_active() { # true while a yt-menu mpv is still running — its per-launch
+    # runtime dir carries a live IPC socket. Unresponsive sockets belong to a
+    # killed session and get cleaned up so the next launch works again.
+    # SomaFM's mpv lives outside these dirs, so radio never gags this.
+    [[ -n ${XDG_RUNTIME_DIR:-} ]] || return 1
+    /usr/bin/python3 - "$XDG_RUNTIME_DIR" <<'PY'
+import glob, os, socket, sys
+
+alive = False
+for sock in sorted(glob.glob(os.path.join(sys.argv[1], "yt-menu.*", "mpv.sock"))):
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(1)
+        s.connect(sock)
+        s.close()
+        alive = True
+        continue
+    except OSError:
+        pass                      # stale socket — sweep the dead dir below
+    try:
+        os.remove(sock)
+    except OSError:
+        pass
+    try:
+        os.rmdir(os.path.dirname(sock))
+    except OSError:
+        pass
+sys.exit(0 if alive else 1)
+PY
+}
+
 play() {
     local url=$1 browser runtime_dir
     local -a ipc_args=()
@@ -74,11 +105,103 @@ play() {
         trap 'rm -f -- "$runtime_dir/mpv.sock"; rmdir -- "$runtime_dir"' EXIT
         ipc_args=("--input-ipc-server=$runtime_dir/mpv.sock" --audio-client-name=yt-menu)
     fi
-    if mpv --fullscreen --shuffle "${ipc_args[@]}" "--ytdl-raw-options=cookies-from-browser=$browser" "$url"; then
+    # Open like any other window (no --fullscreen); background it so the
+    # one-shot aspect nudge can watch the window map while playback starts.
+    mpv --shuffle "${ipc_args[@]}" "--ytdl-raw-options=cookies-from-browser=$browser" "$url" &
+    local mpv_pid=$!
+    local sock=${ipc_args[0]-}; sock=${sock#--input-ipc-server=}
+    aspect_nudge "$mpv_pid" "$sock" &
+    if wait "$mpv_pid"; then
         exit 0
     fi
     toast 'playback failed — check the URL and that the browser is logged in'
     exit 1
+}
+
+aspect_nudge() { # ONE-SHOT: after mpv maps, nudge its tile toward the video's
+    # real aspect ratio (16:9, 4:3, ...). Issues exactly ONE resize per launch
+    # and never re-fires, so every later manual resize sticks. Best-effort:
+    # silently skips when the IPC socket is missing, the video is audio-only,
+    # the window is alone on the workspace (the tile is already the 16:9
+    # monitor minus the bar), or the tile is within 8% of the video's aspect.
+    [[ -n ${SWAYSOCK:-} && -n ${1:-} && -n ${2:-} ]] || return 0
+    /usr/bin/python3 - "$1" "$2" <<'PY'
+import json, os, socket, subprocess, sys, time
+
+pid, sock_path = int(sys.argv[1]), sys.argv[2]
+budget = time.monotonic() + 90   # covers ytdl stream resolution
+
+def tree():
+    p = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True)
+    return json.loads(p.stdout) if p.returncode == 0 else {}
+
+def alive():
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+def find(node, ws):
+    if node["type"] == "workspace":
+        ws = node["rect"]
+    if node.get("type") == "con" and node.get("app_id") == "mpv" and node.get("pid") == pid:
+        return node["rect"], ws
+    for kid in node.get("nodes", []) + node.get("floating_nodes", []):
+        hit = find(kid, ws)
+        if hit:
+            return hit
+    return None
+
+rect = ws = None
+while time.monotonic() < budget:
+    hit = find(tree(), None)
+    if hit:
+        rect, ws = hit
+        break
+    if not alive():
+        sys.exit(0)              # player gone — nothing to shape
+    time.sleep(0.5)
+else:
+    sys.exit(0)
+if ws and rect["width"] * rect["height"] >= 0.96 * ws["width"] * ws["height"]:
+    sys.exit(0)                  # alone on the workspace — leave the tile alone
+
+def aspect():
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(2)
+        s.connect(sock_path)
+        s.send(b'{"command":["get_property","video-params"]}\n')
+        buf = b""
+        s.settimeout(2)
+        while b"\n" not in buf:
+            chunk = s.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        dims = json.loads(buf.split(b"\n")[0]).get("data") or {}
+        w, h = dims.get("width"), dims.get("height")
+        return w / h if w and h else None   # audio-only: no video params
+    except Exception:
+        return None
+
+ratio = None
+while time.monotonic() < budget and not (ratio := aspect()):
+    if not alive():
+        sys.exit(0)
+    time.sleep(0.5)
+if not ratio or abs(rect["width"] / rect["height"] / ratio - 1) < 0.08:
+    sys.exit(0)                  # unknown aspect, or the tile is close enough
+# shrink-only: never demand extra space from the neighbouring tiles
+if rect["width"] / rect["height"] > ratio:
+    new_w, new_h = round(rect["height"] * ratio), rect["height"]
+else:
+    new_w, new_h = rect["width"], round(rect["width"] / ratio)
+subprocess.run(
+    ["swaymsg", f"[pid={pid}] resize set width {new_w} px height {new_h} px"],
+    capture_output=True)
+PY
 }
 
 menu() {
@@ -153,6 +276,7 @@ menu() {
 case ${1-} in
     '')
         seed_config
+        if yt_active; then exit 0; fi
         menu
         ;;
     -h | --help)
@@ -160,6 +284,7 @@ case ${1-} in
         ;;
     *)
         seed_config
+        if yt_active; then exit 0; fi
         play "$1"
         ;;
 esac

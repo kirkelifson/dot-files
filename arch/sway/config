@@ -101,7 +101,8 @@ bindsym $mod+i exec $browser
 # launcher: fzf in a floating foot window — apps, home files, shell commands
 bindsym $mod+d exec foot --app-id=launcher ~/.config/sway/scripts/launcher
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
-# YouTube: fullscreen mpv on the default browser's cookies; menu lists
+# YouTube: tiled mpv on the default browser's cookies (opens like any other
+# window; one-shot nudge shapes the tile to the video's aspect); menu lists
 # the playlists in ~/.config/yt-menu/playlists
 bindsym $mod+y exec ~/bin/yt-menu
 # Searchable keybinding cheat sheet; run selected exec bindings from the menu
