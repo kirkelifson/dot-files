@@ -178,6 +178,10 @@ if status is-interactive
     abbr -a g git
     abbr -a gst git status
     abbr -a gd git diff
+    # colored git diff straight to less (bypasses delta; args = paths or refs)
+    function gdl --description 'git diff (colored) piped to less'
+        git -c color.ui=always diff $argv | command less -R
+    end
     abbr -a gdc git diff --cached
     abbr -a gl git lg
     abbr -a gco git checkout
