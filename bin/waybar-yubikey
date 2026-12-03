@@ -2,7 +2,7 @@
 # waybar-yubikey — waybar module for the YubiKey Bio (fingerprint sudo).
 #
 # Always visible, three states:
-#   🔑 class=off      no key on the host (dimmed; sudo falls back to password)
+#   🔒 class=off      no key on the host (dimmed; sudo falls back to password)
 #   🔑 class=ok       key present, biometrics healthy — tooltip shows the
 #                     key's own live status line (attempts remaining)
 #   🔐 class=blocked  the key's 3-failed-scans throttle is active ("blocked
@@ -17,8 +17,10 @@
 #
 # Poll budget: ykman is a Python app (~0.5-1s) and the interval is 60s —
 # the always-visible design means it polls even when the key is away; that
-# is the cost of never hiding the widget. ykman's stderr (its human
-# "ERROR: Unable to list devices" line) is dropped.
+# is the cost of never hiding the widget. A successful PIN verification
+# pokes the module (signal 10, pkill -RTMIN+10) so the bar flips right
+# away instead of sitting stale until the next poll. ykman's stderr (its
+# human "ERROR: Unable to list devices" line) is dropped.
 #
 # Usage: waybar-yubikey status     emit waybar JSON (module exec)
 #        waybar-yubikey verify     click handler: state-aware (PIN window
@@ -27,20 +29,34 @@
 set -u
 
 MARK="$HOME/.local/state/yubikey-blocked"
+WAYBAR_SIGNAL=10   # waybar custom module "signal": 10 → pkill -RTMIN+10 waybar
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+LAST_OK="$RUNTIME/yubikey-last-ok"   # mtime = last probe that SAW the key
 
 keyinfo() {          # echoes ykman's info block, "" when nothing responds
-    local _out="" attempt
+    local _out="" attempt tries=2
     # One probe failure is NOT "unplugged": a just-replugged key is invisible
-    # to ykman for a few seconds while udev settles. Retry once before
-    # giving the poll an empty block (renders as the dimmed off state).
-    for attempt in 1 2; do
-        if _out="$(ykman fido info 2>/dev/null)"; then
-            break
+    # to ykman for a few seconds while udev settles, and a key busy right
+    # after a PIN verification or a fingerprint use can miss a probe too.
+    # When the last probe SAW the key (LAST_OK fresh), retry a third time
+    # before giving the poll an empty block (renders as the dimmed off
+    # state) — a present key misreported as unplugged is the worst claim
+    # this module can make. Genuinely absent keys keep the cheap 2-try
+    # budget (LAST_OK stale after 300s / rm'd on a miss).
+    if [[ -e $LAST_OK && $(( $(date +%s) - $(stat -c %Y "$LAST_OK") )) -lt 300 ]]; then
+        tries=3
+    fi
+    for ((attempt = 1; attempt <= tries; attempt++)); do
+        if _out="$(ykman fido info 2>/dev/null)" && [[ $_out == *'AAGUID:'* ]]; then
+            : >"$LAST_OK" 2>/dev/null
+            printf '%s\n' "$_out"
+            return
         fi
-        [[ $attempt -eq 1 ]] && sleep 2
+        ((attempt < tries)) && sleep 2
         _out=""
     done
-    printf '%s\n' "$_out"
+    rm -f "$LAST_OK" 2>/dev/null
+    printf '\n'
 }
 
 notify_block() {
@@ -62,7 +78,7 @@ status() {
     info="$(keyinfo)"
     if [[ $info != *'AAGUID:'* ]]; then          # no key on the host
         rm -f "$MARK"
-        printf '{"text":"🔑","class":"off","tooltip":"YubiKey not plugged in — sudo falls back to your password"}\n'
+        printf '{"text":"🔒","class":"off","tooltip":"YubiKey not plugged in — sudo falls back to your password"}\n'
     elif [[ $info == *'blocked until PIN is verified'* ]]; then
         [[ -e $MARK ]] || notify_block
         printf '{"text":"🔐","class":"blocked","tooltip":"Fingerprints blocked after repeated failures — click to verify your PIN"}\n'
@@ -97,6 +113,9 @@ pinwindow() {
     done
     rm -f "$MARK"
     notify-send -t 4000 'YubiKey' 'Biometrics unblocked ✓'
+    # waybar only re-polls every 60s — refresh the module immediately so
+    # the bar does not sit on a stale locked/off icon after a good PIN.
+    pkill -RTMIN+"$WAYBAR_SIGNAL" -x waybar 2>/dev/null || true
 }
 
 case ${1:-status} in
