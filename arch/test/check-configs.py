@@ -8,7 +8,7 @@ Runs in CI (fast, read-only). Validates:
   - no plaintext password fields committed
   - test harness files exist and carry the CI guard
 """
-import json, subprocess, sys, os
+import json, re, subprocess, sys, os
 
 repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 errors = []
@@ -119,7 +119,10 @@ sway_cfg = f"{repo}/arch/sway/config"
 check(os.path.exists(sway_cfg), "arch/sway/config exists")
 if os.path.exists(sway_cfg):
     sc = open(sway_cfg).read()
-    check("exec waybar" in sc, "sway config autostarts waybar")
+    # Line must END in the waybar binary; a PATH= env prefix (bin/arch
+    # helpers) is allowed — a bare "exec waybar" substring check false-fails.
+    check(re.search(r"^exec .* waybar$", sc, re.M) is not None,
+          "sway config autostarts waybar")
     check("adaptive_sync on" in sc, "sway config enables VRR (adaptive_sync)")
     check("shot-region" in sc, "sway config binds screenshot scripts")
 
