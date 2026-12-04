@@ -36,3 +36,6 @@ __pycache__/
 .pi/agent/auth.json
 .pi/agent/models-store.json
 .pi/agent/sessions/
+
+# stock-quote finnhub key — personal credential, never commit
+.config/stock-quote/finnhub-key

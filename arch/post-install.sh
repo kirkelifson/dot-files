@@ -807,4 +807,10 @@ systemctl enable --now ollama.service \
 # flowing from GitHub — no second list to maintain.
 echo "  Recommended model pulls: pinned in dot-files/.pi/agent/models.json -> providers.ollama.models"
 
-step "Done. Next: reboot, then run ~/dot-files/arch/verify-install.sh (as your user, no sudo needed for most checks)."
+step "Stock quotes (Mod+Shift+y) — optional finnhub key"
+# The key is a personal free-tier token; there is nothing to provision
+# automatically — bin/stock-quote degrades to Yahoo (rate-limited) without it.
+echo "  Optional: sign up free at https://finnhub.io, then as your user:"
+echo "  mkdir -p ~/.config/stock-quote; echo YOUR_KEY > ~/.config/stock-quote/finnhub-key"
+
+step "Done. Next: reboot, then run ~/dot-files/arch/verify-install.sh (as your user, no sudo needed for most checks.)"
