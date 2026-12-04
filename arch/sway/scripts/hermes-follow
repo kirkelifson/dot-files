@@ -39,10 +39,10 @@ import signal
 import sys
 from pathlib import Path
 
-# Shared sway-window resolution (bin/sway-window, the somafm loader pattern).
+# Shared sway-window resolution (bin/arch/sway-window, the somafm loader pattern).
 # This file runs from a repo symlink, so realpath lands inside dot-files and
-# the module is found two levels up (arch/sway/scripts → repo bin/).
-_repo_bin = Path(__file__).resolve().parents[3] / "bin"
+# the module is loaded from the repo's bin/arch/ directory.
+_repo_bin = Path(__file__).resolve().parents[3] / "bin" / "arch"
 _loader = importlib.machinery.SourceFileLoader(
     "sway_window", str(_repo_bin / "sway-window"))
 _spec = importlib.util.spec_from_loader(_loader.name, _loader)
@@ -119,9 +119,9 @@ def session_clients(session):
 def window_for_tty(tty, tree):
     """Return the Sway container ID, title and workspace number for a client tty.
 
-    Delegates to bin/sway-window: the /proc fd matching, the depth cap and
+    Delegates to bin/arch/sway-window: the /proc fd matching, the depth cap and
     the workspace-num-on-the-workspace-node rule are shared with
-    bin/notify-send (one copy, the somafm loader pattern).
+    bin/arch/notify-send (one copy, the somafm loader pattern).
     """
     return sway_window.window_for_tty(tree, tty)
 

@@ -9,7 +9,7 @@ import unittest
 
 
 REPO = Path(__file__).resolve().parents[2]
-PIN = REPO / "bin/sway-pin"
+PIN = REPO / "bin/arch/sway-pin"
 
 
 def wait_for(probe):

@@ -451,16 +451,21 @@ sudo -u "$TARGET_USER" env "$UENV" \
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
 # is a no-op when the screensaver fish is already up; skipped entirely when
 # swaylock is already up). Runs with the session env from the user unit.
-# All logic lives in bin/sunshine-prep (repo, linked to ~/bin): Sunshine
+# All logic lives in bin/arch/sunshine-prep (available via ~/bin/arch): Sunshine
 # execs prep commands WITHOUT a shell, so inline "cmd || true" breaks (the
 # operators reach the program as arguments), and ANY nonzero exit aborts
 # the stream launch ("failed to start application") — hence a wrapper that
 # always exits 0.
 SUNSHINE_CONF="/home/$TARGET_USER/.config/sunshine/sunshine.conf"
-if [[ -f $SUNSHINE_CONF ]] && ! grep -q '^global_prep_cmd' "$SUNSHINE_CONF"; then
-  cat >> "$SUNSHINE_CONF" <<EOF
-global_prep_cmd = [{"name":"Moonlight session","do":"/home/$TARGET_USER/bin/sunshine-prep connect","undo":"/home/$TARGET_USER/bin/sunshine-prep disconnect","elevated":false}]
+if [[ -f $SUNSHINE_CONF ]]; then
+  if grep -q "^global_prep_cmd.*\"/home/$TARGET_USER/bin/sunshine-prep " "$SUNSHINE_CONF"; then
+    # Preserve custom prep commands and symlink-managed Sunshine configs.
+    sed -i --follow-symlinks "/^global_prep_cmd/s|\"/home/$TARGET_USER/bin/sunshine-prep |\"/home/$TARGET_USER/bin/arch/sunshine-prep |g" "$SUNSHINE_CONF"
+  elif ! grep -q '^global_prep_cmd' "$SUNSHINE_CONF"; then
+    cat >> "$SUNSHINE_CONF" <<EOF
+global_prep_cmd = [{"name":"Moonlight session","do":"/home/$TARGET_USER/bin/arch/sunshine-prep connect","undo":"/home/$TARGET_USER/bin/arch/sunshine-prep disconnect","elevated":false}]
 EOF
+  fi
 fi
 
 step "ChatGPT desktop app (Codex GUI) — official OpenAI pacman repo"

@@ -3,7 +3,7 @@
 # Lists every bindsym/bindcode in the sway config via wofi; selecting an
 # `exec` binding runs it. Others just close (they're context-dependent).
 #
-# Called from sway: bindsym $mod+slash exec ~/.local/bin/sway-keys  (or bin/sway-keys)
+# Called from sway: bindsym $mod+slash exec ~/bin/arch/sway-keys
 
 CFG="$HOME/dot-files/arch/sway/config"
 [ -f "$HOME/.config/sway/config" ] && CFG="$HOME/.config/sway/config"

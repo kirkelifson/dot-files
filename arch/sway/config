@@ -57,7 +57,8 @@ exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY SWAYSOCK \
 # Take session services down when sway exits (shutdown event fires before teardown)
 exec swaymsg -t subscribe '["shutdown"]' && systemctl --user stop sway-session.target
 # waybar       — status bar: workspaces, window title, clock, CPU/GPU temp, volume
-exec waybar
+# SDDM can start Sway without fish's PATH. Give Waybar's helpers that PATH.
+exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" waybar
 # waybar-alerts runs as the systemd --user unit waybar-alerts.service
 # (arch/systemd/user/, enabled by post-install) — not an exec line, so systemd
 # owns its lifecycle and logs.
@@ -95,19 +96,19 @@ bindsym $mod+Return exec ~/.config/sway/scripts/smart-term
 # Duplicate: new foot in the focused terminal's cwd with its foreground
 # process pre-filled at the prompt — nothing starts until you press Enter
 # (foot-dup also pre-splits along the long axis)
-bindsym $mod+Shift+Return exec ~/bin/foot-dup
+bindsym $mod+Shift+Return exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/foot-dup
 # browser: $mod+b is splith (i3-standard), so $mod+i
 bindsym $mod+i exec $browser
 # launcher: fzf in a floating foot window — apps, home files, shell commands
-bindsym $mod+d exec foot --app-id=launcher ~/.config/sway/scripts/launcher
+bindsym $mod+d exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" foot --app-id=launcher ~/.config/sway/scripts/launcher
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
 # YouTube: tiled mpv on the default browser's cookies (opens like any other
 # window; one-shot nudge shapes the tile to the video's aspect); menu lists
 # the playlists in ~/.config/yt-menu/playlists
-bindsym $mod+y exec ~/bin/yt-menu
+bindsym $mod+y exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/yt-menu
 bindsym $mod+Shift+y exec foot --app-id=stock-quote -e ~/bin/stock-quote
 # Searchable keybinding cheat sheet; run selected exec bindings from the menu
-bindsym $mod+slash exec ~/bin/sway-keys
+bindsym $mod+slash exec ~/bin/arch/sway-keys
 # Lock: fish replaces the lock view; real lock lands on first input (or 600s idle)
 bindsym $mod+Shift+l exec ~/.config/sway/scripts/screensaver start-force
 
@@ -215,7 +216,7 @@ bindsym $mod+minus scratchpad show
 ######## Pin the original window ########
 # Float at its current frame and stick to every workspace on this output.
 # Press again to unpin without closing it. Mod+Space returns it to tiling.
-bindsym $mod+Shift+p exec ~/bin/sway-pin --border-width $float_border
+bindsym $mod+Shift+p exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/sway-pin --border-width $float_border
 
 ######## Mouse: move/resize floating views ########
 # Left-drag a border, or Mod+right-drag anywhere inside to resize.
@@ -223,7 +224,7 @@ bindsym $mod+Shift+p exec ~/bin/sway-pin --border-width $float_border
 floating_modifier $mod
 
 ######## Terminal font: cycle JetBrainsMono <-> Iosevka (new windows) ########
-bindsym $mod+o exec ~/bin/foot-font cycle
+bindsym $mod+o exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/foot-font cycle
 
 ######## Float / fullscreen / close / exit ########
 # Sway's floating border default only applies to windows born floating.
@@ -255,11 +256,11 @@ bindsym $mod+n exec ~/.config/sway/scripts/toggle-nightlight
 # ~/.config/sway/scripts/generate-wallpapers and pick interactively with
 # $mod+w or:  set-wallpaper <name>
 output * bg ~/.config/sway/wallpapers/truchet.png tile
-bindsym $mod+w exec ~/.config/sway/scripts/set-wallpaper
+bindsym $mod+w exec env PATH="$HOME/bin/arch:$PATH" ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
 # foot-dup's probe: render the config font once on a hidden workspace so
-# bin/foot-dup can measure px-per-point before its duplicate ever maps.
+# bin/arch/foot-dup can measure px-per-point before its duplicate ever maps.
 # The script parks its own probe too; this rule makes the parking seamless.
 for_window [app_id="foot-dup-probe"] move container to workspace foot-dup-probe
 # Float dialog-ish windows

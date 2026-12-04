@@ -49,15 +49,15 @@
         "format": "{:%a %b %d %Y  %H:%M:%S}",
         "interval": 1,
         "tooltip": false,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-calendar toggle'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-calendar\" toggle'"
     },
 
     "custom/spark-cpu": {
-        // usage history chart on hover (bin/waybar-spark); "!" marks alert
+        // usage history chart on hover (bin/arch/waybar-spark); "!" marks alert
         // states. Threshold keys are NOT waybar options — they are the single
         // source of truth read by waybar-spark (class + "!") and
-        // bin/waybar-alerts (notifications)
-        "exec": "sh -c 'exec $HOME/bin/waybar-spark cpu'",
+        // bin/arch/waybar-alerts (notifications)
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-spark\" cpu'",
         "return-type": "json",
         "format": "{text}",
         "states": {
@@ -67,7 +67,7 @@
     },
 
     "custom/spark-tcpu": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-spark tcpu'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-spark\" tcpu'",
         "return-type": "json",
         "format": "{text}",
         "hwmon-path": "/sys/class/hwmon/hwmon4/temp1_input",
@@ -76,7 +76,7 @@
     },
 
     "custom/spark-gpu": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-spark gpu'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-spark\" gpu'",
         "return-type": "json",
         "format": "{text}",
         "hwmon-path": "/sys/class/hwmon/hwmon3/temp1_input",
@@ -85,7 +85,7 @@
     },
 
     "custom/spark-mem": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-spark mem'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-spark\" mem'",
         "return-type": "json",
         "format": "{text}",
         "states": {
@@ -100,50 +100,50 @@
         "on-click": "pavucontrol",
         // tooltip shows the active device ({desc}); right = cycle output
         // device, middle = cycle input source
-        "on-click-right": "sh -c 'exec $HOME/bin/audio-dev sink next'",
-        "on-click-middle": "sh -c 'exec $HOME/bin/audio-dev source next'",
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/audio-dev\" sink next'",
+        "on-click-middle": "sh -c 'exec \"$HOME/bin/arch/audio-dev\" source next'",
         "tooltip-format": "{desc}"
     },
 
-    // Bluetooth (bin/waybar-bluetooth): icons of connected devices, full
-    // state on hover. Click opens the device menu (bin/waybar-bluetooth-menu:
+    // Bluetooth (bin/arch/waybar-bluetooth): icons of connected devices, full
+    // state on hover. Click opens the device menu (bin/arch/waybar-bluetooth-menu:
     // connect / disconnect / scan / pair). signal 7 → instant refresh after
     // menu actions; interval is the slow fallback poll.
     "custom/bluetooth": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-bluetooth'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth\"'",
         "return-type": "json",
         "format": "{text}",
         "interval": 10,
         "signal": 7,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-bluetooth-menu toggle'",
-        "on-click-right": "sh -c 'exec $HOME/bin/waybar-bluetooth-menu toggle'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'",
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'"
     },
 
     "custom/net-rate": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-net-rate'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-net-rate\"'",
         "return-type": "json",
         "format": "{text}"
     },
 
     "custom/net-health": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-net-health'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-net-health\"'",
         "return-type": "json",
         "format": "{text}",
         "interval": 10,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-net-health'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-net-health\"'"
     },
 
-    // Blue-light filter (bin/waybar-nightlight): 🌇 = warm, 🔅 = neutral.
+    // Blue-light filter (bin/arch/waybar-nightlight): 🌇 = warm, 🔅 = neutral.
     // State lives in a runtime file owned by toggle-nightlight, shared with
     // the Mod+n keybinding; signal 9 → instant refresh after toggling.
     "custom/nightlight": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-nightlight status'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-nightlight\" status'",
         "return-type": "json",
         "format": "{text}",
         "interval": 10,
         "signal": 9,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-nightlight toggle'",
-        "on-click-right": "sh -c 'exec $HOME/bin/waybar-nightlight toggle'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-nightlight\" toggle'",
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-nightlight\" toggle'"
     },
 
     // Hermes follow (arch/sway/scripts/hermes-follow): mode-banner style.
@@ -163,56 +163,56 @@
     },
 
     "custom/keepawake": {
-        "exec": "sh -c 'exec $HOME/bin/keepawake status'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/keepawake\" status'",
         "return-type": "json",
         "format": "{text}",
         "interval": 60,
         "signal": 8,
-        "on-click": "sh -c 'exec $HOME/bin/keepawake toggle'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/keepawake\" toggle'"
     },
 
-    // YubiKey Bio (bin/waybar-yubikey): always visible on machines with the
+    // YubiKey Bio (bin/arch/waybar-yubikey): always visible on machines with the
     // yk tooling installed (hide-empty-text re-hides it everywhere else) —
     // 🔒 dimmed when the key is unplugged, 🔑 normal while biometrics are
     // healthy, 🔐 + one sticky notification when its 3-scan throttle is up;
     // click opens the ykman PIN window ONLY then (toasts otherwise).
     // signal 10 → instant refresh after PIN verification succeeds.
     "custom/yubikey": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-yubikey status'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-yubikey\" status'",
         "return-type": "json",
         "format": "{text}",
         "interval": 60,
         "signal": 10,
         "hide-empty-text": true,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-yubikey verify'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-yubikey\" verify'"
     },
 
     // Now-playing: prefer yt-menu's mpv over MPRIS and stream-title guesses.
     // Left-click controls the displayed player; right-click lists sources.
     "custom/media": {
-        "exec": "sh -c 'exec $HOME/bin/waybar-media'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-media\"'",
         "return-type": "json",
         "format": "{text}",
         "max-length": 70,
         "escape": true,
         "hide-empty-text": true,
-        "on-click": "sh -c 'exec $HOME/bin/waybar-media click'",
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-media\" click'",
         // popup pauses/plays EACH audio source individually
-        "on-click-right": "sh -c 'exec $HOME/bin/waybar-media-menu toggle'"
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-media-menu\" toggle'"
     },
 
-    // SomaFM radio (bin/somafm): long-running renderer, NO interval.
+    // SomaFM radio (bin/arch/somafm): long-running renderer, NO interval.
     // click play/pause · scroll player volume · right-click channel picker
     "custom/somafm": {
-        "exec": "sh -c 'exec $HOME/bin/somafm watch'",
+        "exec": "sh -c 'exec \"$HOME/bin/arch/somafm\" watch'",
         "return-type": "json",
         "format": "{text}",
         "max-length": 60,
-        "on-click": "sh -c 'exec $HOME/bin/somafm toggle'",
-        "on-click-right": "sh -c 'exec $HOME/bin/waybar-somafm-menu toggle'",
-        "on-scroll-up": "sh -c 'exec $HOME/bin/somafm vol +5'",
-        "on-scroll-down": "sh -c 'exec $HOME/bin/somafm vol -5'",
-        "on-middle-click": "sh -c 'exec $HOME/bin/somafm stop'"
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/somafm\" toggle'",
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-somafm-menu\" toggle'",
+        "on-scroll-up": "sh -c 'exec \"$HOME/bin/arch/somafm\" vol +5'",
+        "on-scroll-down": "sh -c 'exec \"$HOME/bin/arch/somafm\" vol -5'",
+        "on-middle-click": "sh -c 'exec \"$HOME/bin/arch/somafm\" stop'"
     },
 
     "tray": {

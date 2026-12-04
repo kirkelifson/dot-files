@@ -108,7 +108,7 @@ window#waybar {
     border-left: 1px solid rgba(100, 100, 100, 0.3);
 }
 
-/* bluetooth (bin/waybar-bluetooth): muted with nothing connected, lit-up
+/* bluetooth (bin/arch/waybar-bluetooth): muted with nothing connected, lit-up
    device icons while connected */
 #custom-bluetooth.empty {
     color: #666670;
@@ -127,7 +127,7 @@ window#waybar {
     font-weight: bold;
 }
 
-/* rolling hover charts (bin/waybar-spark): cells inherit the module color;
+/* rolling hover charts (bin/arch/waybar-spark): cells inherit the module color;
    alert classes swap it (same palette the native modules used) */
 #custom-spark-cpu {
     color: #88bb88;
@@ -164,7 +164,7 @@ window#waybar {
     color: #cccc77;
 }
 
-/* now-playing (bin/waybar-media): glyph + track title, no app name */
+/* now-playing (bin/arch/waybar-media): glyph + track title, no app name */
 #custom-media {
     color: #6cc6cc;
 }
@@ -173,7 +173,7 @@ window#waybar {
     color: #666666;
 }
 
-/* throughput: bin/waybar-net-rate — fixed-width, zero-padded fields */
+/* throughput: bin/arch/waybar-net-rate — fixed-width, zero-padded fields */
 #custom-net-rate {
     color: #6699cc;
 }
@@ -182,7 +182,7 @@ window#waybar {
     color: #cc6666;
 }
 
-/* connection quality: gateway latency + packet loss (bin/waybar-net-health) */
+/* connection quality: gateway latency + packet loss (bin/arch/waybar-net-health) */
 #custom-net-health {
     color: #88bb88;
 }
@@ -195,7 +195,7 @@ window#waybar {
     color: #ff4444;
 }
 
-/* keep-awake toggle (bin/keepawake): ⚡ emoji = inhibiting idle, 🌙 = normal.
+/* keep-awake toggle (bin/arch/keepawake): ⚡ emoji = inhibiting idle, 🌙 = normal.
    Both are Noto Color Emoji glyphs (fixed colors, no CSS state color applies) */
 #custom-keepawake.on {
     color: #ffd75f;
@@ -205,7 +205,7 @@ window#waybar {
     color: #8899cc;
 }
 
-/* yubikey (bin/waybar-yubikey): off = no key plugged in (dimmed),
+/* yubikey (bin/arch/waybar-yubikey): off = no key plugged in (dimmed),
    ok = biometrics healthy, blocked = the 3-scan throttle is up. The emoji
    itself is a fixed-color glyph; the tints frame the module (bluetooth-style) */
 #custom-yubikey.off {
@@ -220,7 +220,7 @@ window#waybar {
     color: #ff8888;
 }
 
-/* SomaFM radio (bin/somafm): ♪ glyph + state; playing shows station + player
+/* SomaFM radio (bin/arch/somafm): ♪ glyph + state; playing shows station + player
    volume. Bright playing color, dimmed idle states (distinct glyph per state) */
 #custom-somafm.playing {
     color: #50b4b4;

@@ -52,6 +52,11 @@ fish_add_path $HOME/.cargo/bin
 fish_add_path $HOME/.bun/bin
 fish_add_path $HOME/.docker/bin
 
+# Arch desktop tools also work on Linux machines using this Sway/Waybar setup.
+if test "$os" = Linux
+    fish_add_path --path --move "$HOME/bin/arch"
+end
+
 # FreeBSD packages install outside the base system PATH.
 if test "$os" = FreeBSD
     fish_add_path /usr/local/bin /usr/local/sbin
@@ -195,7 +200,9 @@ if status is-interactive
     abbr -a ts tmux-sessionizer
     # terminal scrolling spectrogram (cava raw -> renderer); the GLSL window
     # version is still around: cava -p ~/.config/cava/config-spectrogram
-    abbr -a cspec 'cava -p ~/.config/cava/config-raw | cava-spectrogram'
+    if type -q cava-spectrogram
+        abbr -a cspec 'cava -p ~/.config/cava/config-raw | cava-spectrogram'
+    end
     abbr -a bi bundle install
     abbr -a rc bin/rails console
     abbr -a rs bin/rails server

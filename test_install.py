@@ -1,6 +1,7 @@
 """Exercise installer migrations and OS routing without touching the real home."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -63,11 +64,37 @@ class InstallTests(unittest.TestCase):
             echo local > "$HOME/bin/my-local-script"
             link_dotfiles
             test -L "$HOME/bin"
-            test -e "$dir/bin/somafm"
+            test -x "$HOME/bin/arch/somafm"
+            test -x "$HOME/bin/arch/set-wallpaper"
             grep -qx local "$HOME/bin-backup/my-local-script"
             # re-run (already a symlink) must not touch the backup
             link_dotfiles
             grep -qx local "$HOME/bin-backup/my-local-script"
+        ''')
+
+    @unittest.skipUnless(shutil.which('fish'), 'fish is not installed')
+    def test_arch_bin_path_in_noninteractive_fish(self):
+        self.run_shell('''
+            link_dotfiles
+            mkdir -p "$HOME/stubs" "$HOME/.config" "$HOME/.local/share"
+            ln -s "$dir/.config/fish" "$HOME/.config/fish"
+            printf '#!/bin/sh\nexit 0\n' > "$HOME/stubs/notify-send"
+            chmod +x "$HOME/stubs/notify-send"
+            for platform in Linux Darwin FreeBSD; do
+                printf '#!/bin/sh\\necho %s\\n' "$platform" > "$HOME/stubs/uname"
+                chmod +x "$HOME/stubs/uname"
+                PATH="$HOME/stubs:$PATH" XDG_CONFIG_HOME="$HOME/.config" \\
+                    XDG_DATA_HOME="$HOME/.local/share" \\
+                    fish -c '
+                        test "$(command -s tmux-sessionizer)" -ef "$HOME/bin/tmux-sessionizer"; or exit 1
+                        if test "$argv[1]" = Linux
+                            test "$(command -s notify-send)" -ef "$HOME/bin/arch/notify-send"; or exit 1
+                            test "$(command -s set-wallpaper)" -ef "$HOME/bin/arch/set-wallpaper"; or exit 1
+                        else
+                            test "$(command -s notify-send)" -ef "$HOME/stubs/notify-send"; or exit 1
+                        end
+                    ' "$platform"
+            done
         ''')
 
     def test_mise_migration_and_existing_local_config(self):

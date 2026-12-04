@@ -2,7 +2,7 @@
 """waybar-bluetooth-menu: device popup for the waybar bluetooth module.
 
 Click the module ("custom/bluetooth" on-click) to toggle. Same layer-shell
-pattern as bin/waybar-somafm-menu / bin/waybar-media-menu: gtk3 +
+pattern as bin/arch/waybar-somafm-menu / bin/arch/waybar-media-menu: gtk3 +
 gtk-layer-shell + python-gobject, anchored to the bar — never a tiling
 window. Each known device gets a row with a connect/disconnect toggle;
 unpaired devices (found via the footer scan button) get a pair button.
@@ -10,7 +10,7 @@ unpaired devices (found via the footer scan button) get a pair button.
 All bluetoothctl operations run on ONE worker thread in a queue: a laptop
 audio device's `connect` can block for many seconds, and concurrent
 adapter ops on bluetoothctl are unreliable. The 500 ms UI sync only reads
-state (via bin/waybar-bluetooth, imported as the shared library) and never
+state (via bin/arch/waybar-bluetooth, imported as the shared library) and never
 blocks. Waybar is nudged with RTMIN+7 (the module's `signal: 7`) whenever
 an operation changes device state, so the bar's icons update instantly.
 The menu is a child of its spawner and checks getppid() every refresh: if
@@ -34,7 +34,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell  # noqa: E402
 
-# bin/waybar-bluetooth is the shared library (status renderer + bluetoothctl
+# bin/arch/waybar-bluetooth is the shared library (status renderer + bluetoothctl
 # helpers); extensionless file → SourceFileLoader, not spec_from_file_location
 _menu_dir = os.path.dirname(os.path.realpath(__file__))
 _loader = importlib.machinery.SourceFileLoader(

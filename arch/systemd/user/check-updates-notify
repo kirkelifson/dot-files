@@ -32,7 +32,7 @@ if len(sys.argv) != 3:
     sys.exit(USAGE)
 SUMMARY, BODY = sys.argv[1], sys.argv[2]
 
-sys_update = os.path.expanduser("~/bin/sys-update")
+sys_update = os.path.expanduser("~/bin/arch/sys-update")
 
 
 def launch_update():

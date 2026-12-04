@@ -14,7 +14,7 @@ import wave
 from unittest.mock import patch
 
 
-script = Path(__file__).resolve().parents[2] / "bin" / "waybar-media"
+script = Path(__file__).resolve().parents[2] / "bin" / "arch" / "waybar-media"
 loader = importlib.machinery.SourceFileLoader("waybar_media", str(script))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 assert spec is not None

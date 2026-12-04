@@ -7,7 +7,7 @@ history dies with the process, by design. The bar itself stays minimal
 (label + alert marker + padded value, CONSTANT width); the graph renders in
 the hover tooltip as a block-char bar chart. Emits waybar JSON
 {text, class, tooltip} only on change. Thresholds + hwmon path are read from
-the waybar config (single source of truth, shared with bin/waybar-alerts
+the waybar config (single source of truth, shared with bin/arch/waybar-alerts
 which sends the notifications).
 """
 import json

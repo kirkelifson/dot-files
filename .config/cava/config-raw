@@ -1,4 +1,4 @@
-# cava raw feed for the terminal spectrogram (bin/cava-spectrogram):
+# cava raw feed for the terminal spectrogram (bin/arch/cava-spectrogram):
 #   cava -p ~/.config/cava/config-raw | cava-spectrogram
 # Raw stream contract expected by the renderer: 64 mono bars, 8-bit values
 # separated by ';', one '\n' per frame. No [input] method pinned — platform

@@ -8,7 +8,7 @@ node — that and the recursion-depth cap are shared facts that must not
 drift between callers.
 
 No extension (repo bin/ convention): load with SourceFileLoader, the
-bin/somafm pattern. Consumers: bin/notify-send,
+bin/arch/somafm pattern. Consumers: bin/arch/notify-send,
 arch/sway/scripts/hermes-follow (both run from symlinked repo paths, so
 they locate this file relative to their own realpath).
 

@@ -5,7 +5,7 @@
 # resets colors and pauses. NOTE: on this build the process actually EXITS
 # within ~1s of the pause (not a crash of ours), so "off" usually means the
 # process is gone, which the start branch below reverses. A state file in
-# $XDG_RUNTIME_DIR records on/off so bin/waybar-nightlight (and Mod+n callers
+# $XDG_RUNTIME_DIR records on/off so bin/arch/waybar-nightlight (and Mod+n callers
 # via its toggle command) agree on the current mode — gammastep itself offers
 # no way to query state. Missing file → gammastep was started directly by
 # sway's exec line (which applies 3400K immediately), i.e. ON.

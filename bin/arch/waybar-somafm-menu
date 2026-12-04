@@ -2,12 +2,12 @@
 """waybar-somafm-menu: channel picker popup for the waybar SomaFM module.
 
 Right-click the somafm module ("custom/somafm" on-click-right) to toggle.
-Same layer-shell pattern as bin/waybar-media-menu / bin/waybar-calendar:
+Same layer-shell pattern as bin/arch/waybar-media-menu / bin/arch/waybar-calendar:
 gtk3 + gtk-layer-shell + python-gobject, all in the official repos. The
 popup is anchored to the bar — nothing opens as a normal tiling window.
 
 Channels sort favorites-first, then by listener count (shared logic from
-bin/somafm, imported so the 3-min API throttle is honored by every client).
+bin/arch/somafm, imported so the 3-min API throttle is honored by every client).
 Click a row's ▶ to play it (on the current station it toggles pause), click
 the ♥ to toggle favorite; the footer has stop and player-volume controls.
 Rows live-update every 500 ms; Esc hides the window.
@@ -43,7 +43,7 @@ if _IS_DAEMON:
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell  # noqa: E402
 
-    # reuse bin/somafm as a library: favorites, sort order, player IPC, play().
+    # reuse bin/arch/somafm as a library: favorites, sort order, player IPC, play().
     # The file has no .py extension, so spec_from_file_location returns None —
     # build the spec from an explicit SourceFileLoader instead
     _menu_dir = os.path.dirname(os.path.realpath(__file__))

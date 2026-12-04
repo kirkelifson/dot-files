@@ -7,7 +7,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/bin/waybar-alerts
+ExecStart=%h/bin/arch/waybar-alerts
 Restart=on-failure
 RestartSec=10
 # The user manager's bus — explicit so notify-send never autolaunches a bus

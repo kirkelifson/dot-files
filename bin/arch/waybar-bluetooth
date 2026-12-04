@@ -7,8 +7,8 @@ the module config provides the poll interval (run-once + `interval` is the
 required shape; a never-exiting exec with `interval` renders blank).
 
 Icon per device kind is guessed from the advertised name, so no per-device
-config: headphones / speakers / gamepads get their own glyph. bin/
-waybar-bluetooth-menu imports this file as its bluetoothctl library.
+config: headphones / speakers / gamepads get their own glyph.
+bin/arch/waybar-bluetooth-menu imports this file as its bluetoothctl library.
 """
 import json
 import os
