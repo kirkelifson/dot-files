@@ -20,7 +20,7 @@ jobs:
         id: scripts
         run: |
           files=""
-          for f in install bin/*; do
+          for f in install bin/* bin/arch/*; do
             [ -f "$f" ] || continue
             case "$(head -n1 "$f")" in
               *bash*) files="$files $f" ;;

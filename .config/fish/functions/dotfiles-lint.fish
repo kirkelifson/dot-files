@@ -5,7 +5,7 @@ function dotfiles-lint --description 'Run the dot-files CI lint suite locally (m
     # --- shellcheck: bash-shebang scripts in install + bin/ (same scope as CI) ---
     if type -q shellcheck
         set -l bash_scripts
-        for f in $repo/install $repo/bin/*
+        for f in $repo/install $repo/bin/* $repo/bin/arch/*
             test -f $f; or continue
             string match -q -- '*bash*' (head -n1 $f); and set -a bash_scripts $f
         end
