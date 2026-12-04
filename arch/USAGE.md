@@ -6,8 +6,14 @@ tooling, shell functions, and system maintenance. Key bindings live in
 [KEYBOARD.md](KEYBOARD.md) — this file lists the tools they call.
 
 The configs own the behavior; this file only catalogues. If a script
-changes, re-sync the line here. Everything under `bin/` is on PATH via
-`~/bin → ~/dot-files/bin`.
+changes, re-sync the line here. `~/bin` links to `~/dot-files/bin`.
+Linux fish adds `~/bin/arch` to PATH ahead of system tools, so commands
+such as `notify-send` still select the desktop wrapper. Waybar and systemd
+use explicit paths for their helper entry points.
+
+After pulling the relocation into an active session, open a new fish shell,
+reload Sway, restart Waybar, and run
+`systemctl --user daemon-reload && systemctl --user restart waybar-alerts.service`.
 
 ## Hermes on Arch
 
@@ -136,6 +142,7 @@ post-install.
 | `toggle-nightlight` | Mod+n — single toggle for gammastep; writes the state file the waybar module reads |
 | `hermes-follow` | Mod+m toggle or click on the bar's `hermes` banner (left, next to the workspace list). Watches `hermes-*` tmux panes for turn completion or a blocking prompt. The banner turns red for a 3 s grace window before focus switches; the warning and confirmation toasts show the target terminal's `[wN]` when it can be resolved. Events queue. This is a Waybar banner, not a Sway mode, so other bindings stay active. |
 | `foot-dup` | Mod+Shift+Return — duplicate the focused foot: same working directory, the foreground process's command line (incl. pipeline members) pre-filled at the prompt, not started |
+| `foot-font` | Switch the foot terminal font — `cycle` (bound to Mod+o) or a name prefix (`foot-font iosevka`); appends the mono/CJK/emoji fallback chain |
 
 File browsing: yazi (terminal) via Mod+Shift+f or the `y` fish alias — the
 session ships no GUI file manager by design.
@@ -143,7 +150,7 @@ session ships no GUI file manager by design.
 ## Waybar modules and their helpers
 
 All modules live in `~/dot-files/.config/waybar/config` (JSONC); helpers
-are the `exec` targets in `bin/`.
+are the `exec` targets in `bin/arch/`.
 
 | Helper | Module | Purpose |
 |---|---|---|
@@ -192,6 +199,11 @@ Moonlight included):
 
 The host keeps playing locally during a stream (Sunshine only taps the
 sink monitor) — the disconnect restore is what puts things back.
+
+For an existing install, `post-install.sh` migrates the old `sunshine-prep`
+paths without replacing other prep commands. If updating only the checkout,
+change the saved connect and disconnect commands in Sunshine to use
+`/home/xtc/bin/arch/sunshine-prep`, then restart Sunshine.
 
 ## tmux tooling
 
@@ -259,7 +271,6 @@ sourced in the interactive block.
 | `git-top-contributors` | Contributors by commit count |
 | `grep-rails PATTERN` | Rails-tree grep (app/config/lib/spec) |
 | `hex2int` | Hex → integer |
-| `foot-font` | Switch the foot terminal font — `cycle` (bound to Mod+o) or a name prefix (`foot-font iosevka`); appends the mono/CJK/emoji fallback chain |
 | `oldest-line` | Find the oldest changed line in a repo |
 | `osx-restart-dock/finder/menubar` | macOS UI restarts |
 | `password` | Random password generator (Ruby) |

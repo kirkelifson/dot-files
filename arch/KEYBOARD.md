@@ -13,7 +13,7 @@ Derived from the configs that own these bindings, in this order of authority:
 - fzf: defaults from `fzf --fish`, sourced in the fish interactive block
 
 A searchable in-session copy of the sway half lives at `$mod+slash`
-(`bin/sway-keys`). If you edit the configs, re-sync this file — nothing in CI
+(`bin/arch/sway-keys`). If you edit the configs, re-sync this file — nothing in CI
 checks it.
 
 Mod key throughout: `$mod = Mod4` (Super / Windows key).
@@ -27,14 +27,14 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | Keys | Action |
 |---|---|
 | `$mod+Return` | foot terminal, placed before it renders: splits the focused window along its long axis (wide → beside, tall → below), so the new foot is born in its final tile — no slivers, no jumping (`arch/sway/scripts/smart-term`) |
-| `$mod+Shift+Return` | duplicate the focused foot: same cwd, foreground process pre-filled at the prompt — Enter runs it; the duplicate also pre-splits along the long axis (`bin/foot-dup`) |
+| `$mod+Shift+Return` | duplicate the focused foot: same cwd, foreground process pre-filled at the prompt — Enter runs it; the duplicate also pre-splits along the long axis (`bin/arch/foot-dup`) |
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
-| `$mod+y` | YouTube: mpv as a normal tiled window (one-shot nudge toward the video's aspect); the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/yt-menu`; cookies from the default browser) |
+| `$mod+y` | YouTube: mpv as a normal tiled window (one-shot nudge toward the video's aspect); the single active entry in `~/.config/yt-menu/playlists` plays straight away (shuffled), menu only when 0 or 2+ are active (`bin/arch/yt-menu`; cookies from the default browser) |
 | `$mod+Shift+y` | Stock ticker lookup: foot running `bin/stock-quote` — type a ticker (any case), Enter shows the quote, metrics, analyst + earnings summary, a news headline and an intraday 5-min chart; edit text and Enter again, Ctrl+C quits. Finnhub free key (~/.config/stock-quote/finnhub-key) with headless-chromium Yahoo fallback |
 | `$mod+Shift+f` | file manager — yazi in its own foot window (`y` alias in fish too) |
-| `$mod+slash` | searchable keybinding cheat sheet (`bin/sway-keys`) |
+| `$mod+slash` | searchable keybinding cheat sheet (`bin/arch/sway-keys`) |
 | `$mod+o` | switch foot terminal font (cycles JetBrainsMono ↔ Iosevka; applies to new windows) |
 | `$mod+Shift+r` | reload sway config in place |
 

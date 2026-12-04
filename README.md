@@ -32,6 +32,7 @@ The install script is idempotent — safe to run multiple times. It will:
 | `.vimrc` | Vim config (Sierra theme) |
 | `.gitconfig` | Git aliases and settings |
 | `bin/` | Utility scripts (tmux-sessionizer, password, etc.) |
+| `bin/arch/` | Arch desktop and maintenance helpers; on PATH in Linux fish |
 | `Brewfile` | Homebrew packages (macOS) |
 | `YUBIKEY.md` | YubiKey (C Bio) notes: fingerprint sudo (Arch + macOS), 1Password security-key 2FA, recovery/troubleshooting |
 | `packages/` | Package lists: apt, pacman (+gaming), AUR, FreeBSD |
@@ -95,7 +96,7 @@ tai -H pi myproj          # pick the leading harness (default hermes)
 
 Edit the projects root and default harness at the top of `bin/tai` (`TAI_PROJECTS_DIR`, `TAI_HARNESS`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
 
-**Notifications carry the source workspace.** A `bin/notify-send` wrapper shadows `/usr/bin` (PATH puts `~/bin` first): it resolves the calling process to a sway window (direct pids in the tree, or for tmux panes via `$TMUX` → session → client pty → window) and prefixes the notification body with `[wN]`. Windowless daemons send untagged notifications — resolution is best-effort and never blocks or drops an alert.
+**Notifications carry the source workspace.** A `bin/arch/notify-send` wrapper shadows `/usr/bin` (Linux fish puts `~/bin/arch` ahead of `/usr/bin`): it resolves the calling process to a sway window (direct pids in the tree, or for tmux panes via `$TMUX` → session → client pty → window) and prefixes the notification body with `[wN]`. Windowless daemons send untagged notifications — resolution is best-effort and never blocks or drops an alert.
 
 ---
 

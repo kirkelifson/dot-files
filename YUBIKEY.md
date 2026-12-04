@@ -88,7 +88,7 @@ Two things people conflate:
   auth       required     pam_u2f.so nouserok cue userverification=required origin=pam://arch-desktop appid=pam://arch-desktop
   ```
 
-- **Bar monitoring (sway/waybar)**: `bin/waybar-yubikey` (dot-files, already
+- **Bar monitoring (sway/waybar)**: `bin/arch/waybar-yubikey` (dot-files, already
   wired in `.config/waybar/config`). Always-on 🔑; dimmed when unplugged;
   🔐 + one sticky notification while biometrics are blocked; click opens the
   PIN window (3 tries) — only from the blocked state, only the PIN window.
