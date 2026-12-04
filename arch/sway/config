@@ -105,6 +105,7 @@ bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-c
 # window; one-shot nudge shapes the tile to the video's aspect); menu lists
 # the playlists in ~/.config/yt-menu/playlists
 bindsym $mod+y exec ~/bin/yt-menu
+bindsym $mod+Shift+y exec foot --app-id=stock-quote -e ~/bin/stock-quote
 # Searchable keybinding cheat sheet; run selected exec bindings from the menu
 bindsym $mod+slash exec ~/bin/sway-keys
 # Lock: fish replaces the lock view; real lock lands on first input (or 600s idle)

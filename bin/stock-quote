@@ -1,0 +1,495 @@
+#!/usr/bin/env bash
+# stock-quote — Mod+Shift+y: stock ticker lookups against Yahoo Finance's
+# free v8 chart endpoint (no API key), in a foot terminal.
+#
+#   stock-quote        the interactive loop: type a ticker (aapl or AAPL),
+#                      Enter → full quote; the text stays in the prompt so
+#                      you edit/delete and Enter again for the next one;
+#                      Ctrl+C quits (and closes the window).
+set -u
+
+UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
+TTL=60 # quote cache seconds; Yahoo rate-limits bursts hard, cache keeps Enters cheap
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/stock-quote"
+# optional: a free finnhub.io API key (finnhub key file = one line, never committed)
+FINNHUB_KEY="${FINNHUB_API_KEY:-$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/stock-quote/finnhub-key" 2>/dev/null || true)}"
+
+finnhub_fetch() { # ticker → sets QUOTE_JSON via finnhub.io (free key); 6 small requests
+    local sym=$1 base="https://finnhub.io/api/v1" q p m rec eps news since
+    since=$(date -u -d '-7 day' +%F)
+    q=$(curl -Ss --max-time 10 "${base}/quote?symbol=${sym}&token=${FINNHUB_KEY}" 2>/dev/null)
+    p=$(curl -Ss --max-time 10 "${base}/stock/profile2?symbol=${sym}&token=${FINNHUB_KEY}" 2>/dev/null)
+    m=$(curl -Ss --max-time 10 "${base}/stock/metric?symbol=${sym}&metric=all&token=${FINNHUB_KEY}" 2>/dev/null)
+    rec=$(curl -Ss --max-time 10 "${base}/stock/recommendation?symbol=${sym}&token=${FINNHUB_KEY}" 2>/dev/null)
+    eps=$(curl -Ss --max-time 10 "${base}/stock/earnings?symbol=${sym}&token=${FINNHUB_KEY}" 2>/dev/null)
+    news=$(curl -Ss --max-time 10 "${base}/company-news?symbol=${sym}&from=${since}&to=$(date -u +%F)&token=${FINNHUB_KEY}" 2>/dev/null)
+    # payloads go via files: metric=all alone can exceed the 128 KiB/argv cap
+    mkdir -p "$CACHE_DIR"
+    local tmp="$CACHE_DIR/.fh"
+    mkdir -p "$tmp"
+    printf '%s' "$q" >| "$tmp/q";      printf '%s' "$p" >| "$tmp/p"
+    printf '%s' "$m" >| "$tmp/metric"; printf '%s' "$rec" >| "$tmp/rec"
+    printf '%s' "$eps" >| "$tmp/eps";  printf '%s' "$news" >| "$tmp/news"
+    QUOTE_JSON=$(/usr/bin/python3 - "$sym" "$tmp" <<'PY'
+import json, sys, os
+sym, tmp = sys.argv[1], sys.argv[2]
+
+def load(name):
+    try:
+        with open(os.path.join(tmp, name), encoding='utf-8') as fh:
+            return fh.read()
+    except OSError:
+        return ''
+
+try:
+    quote = json.loads(load('q'))
+    if not quote.get('c') or quote.get('d') is None:  # c=0 + d=null → no data
+        sys.exit(3)
+except Exception:
+    sys.exit(3)
+try: profile = json.loads(load('p'))
+except Exception: profile = {}
+try: metrics = (json.loads(load('metric')) or {}).get('metric') or {}
+except Exception: metrics = {}
+try: recs = (json.loads(load('rec')) or [{}])[0]
+except Exception: recs = {}
+try: earns = (json.loads(load('eps')) or [{}])[0]
+except Exception: earns = {}
+try: news = filter(None, (json.loads(load('news')) or []))
+except Exception: news = []
+
+def hum_cap(millions):  # finnhub market cap is in millions
+    v = millions * 1e6
+    for suf, div in (('T', 1e12), ('B', 1e9), ('M', 1e6)):
+        if abs(v) >= div: return f'${v/div:,.2f}{suf}'
+    return f'${v:,.0f}'
+
+def f1(v): return None if v is None else f'{v:,.2f}'
+
+parts = [f'Mkt cap {hum_cap(profile["marketCapitalization"])}' if profile.get('marketCapitalization') else None,
+         f'P/E {f1(metrics.get("peTTM"))}' if metrics.get('peTTM') else None,
+         f'EPS {f1(metrics.get("epsTTM"))}' if metrics.get('epsTTM') else None,
+         f'Beta {metrics["beta"]:.2f}' if metrics.get('beta') else None,
+         f'Div {metrics["currentDividendYieldTTM"]:.2f}%'
+         if metrics.get('currentDividendYieldTTM') else None,
+         f'Net margin {metrics["netProfitMarginTTM"]:.0f}%'
+         if metrics.get('netProfitMarginTTM') else None]
+extras = ' · '.join(x for x in parts if x)
+
+snippet_parts = []
+if profile.get('finnhubIndustry'):
+    snippet_parts.append(f"Industry {profile['finnhubIndustry']}")
+if profile.get('ipo'):
+    snippet_parts.append(f"IPO {profile['ipo']}")
+if metrics.get('revenueGrowthTTMYoy'):
+    snippet_parts.append(f"Rev growth {metrics['revenueGrowthTTMYoy']:+.1f}% YoY")
+if metrics.get('52WeekHighDate'):
+    snippet_parts.append(f"52w high {metrics['52WeekHighDate']}")
+snippet = ' · '.join(snippet_parts)
+
+anl = (f'Analysts: {recs.get("strongBuy", 0) + recs.get("buy", 0)} buy · '
+       f'{recs.get("hold", 0)} hold · {recs.get("sell", 0) + recs.get("strongSell", 0)} sell'
+       if recs.get('hold') is not None else None)
+
+ern = (f"Last EPS {earns['actual']} vs est {earns['estimate']}"
+       f" ({earns['surprisePercent']:+.1f}%)"
+       if earns.get('actual') is not None else None)
+
+for n_ in news:  # first headline actually about the company
+    head = (n_.get('headline') or '').strip()
+    if head:
+        headline = head if len(head) <= 100 else head[:97] + '…'
+        break
+else:
+    headline = None
+
+meta = {
+    'symbol': sym,
+    'longName': profile.get('name') or sym,
+    'shortName': profile.get('name') or sym,
+    'instrumentType': 'EQUITY',
+    'fullExchangeName': (profile.get('exchange') or '').split(' ')[0] or '?',
+    'currency': profile.get('currency') or 'USD',
+    'exchangeTimezoneName': 'America/New_York',
+    'timezone': 'EST',
+    'regularMarketPrice': quote.get('c'),
+    'fulldayChange': quote.get('d'),
+    'fulldayChangePercent': quote.get('dp'),
+    'regularMarketPreviousClose': quote.get('pc'),
+    'regularMarketDayHigh': quote.get('h'),
+    'regularMarketDayLow': quote.get('l'),
+    'fiftyTwoWeekHigh': metrics.get('52WeekHigh'),
+    'fiftyTwoWeekLow': metrics.get('52WeekLow'),
+    'regularMarketVolume': (metrics.get('10DayAverageTradingVolume') or 0) * 1e6 or None,
+    'volumeIsAvg': 1,
+    'priceHint': 2,
+    'range': 'live',
+    'regularMarketTime': quote.get('t'),
+}
+if extras: meta['extras'] = extras
+if snippet: meta['snippet'] = snippet
+if anl: meta['analysts'] = anl
+if ern: meta['earnings'] = ern
+if headline: meta['headline'] = headline
+print(json.dumps({'chart': {'result': [{'timestamp': [],
+                                        'indicators': {'quote': [{}]},
+                                        'meta': meta}]}}))
+PY
+)
+    local rc=$?
+    (( rc == 0 )) && printf '%s' "$QUOTE_JSON" >| "$CACHE_DIR/$1.json" 2>/dev/null
+    return $rc
+}
+
+intraday_fetch() { # ticker → merges 5-min/1-day candles from Yahoo into QUOTE_JSON
+    # headless chromium again: the chart API from a browser context is not
+    # in the throttled anonymous bucket and takes ~0.5 s
+    local sym=$1 dom
+    if [[ -f $CACHE_DIR/intraday-$1.json ]] && \
+       (( $(date +%s) - $(stat -c %Y "$CACHE_DIR/intraday-$1.json") < 30 )); then
+        INTRA=$(cat "$CACHE_DIR/intraday-$1.json")
+        QUOTE_JSON=$(/usr/bin/python3 - "$QUOTE_JSON" "$INTRA" <<'PY'
+import json, sys
+fh, ya = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+res = (ya.get('chart') or {}).get('result') or []
+if res and res[0].get('timestamp'):
+    fh['chart']['result'][0]['timestamp'] = res[0]['timestamp']
+    fh['chart']['result'][0]['indicators'] = res[0].get('indicators', {})
+    fh['chart']['result'][0]['meta']['range'] = '1d'
+print(json.dumps(fh))
+PY
+)
+        return 0
+    fi
+    dom=$(chromium --headless=new --disable-gpu --no-first-run \
+        --user-data-dir="$CACHE_DIR/chromium-profile" \
+        --virtual-time-budget=12000 --timeout=25000 --dump-dom \
+        "https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=5m&range=1d" 2>/dev/null) || return 1
+    INTRA=$(/usr/bin/python3 -c 'import re, sys
+m = re.search(r"<pre[^>]*>(.*)</pre>", sys.stdin.read(), re.S)
+print(m.group(1) if m else "")' <<< "$dom")
+    [[ -n $INTRA ]] || return 1
+    printf '%s' "$INTRA" >| "$CACHE_DIR/intraday-$1.json" 2>/dev/null
+    QUOTE_JSON=$(/usr/bin/python3 - "$QUOTE_JSON" "$INTRA" <<'PY'
+import json, sys
+fh, ya = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+res = (ya.get('chart') or {}).get('result') or []
+if res and res[0].get('timestamp'):
+    fh['chart']['result'][0]['timestamp'] = res[0]['timestamp']
+    fh['chart']['result'][0]['indicators'] = res[0].get('indicators', {})
+    fh['chart']['result'][0]['meta']['range'] = '1d'
+print(json.dumps(fh))
+PY
+)
+}
+
+# ---- headless-browser fallback -------------------------------------------
+# Yahoo's JSON API is per-IP throttled hard; the full quote PAGE (rendered by
+# real chromium) is a different, much more forgiving bucket. When the API
+# refuses, render finance.yahoo.com/quote/<SYM>/ headlessly and parse the DOM.
+browse() { # ticker → sets QUOTE_JSON like the API would; ~10 s, prints progress
+    local sym=$1 dom
+    mkdir -p "$CACHE_DIR"
+    printf '\033[2m  no quote from the API — falling back to a headless browser (~10 s)…\033[0m\n' >&2
+    dom=$(chromium --headless=new --disable-gpu --no-first-run \
+        --user-data-dir="$CACHE_DIR/chromium-profile" \
+        --virtual-time-budget=15000 --timeout=25000 --dump-dom \
+        "https://finance.yahoo.com/quote/${sym}/" 2>/dev/null)
+    printf '%s' "$dom" >| "$CACHE_DIR/dom.html" 2>/dev/null
+    QUOTE_JSON=$(/usr/bin/python3 - "$sym" "$CACHE_DIR/dom.html" <<'PY'
+import json, re, sys
+sym, dom_path = sys.argv[1], sys.argv[2]
+with open(dom_path, encoding='utf-8', errors='replace') as f:
+    html = f.read()
+
+def txt(pat, flags=0):
+    m = re.search(pat, html, flags)
+    return m.group(1).strip() if m else None
+
+def num(s):
+    if s is None: return None
+    s = s.replace(',', '')
+    try: return float(s)
+    except ValueError: return None
+
+def field(name): # fin-streamer by data-field, any attribute order
+    m = re.search(r'<fin-streamer[^>]*data-field="' + name + r'"[^>]*data-value="([^"]*)"', html)
+    if not m:
+        m = re.search(r'<fin-streamer[^>]*data-value="([^"]*)"[^>]*data-field="' + name + r'"', html)
+    return m.group(1) if m else None
+
+price = num(txt(r'data-testid="qsp-price">([0-9.]+)<'))
+if price is None:
+    sys.exit(3)
+chg = num(txt(r'data-testid="qsp-price-change">(-?[0-9.]+)<'))
+pct = num(txt(r'data-testid="qsp-price-change-percent">\((-?[0-9.]+)%\)'))
+prev = num(field('regularMarketPreviousClose'))
+lo, hi = (field('regularMarketDayRange').split(' - ') if field('regularMarketDayRange') else (None, None))
+wlo, whi = (field('fiftyTwoWeekRange').split(' - ') if field('fiftyTwoWeekRange') else (None, None))
+vol = num(field('regularMarketVolume'))
+asof = txt(r'class="marketTimeNotice[^"]*"[^>]*>([^<]+)<')          # As of …
+name = txt(r'<h1[^>]*>([^<(]+)')
+currency = txt(r'"currency":"([A-Z]{3})"') or 'USD'
+full_ex = txt(r'class="exchange[^"]*"[^>]*>\s*<span>([^<]+)')
+full_ex = (full_ex.split(' - ')[0].strip() if full_ex
+           else (txt(r'"fullExchangeName":"([^"]+)"') or '?'))
+
+print(json.dumps({'chart': {'result': [{
+    'timestamp': [],
+    'indicators': {'quote': [{}]},
+    'meta': {
+        'symbol': sym,
+        'longName': name or sym,
+        'shortName': name or sym,
+        'instrumentType': '?',
+        'fullExchangeName': full_ex,
+        'fromBrowser': asof or 'headless browser',
+        'currency': currency,
+        'regularMarketPrice': price,
+        'fulldayChange': chg,
+        'fulldayChangePercent': pct,
+        'regularMarketPreviousClose': prev,
+        'regularMarketDayLow': num(lo), 'regularMarketDayHigh': num(hi),
+        'fiftyTwoWeekLow': num(wlo), 'fiftyTwoWeekHigh': num(whi),
+        'regularMarketVolume': vol,
+        'priceHint': 2,
+        'range': 'page',
+    },
+}]}}))
+PY
+)
+    local rc=$?
+    (( rc != 0 )) && { FETCH_ERR="Yahoo's page for $sym didn't render a quote"; return 1; }
+    printf '%s' "$QUOTE_JSON" >| "$CACHE_DIR/$1.json" 2>/dev/null # cache like the API would
+    NOTE='headless browser'
+    return 0
+}
+
+fetch() { # ticker → sets QUOTE_JSON/FETCH_ERR; 1 request per call, 60 s disk cache
+    FETCH_ERR='Yahoo error or network problem'
+    CACHED=0
+    NOTE=''
+    local sym=$1 resp code cache="$CACHE_DIR/$1.json"
+    # repeat Enters within TTL hit the disk, never the network
+    if [[ -f $cache ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )); then
+        QUOTE_JSON=$(cat "$cache")
+        CACHED=1
+        return 0
+    fi
+    if [[ ${STOCK_QUOTE_FORCE_BROWSER:-0} == 1 ]]; then # debug/escape hatch
+        browse "$sym"
+        return
+    fi
+    if [[ -n $FINNHUB_KEY ]]; then
+        # Finnhub IS the API; skip Yahoo's throttled JSON endpoint entirely
+        if finnhub_fetch "$sym"; then
+            NOTE='finnhub'
+            intraday_fetch "$sym" || true # best-effort day chart
+            return 0
+        fi
+    else
+        resp=$(curl -Ss -A "$UA" --max-time 10 -w '\n%{http_code}' \
+            "https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=1mo" 2>/dev/null)
+        code=${resp##*$'\n'}
+        if [[ $code == 200 ]]; then
+            QUOTE_JSON=${resp%$'\n'*}
+            mkdir -p "$CACHE_DIR"
+            printf '%s' "$QUOTE_JSON" >| "$cache" 2>/dev/null
+            return 0
+        elif [[ $code == 400 || $code == 404 ]]; then
+            FETCH_ERR='unknown ticker'
+            return 1
+        elif [[ -f $cache ]]; then # stale cache beats a refusal
+            QUOTE_JSON=$(cat "$cache")
+            CACHED=1
+            return 0
+        fi
+        # never retry a refusal: hammering escalates Yahoo's per-IP cooldown
+        [[ -z $FETCH_ERR ]] && FETCH_ERR='Yahoo rate limit — give it a minute, then Enter'
+    fi
+    # API path failed entirely → last resorts: stale cache, then the browser
+    if [[ -f $cache ]]; then
+        QUOTE_JSON=$(cat "$cache")
+        CACHED=1
+        return 0
+    fi
+    browse "$sym"
+}
+
+format() { # args: ticker, json → readable quote
+    /usr/bin/python3 - "$1" "$2" <<'PY'
+import json, sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+B, D, RED, GRN, RST = '\033[1m', '\033[2m', '\033[31m', '\033[32m', '\033[0m'
+sym_req = sys.argv[1]
+try:
+    data = json.loads(sys.argv[2])
+except Exception:
+    print("  couldn't parse Yahoo's response"); sys.exit(0)
+res = (data.get('chart') or {}).get('result') or []
+if not res:
+    err = ((data.get('chart') or {}).get('error') or {}).get('description')
+    print(f'  no data for {sym_req}' + (f' — {err}' if err else ''))
+    sys.exit(0)
+
+m = res[0]['meta']
+stamps = res[0].get('timestamp') or []
+closes = (((res[0].get('indicators') or {}).get('quote') or [{}])[0]).get('close') or []
+tz = ZoneInfo(m.get('exchangeTimezoneName') or 'UTC')
+
+def n(v, hint=2):
+    return '—' if v is None else f'{v:,.{hint}f}'
+
+def hum(v):
+    if v is None: return '—'
+    for suf, div in (('B', 1e9), ('M', 1e6), ('K', 1e3)):
+        if abs(v) >= div: return f'{v/div:,.2f}{suf}'
+    return f'{v:,.0f}'
+
+price = m.get('regularMarketPrice')
+chg = m.get('fulldayChange')
+pct = m.get('fulldayChangePercent', m.get('regularMarketChangePercent'))
+col = GRN if (chg or 0) >= 0 else RED
+prev = m.get('regularMarketPreviousClose')
+if prev is None and price is not None and chg is not None:
+    prev = price - chg
+
+print(f'{B}{m.get("longName") or m.get("shortName") or sym_req}{RST}  '
+      f'{D}({m.get("symbol", sym_req)} · {m.get("instrumentType", "?")} · '
+      f'{m.get("fullExchangeName") or m.get("exchangeName", "?")} · '
+      f'{m.get("currency", "?")}){RST}')
+if price is not None:
+    move = ''
+    if pct is not None:
+        move = f'  {col}{pct:+,.2f}%{RST}'
+    print(f'  {B}{n(price)} {m.get("currency", "")}{RST}'
+          + (f'  {col}{chg:+,.2f}{RST}' if chg is not None else '') + move)
+if m.get('marketClosed'):
+    print('  (market closed — showing last prices)')
+elif m.get('fromBrowser'):
+    print(f'  Market time  {m.get("fromBrowser")}')
+lo, hi = m.get('regularMarketDayLow'), m.get('regularMarketDayHigh')
+wlo, whi = m.get('fiftyTwoWeekLow'), m.get('fiftyTwoWeekHigh')
+print(f'  Day range    {n(lo)} – {n(hi)}')
+print(f'  52-wk range  {n(wlo)} – {n(whi)}')
+if prev is not None: print(f'  Prev close   {n(prev)}')
+vlab = 'Volume (10d avg)' if m.get('volumeIsAvg') else 'Volume'
+print(f'  {vlab:<13} {hum(m.get("regularMarketVolume"))}')
+mt = m.get('regularMarketTime')
+if mt:
+    t = datetime.fromtimestamp(mt, tz)
+    print(f'  Market time  {t:%Y-%m-%d %H:%M:%S} {m.get("timezone", "")}')
+ftd = m.get('firstTradeDate')
+if ftd:
+    t = datetime.fromtimestamp(ftd, tz)
+    print(f'  Listed since {t:%Y-%m-%d}')
+
+rows = [(s_, c) for s_, c in zip(stamps, closes) if c is not None]
+vols = (((res[0].get('indicators') or {}).get('quote') or [{}])[0]).get('volume') or []
+vols = [v for (s_, c, v) in zip(stamps, closes, vols) if c is not None]
+for line in (m.get('extras'), m.get('snippet'), m.get('analysts'), m.get('earnings')):
+    if line:
+        print(f'{D}  {line}{RST}')
+if m.get('headline'):
+    print(f'  News: {m["headline"]}')
+if m.get('range') == '1d' and len(rows) >= 6:
+    # ── intraday chart ──
+    width, height = 66, 9
+    vals = [c for _, c in rows]
+    lo_, hi_ = min(vals), max(vals)
+    pad = (hi_ - lo_) * 0.09 or 0.02
+    lo_, hi_ = lo_ - pad, hi_ + pad
+    vmax = max((v or 0) for v in vols) or 1
+    LS = ' ▁▂▃▄▅▆▇█'
+    cols_n = min(width, len(rows))
+    grid = [[' '] * cols_n for _ in range(height)]
+    vrow = []
+    prev_close = m.get('regularMarketPreviousClose')
+    for ci in range(cols_n):
+        a = int(ci * len(rows) / cols_n)
+        b = max(a + 1, int((ci + 1) * len(rows) / cols_n))
+        seg = vals[a:b]
+        vol = max(vols[a:b]) if a < len(vols) else None
+        vv = ((max(v or 0 for v in vols[a:b])) / vmax) if a < len(vols) else 0
+        vrow.append(LS[1 + min(7, int(vv * 8))])
+        colc = GRN
+        if seg and prev_close is not None:
+            colc = GRN if seg[-1] >= prev_close else RED
+        frac = ((max(seg) - lo_) / (hi_ - lo_)) * height
+        if frac < 0: frac = 0
+        full = int(frac)
+        for rr in range(min(full, height)):
+            grid[height - 1 - rr][ci] = '█'
+            colors_ = colc
+            grid[height - 1 - rr][ci] = f'{colc}█'  # cell carries its escape per char
+        if 0 < frac - full < 1 and full < height:
+            grid[height - 1 - full][ci] = f'{colc}{LS[1 + min(7, int((frac - full) * 8))]}'
+    # prev-close dashed line
+    py_ = (prev_close - lo_) / (hi_ - lo_) * height if prev_close is not None else -1
+    if 0 <= py_ < height:
+        pi_ = height - 1 - int(py_)
+        for ci in range(cols_n):
+            if grid[pi_][ci] == ' ':
+                grid[pi_][ci] = f'{D}·{RST}'
+    for line_cells in grid:
+        out, last_col = '', None
+        for cell in line_cells:
+            out += cell
+        print('  ' + out.rstrip() + f'{RST}')
+    t0 = datetime.fromtimestamp(rows[0][0], tz)
+    t1 = datetime.fromtimestamp(rows[-1][0], tz)
+    lastv = rows[-1][1]
+    gap = max(1, cols_n - 11 - 6)
+    print(f'  {D}{t0:%H:%M}{" " * gap}{t1:%H:%M}{RST}'
+          f'   {B}{m.get("currency", "")} {n(lastv)}{RST}')
+    print(f'  {D}{"".join(vrow)}{RST}  volume')
+elif len(rows) >= 2:
+    print(f'\n{D}  recent closes ({m.get("range", "")}, daily){RST}')
+    for i in range(max(1, len(rows) - 10), len(rows)):
+        d, c = rows[i]
+        pc = rows[i - 1][1]
+        day = (c - pc) / pc * 100 if pc else 0
+        cc = GRN if day >= 0 else RED
+        t = datetime.fromtimestamp(d, tz)
+        print(f'    {t:%Y-%m-%d}  {n(c):>10}  {cc}{day:+7.2f}%{RST}')
+PY
+}
+
+last='aapl' # what a bare Enter re-fetches
+trap 'printf "\nbye\n"; exit 0' INT
+
+if [[ -z $FINNHUB_KEY ]]; then
+    printf '\033[33m  no finnhub key — falling back to Yahoo (often rate-limited).\n  setup, one-time: sign up free at finnhub.io, then\n  mkdir -p ~/.config/stock-quote; echo YOUR_KEY > ~/.config/stock-quote/finnhub-key\033[0m\n\n'
+fi
+
+while :; do
+    # NOTE: the prompt must be drawn BY readline (-p), not a printf before
+    # read: under foot, `read -e`'s redraw wipes a preceding printf on the
+    # same line, which blanked the whole window.
+    if ! IFS= read -r -e -p "Ticker [empty = refresh ${last} · Ctrl+C quits]: " sym; then
+        exit 0 # Ctrl+D (EOF) also ends the session
+    fi
+    sym=${sym//[[:space:]]/}
+    sym=${sym^^}
+    if [[ -z $sym ]]; then
+        sym=$last # blank line = refresh the current ticker
+    fi
+    if [[ ! $sym =~ ^[A-Z0-9.\^=:~%_-]+$ ]]; then
+        printf '  %s not a ticker — letters, digits and . = ^ : ~ %% - _\n' "$sym"
+        continue
+    fi
+    last=$sym
+    # fetch() sets globals QUOTE_JSON/FETCH_ERR in THIS shell (a command
+    # substitution would hide them in a subshell)
+    if fetch "$sym"; then
+        printf '\n'
+        format "$sym" "$QUOTE_JSON"
+        (( CACHED )) && printf '\033[2m  (cached ≤ %ss)\033[0m\n' "$TTL"
+        [[ -n $NOTE ]] && printf '\033[2m  (via %s)\033[0m\n' "$NOTE"
+        printf '\n'
+    else
+        printf '  no quote for %s — %s\n' "$sym" "$FETCH_ERR"
+    fi
+done
