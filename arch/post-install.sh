@@ -4,6 +4,16 @@
 # Source: ~/dot-files/arch/post-install.sh — see ../README.md for the full plan.
 set -euo pipefail
 
+# Canonical kit dir — the directory holding THIS script and local-drives.
+# Resolve it BEFORE the `cd /home/$TARGET_USER/dot-files` below changes cwd:
+# a relative invocation (`sudo ./post-install.sh` from arch/) makes
+# ${BASH_SOURCE[0]} resolve against whatever cwd the script is currently in,
+# so the late "$KIT_DIR/local-drives" install saw the REPO ROOT instead of
+# arch/ (hit live 2026-12-04). Piped/eval'd runs (no script path) fall back
+# to the guaranteed checkout at the consumption site.
+KIT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null \
+  && pwd -P)"
+
 REPO_URL="https://github.com/kirkelifson/dot-files.git"
 GAMING_LIST_URL="https://raw.githubusercontent.com/kirkelifson/dot-files/master/packages/pacman-gaming.txt"
 # Sunshine (Moonlight stream host): upstream pulled its packages from the
@@ -752,7 +762,9 @@ step "Local drives: data disks → /etc/fstab (machine-local config, opt-in afte
 # disks; once it exists this step is opt-in and re-runs leave every drive
 # decision untouched. Add/replace a drive later by editing the tsv and
 # re-running: sudo local-drives apply
-KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# KIT_DIR was canonized at the top, pre-cd; fall back to the just-pulled
+# checkout when the script had no usable path (piped/eval'd invocation).
+[[ -f "$KIT_DIR/local-drives" ]] || KIT_DIR="/home/$TARGET_USER/dot-files/arch"
 install -m 755 "$KIT_DIR/local-drives" /usr/local/sbin/local-drives
 if [[ -e /etc/dot-files/drives.tsv ]]; then
   echo "  Already configured — post-install will not touch it again."
