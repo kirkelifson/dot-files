@@ -534,7 +534,7 @@ else
 [Desktop Entry]
 Categories=AudioVideo;Audio;Music;
 Comment=Beautiful music player for Plex
-Exec=env APPIMAGELAUNCHER_DISABLE=1 DESKTOPINTEGRATION=0 ${PLEXAMP_DIR}/Plexamp.AppImage --disable-seccomp-filter-sandbox
+Exec=env APPIMAGELAUNCHER_DISABLE=1 DESKTOPINTEGRATION=0 LD_PRELOAD=/usr/lib/libwayland-client.so ${PLEXAMP_DIR}/Plexamp.AppImage --disable-seccomp-filter-sandbox
 StartupWMClass=tv.plex.plexamp
 Icon=Plexamp
 Name=Plexamp
