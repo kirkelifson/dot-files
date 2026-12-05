@@ -9,9 +9,18 @@
 # ALIVE for notification actions to work. That file must sit next to this one.
 set -euo pipefail
 
-# checkupdates exits non-zero both on "no updates" and on errors (e.g. the
-# pacman db lock during an ongoing transaction) — treat both as "nothing to show".
-updates=$(checkupdates 2>/dev/null || true)
+# checkupdates covers the pacman repos; `paru -Qua` covers the AUR (same
+# "pkg old -> new" format). Both exit non-zero on "no updates" and on errors
+# (e.g. the pacman db lock during a transaction) — treat each missing list as
+# "nothing to show", and gather the two independently so a failed AUR query
+# cannot hide repo updates (or vice versa).
+updates=$({
+  checkupdates 2>/dev/null || true
+  # tag the package NAME itself ("sunshine[aur] old -> new"): the summary
+  # below prints only $1 and $NF, so a separate "[aur]" prefix word would
+  # swallow the name out of the label.
+  paru -Qua 2>/dev/null | sed 's/^\([^ ]*\) /\1[aur] /'
+})
 count=$(grep -c . <<<"$updates" || true)
 
 if (( count == 0 )); then

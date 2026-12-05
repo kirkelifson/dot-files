@@ -148,6 +148,12 @@ if have checkupdates; then
 else
   warn "checkupdates missing (pacman-contrib) — the weekly update nudge has nothing to run"
 fi
+
+if have paru; then
+  ok "paru available (AUR packages included in the update nudge)"
+else
+  warn "paru missing — the update nudge covers repos only; AUR updates stay invisible"
+fi
 if systemctl --user is-enabled --quiet check-updates.timer 2>/dev/null; then
   ok "check-updates.timer enabled (weekly update nudge)"
 else

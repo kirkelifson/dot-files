@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for pacman updates and send a desktop notification
+Description=Check for pacman+AUR updates and send a desktop notification
 # Ordering only: skip pointless work before the session exists. Harmless
 # without one — notify-send fails and the journal records why.
 After=graphical-session.target

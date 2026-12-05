@@ -10,8 +10,9 @@ exactly as long as its notification (capped at 24h so a never-clicked nudge
 can't block the next weekly run).
 
 On the update action (mako left-click on "Update now"): launches bin/
-sys-update — a foot terminal running `sudo pacman -Syu`, password typed
-inside that terminal. CHECK_UPDATES_DRY=1 prints the command instead.
+sys-update — a foot terminal running `paru -Syu` (repos + AUR; AUR builds
+run as the user, sudo fires inside that terminal only for repo packages).
+CHECK_UPDATES_DRY=1 prints the command instead.
 
 usage: check-updates-notify <summary> <body>
 """

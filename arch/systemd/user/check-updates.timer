@@ -1,5 +1,5 @@
 [Unit]
-Description=Weekly pacman update check (check-updates.service)
+Description=Weekly pacman+AUR update check (check-updates.service)
 
 [Timer]
 # Friday noon — visible before the weekend; Persistent catches missed runs

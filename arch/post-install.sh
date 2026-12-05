@@ -645,7 +645,7 @@ else
   warn "fwupd not installed — firmware updates stay manual"
 fi
 
-step "Update nudges: weekly checkupdates + notify-send (user systemd timer)"
+step "Update nudges: weekly checkupdates+paru check + notify-send (user systemd timer)"
 # Arch never auto-updates; this only makes pending upgrades visible. The
 # script/units live in the repo and are symlinked (edits apply live).
 USYS="/home/$TARGET_USER/.config/systemd/user"

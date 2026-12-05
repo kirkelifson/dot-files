@@ -253,9 +253,9 @@ sourced in the interactive block.
 
 | Script / unit | What it does |
 |---|---|
-| `check-updates` + `check-updates.service`/`.timer` | Weekly (Fri noon, persistent) user-timer update check → desktop notification (units in `arch/systemd/user/`) |
+| `check-updates` + `check-updates.service`/`.timer` | Weekly (Fri noon, persistent) user-timer update check, pacman repos + AUR (`[aur]`-tagged) → desktop notification (units in `arch/systemd/user/`) |
 | `check-updates-notify` | The notification half (mako click target) |
-| `sys-update` | Pacman update terminal (sudo password prompt inside); also the notification's click action |
+| `sys-update` | System update terminal — `paru -Syu` covers repos + AUR (sudo password prompt inside); also the notification's click action |
 | `update-server` | Purge packages marked for uninstall. ⚠️ Uninstalls packages — check `packages/` before running |
 | `ssh-hosts` | List hosts from `~/.ssh/config` |
 | `pacman.conf` tuning | `ParallelDownloads=10` (set by post-install) |
