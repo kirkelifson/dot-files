@@ -136,6 +136,7 @@ post-install.
 | `autotile` | workspace re-arranging on demand only (no daemon): `retile` = Mod+Shift+t applies the row grid / master-stack now, Mod+Shift+e swaps halves. Spawns place themselves via `smart-term` (long-axis pre-split) instead |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus |
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |
+| `rec-region` | Mod+Ctrl+s region screen recording (wf-recorder → ~/shots/rec-<ts>.mp4); toggle — same key stops and finalizes the file |
 | `generate-wallpapers` | Regenerates the wallpaper tiles in `~/.config/sway/wallpapers/` |
 | `set-wallpaper` | Mod+w (or `set-wallpaper <name>`); also mirrors the choice into the SDDM background |
 | `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper |
@@ -253,7 +254,11 @@ sourced in the interactive block.
 
 | Script / unit | What it does |
 |---|---|
-| `check-updates` + `check-updates.service`/`.timer` | Weekly (Fri noon, persistent) user-timer update check, pacman repos + AUR (`[aur]`-tagged) → desktop notification (units in `arch/systemd/user/`) |
+| `check-updates` + `check-updates.service`/`.timer` | Weekly (Fri noon, persistent) user-timer check: pacman repos + AUR (`[aur]`-tagged) + device firmware (fwupdmgr) + Arch news since the last run → desktop notification (units in `arch/systemd/user/`; `--dry-run` prints instead of notifying) |
+| `pkg-drift` | Explicit packages missing from `packages/*.txt` (allowlist-aware). Interactive triage (`-i`: backfill / allowlist / queue a printed `sudo pacman -Rns`), report mode, `--json` for agents. Allowlist: `bin/arch/pkg-drift.allowlist` |
+| `smartd` (enabled by post-install) | SMART self-tests: short daily 02:00, long Mondays 06:00; results in `journalctl -u smartd` |
+| `mem-watch` + `.service`/`.timer` | Every 2 min: swap ≥ 60% → one mako warning with the top 3 consumers; click opens `mem-purge` in foot. Re-arms below 30% (`MEM_WATCH_WARN`/`MEM_WATCH_REARM` override; oomd is the backstop) |
+| `mem-purge` | Interactive killer for memory hogs: fzf multi-select by RSS/swap → TERM, 3s, KILL; reports memory freed. Session-critical processes are protected. `--list` for a read-only top-15, `--btop` opens btop pre-filtered on the top offender |
 | `check-updates-notify` | The notification half (mako click target) |
 | `sys-update` | System update terminal — `paru -Syu` covers repos + AUR (sudo password prompt inside); also the notification's click action |
 | `update-server` | Purge packages marked for uninstall. ⚠️ Uninstalls packages — check `packages/` before running |

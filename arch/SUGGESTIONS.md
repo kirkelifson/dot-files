@@ -1,8 +1,9 @@
 # Arch Install — Suggestions
 
 Ideas for the arch kit (`arch/`) and the installed desktop, grounded in the
-current state of the kit and the machine. Nothing here is implemented yet;
-each item notes where it would live.
+current state of the kit and the machine. Item numbers are permanent — kit
+comments and commit messages reference them — so completed items collapse
+into the register at the bottom instead of being renumbered.
 
 ## Security
 
@@ -30,9 +31,9 @@ each item notes where it would live.
    - `arch/post-install.sh:7,84` clones dot-files from **master** and
      then runs the post-install script out of that checkout — pin to a
      commit SHA the way the ISO pins its own files.
-   - The AUR recipe (`post-install.sh:258,279`) clones PKGBUILDs at git
-     master — same class of exposure; overlapping with item 4's review
-     pass, but pinning commits in `packages/aur.txt` closes it fully.
+   - The AUR recipe clones PKGBUILDs at git master — same class of
+     exposure; overlapping with item 4's review pass, but pinning commits
+     in `packages/aur.txt` closes it fully.
 
 3. **Finish Secure Boot.** post-install's sbctl step is interactive and
    hasn't been run on this machine (sbctl isn't installed). Beyond enrolling
@@ -44,10 +45,6 @@ each item notes where it would live.
    re-running post-install on the installed machine, or pinning commits in
    `packages/aur.txt` for the small set it installs. (1password already
    verifies its PGP signature — good.)
-
-5. **btrfs scrub timer.** snapper timeline is on, but scrubbing isn't:
-   `systemctl enable --now btrfs-scrub@-.timer` (monthly) catches bit rot
-   that snapshots would otherwise replicate faithfully.
 
 6. **Full-disk encryption (LUKS2 + systemd-cryptenroll TPM2).** README §12
    defers encryption to a reinstall because converting btrfs root to LUKS
@@ -86,12 +83,6 @@ each item notes where it would live.
     socket). Rootless podman looks configured (subuid present) — worth a
     verify-install check that it actually works (`podman run hello-world`).
 
-11. **Small sharp tools**: `tshark` (packet inspection when the 2.5GbE
-    NIC misbehaves), `xh` (curl with JSON ergonomics), `aria2`
-    (resumable/parallel downloads). Plus `ethtool` — already installed
-    by hand here for the kit's r8169 link checks; belongs in
-    packages/pacman.txt.
-
 ## Gaming
 
 12. **`gamescope`.** Not installed, and sway/wlroots has no HDR —
@@ -106,15 +97,6 @@ each item notes where it would live.
     CPU-bound titles; measure with `hyperfine`-style before/after frametime
     via the MangoHud overlay. MangoHud is installed but opt-in — consider
     `MANGOHUD=1` in a game-launch wrapper instead of globally.
-
-## Performance / reliability
-
-15. **systemd-oomd (or earlyoom).** 64 GB is plenty, but a runaway
-    compilation, browser tab, or greedy game can OOM-freeze the whole box.
-    systemd-oomd ships with base systemd — enable it as a user service
-    (`systemctl --user enable --now systemd-oomd`), or use earlyoom (AUR)
-    for more aggressive SIGTERM-before-swap behavior. Either way, one
-    line in post-install.sh and the box degrades instead of locking up.
 
 ## Look & feel (joy)
 
@@ -135,12 +117,6 @@ each item notes where it would live.
 
 ## Install kit / image generation
 
-19. **Mirrorlist automation.** Add `reflector` + `reflector.timer` so
-    pacman always uses fast, fresh mirrors — big `pacman -Syu` runs (and
-    the VM test's package-cache seeding) get noticeably faster.
-    Verified: reflector is on this machine already (installed by hand,
-    timer still off) but absent from every package list.
-
 20. **CI smoke-boot for the ISO.** `arch/test/` is local-only by design,
     but a *separate*, minimal public CI job could boot the built ISO
     headless in QEMU and assert the kernel reaches the archinstall
@@ -156,17 +132,6 @@ each item notes where it would live.
 
 ## Machine-state gaps — working here, not automated
 
-22. **Nothing enables the PipeWire user units.** packages/pacman.txt
-    installs the stack, but no package ships a systemd preset
-    (/usr/lib/systemd/user-preset holds only 90-systemd.preset) and
-    archinstall's services list enables only NetworkManager — audio works
-    on this machine solely because the units were enabled by hand
-    (pipewire.socket, pipewire-pulse.socket, pipewire-pulse.service,
-    wireplumber.service, p11-kit-server.socket). A fresh install boots
-    with no sound (bare pipewire = Dummy Output). post-install already
-    has the `sudo -u "$TARGET_USER" env XDG_RUNTIME_DIR=…` pattern —
-    enable those five units with it next to the sunshine step.
-
 23. **Hermes Agent is invisible to the kit.** post-install never mentions
     hermes; the dashboard, proxy and gateway live only in hand-written
     units on this machine (~/.config/systemd/user/hermes-{dashboard,
@@ -179,26 +144,6 @@ each item notes where it would live.
     root, not hardcoded. Ties into item 1: the dashboard binds plain
     HTTP on 0.0.0.0:9119.
 
-24. **xorg-xwayland is missing from the package lists.** Explicitly
-    installed on this machine and required by nothing (Optional For:
-    sway), so a fresh kit install omits it — and X11-only apps (Steam's
-    client shell among them) have nothing to run under sway. Add it to
-    packages/pacman-gaming.txt.
-
-25. **paccache.timer is never enabled.** pacman-contrib is in the lists
-    but nothing turns on its cache trimmer, so /var/cache/pacman/pkg
-    grows unbounded (same SSD — @pkg subvol). One line in post-install
-    next to the snapper timers: `systemctl enable --now paccache.timer`
-    (defaults — weekly, keep 3 versions each — are fine).
-
-26. **The AUR install glob can sweep in -debug artifacts.** The paru
-    bootstrap does `pacman -U "$BUILD"/paru/paru-*.pkg.tar.zst` and
-    build_aur does `pacman -U "$BUILD/$pkg"/*.pkg.tar.zst`; a debug
-    package built alongside gets installed too — this machine carries a
-    stray explicit `paru-debug` from exactly that. Anchor both globs to
-    the base package name (e.g. paru-[0-9]*.pkg.tar.zst; in build_aur the
-    base name is $pkg) and `sudo pacman -Rns paru-debug` on this machine.
-
 27. **Nothing backs anything up.** The NAS exposes a backup share
     (/mnt/proxima/backup, automounted via local-drives) and there is no
     rsync/restic/borg, no timer, no script anywhere — snapper covers bit
@@ -207,6 +152,58 @@ each item notes where it would live.
     a small borg (or plain rsync) timer pushing ~/dot-files, ~/.pi,
     ~/.config and chosen data dirs to the share. Decide the scope before
     automating so it doesn't grow into a whole-system sync project.
+
+## Done register (numbers kept for cross-references)
+
+All shipped 2026-12-09 unless noted:
+
+- **#5** btrfs scrub timer — post-install enables it (live machine already had it).
+- **#11** small sharp tools — tshark/xh/aria2 were already listed; ethtool backfilled.
+- **#15** systemd-oomd — enabled with a user@.service `ManagedOOMSwap=kill`
+  drop-in; plus mem-watch/mem-purge (below) as the warn-and-purge layer.
+- **#19** reflector — package listed; post-install writes
+  /etc/xdg/reflector/reflector.conf locked to US + EU mirrors and enables
+  reflector.timer.
+- **#22** PipeWire user units — post-install enables the five units
+  (`sudo -u $TARGET_USER env XDG_RUNTIME_DIR=…` pattern next to sunshine);
+  fresh installs get sound.
+- **#24** xorg-xwayland — added to packages/pacman-gaming.txt.
+- **#25** paccache.timer — post-install enables it (live machine already had it).
+- **#26** AUR `-debug` glob sweep — both `pacman -U` globs anchored to the
+  base package name (`paru-[0-9]*`, `"$pkg/"$pkg-*`).
+- **#28** fwupd in the weekly check — check-updates gathers three signals
+  independently: pacman/AUR updates, device firmware (`fwupdmgr refresh` +
+  `get-updates --json`), Arch news (RSS, state file in ~/.cache; `--dry-run`
+  prints). Baseline verified: all 8 updatable devices at current firmware.
+- **#29** smartmontools + smartd — package listed; post-install writes a
+  managed /etc/smartd.conf (DEVICESCAN, short daily 02:00, long Mondays
+  06:00, journal logging) and enables smartd.service.
+- **#30** LACT — extra/ (not AUR); listed next to corectrl (CPU side) for
+  7900 XT fan curves/VRAM/power on Wayland.
+- **#31** easyeffects — package listed; DSP presets stay a hand setup
+  (kit ships the tool, not personal presets).
+- **#32** wf-recorder + rec-region — package listed; rec-region script in
+  arch/sway/scripts with a `$mod+Ctrl+s` toggle binding (same key stops and
+  finalizes); check-configs asserts the binding.
+- **#33** pkg-drift — bin/arch/pkg-drift (+ allowlist) diffs `pacman -Qqe`
+  against the union of packages/*.txt; interactive triage (backfill /
+  allowlist / queue a printed `sudo pacman -Rns`), `--json` for agents,
+  orphans reported. Baseline seeded from the 42-package drift found here:
+  reflector/ethtool/xorg-xwayland/wev backfilled; archinstall base set,
+  post-install GPU provider set, and chatgpt-bin's promoted deps allowlisted.
+- **#34** Arch news before a blind -Syu — part of #28.
+- **mem-watch/mem-purge** (follow-up to #15) — swap ≥ 60% fires one mako
+  warning with the top 3 consumers; click opens mem-purge (fzf multi-select
+  killer, session-critical processes protected). oomd stays the backstop.
+
+**Decisions recorded (do not re-propose):** distrobox — considered and
+skipped (podman-compose, #10, stays the container story). YubiKey
+pam_u2f — already kit-ified: post-install.sh has a guided opt-in
+enrollment step; packages ride the pacman batch, while the authfile and
+/etc/pam.d edits stay host-local (nothing personal in the repo). fwupd —
+already in post-install; #28 covers the recurring check. oomd memory-
+pressure kill — declined as too eager for an interactive desktop; swap
+pressure only (#15).
 
 ## Verified non-issues
 
@@ -228,3 +225,6 @@ Checked and found healthy — recorded so they aren't re-investigated:
 - **Terminal/UI fonts**: foot and waybar both use JetBrains Mono Nerd
   Font, which the kit lists install; the otf-commit-mono/monaspace fonts
   explicit on this machine are unused extras.
+- **zram/RTC/microcode**: 32 GB zstd zram active (prio 100), RTC in UTC
+  (no Windows dual-boot time bug), amd-ucode installed.
+- **paru-debug** (from #26): no longer installed on this machine.
