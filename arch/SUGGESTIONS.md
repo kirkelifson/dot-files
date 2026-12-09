@@ -49,23 +49,44 @@ each item notes where it would live.
    `systemctl enable --now btrfs-scrub@-.timer` (monthly) catches bit rot
    that snapshots would otherwise replicate faithfully.
 
+6. **Full-disk encryption (LUKS2 + systemd-cryptenroll TPM2).** README §12
+   defers encryption to a reinstall because converting btrfs root to LUKS
+   afterwards is effectively a rebuild. Add the LUKS layout to the
+   archinstall config (`encryption_password`), the `systemd` + `sd-encrypt`
+   hooks to mkinitcpio, and point fstab at the mapped device. Unlock via
+   systemd-cryptenroll: enroll the TPM2 so the box boots without a
+   passphrase under normal conditions, plus an enrolled recovery key so
+   TPM failure (firmware update, hardware change) has a fallback. The ESP
+   stays unencrypted (required for boot; nothing sensitive lives there).
+   Kit files: `archinstall/user_configuration.json` (disk layout + LUKS),
+   `post-install.sh` (mkinitcpio hook update), fstab.
+
+7. **Unified kernel image (UKI) + measured boot.** Pairs with LUKS + Secure
+   Boot: a single signed UKI (kernel + initrd + cmdline as one EFI binary)
+   closes the initrd tampering gap, eliminates the per-file re-sign hook
+   maintenance, and enables measured boot (TPM2 PCR 11) so the LUKS key
+   only unseals when the boot chain is intact. systemd-boot supports UKI
+   natively under `/boot/EFI/Linux`. Kit files: `/etc/mkinitcpio.d/linux.preset`
+   (`uki=` line), `post-install.sh` (sbctl sign one EFI instead of three
+   files), archinstall config (no separate initrd line needed).
+
 ## Development
 
-6. **`just` as the repo task runner.** The ISO build, VM-test invocations,
+8. **`just` as the repo task runner.** The ISO build, VM-test invocations,
    and lint commands are long one-liners living in README prose.
    A `justfile` at the repo root makes them runnable and discoverable.
 
-7. **`atuin`.** Synced, full-text-searchable shell history (Ctrl-R that
+9. **`atuin`.** Synced, full-text-searchable shell history (Ctrl-R that
     actually works). One conflict to resolve first: `fish_postexec`
     deletes failed commands from history — decide whether atuin's history
     is filtered the same way.
 
-8. **Container orchestration.** podman is installed but nothing
+10. **Container orchestration.** podman is installed but nothing
     composes: add `podman-compose` (or docker-compose against the podman
     socket). Rootless podman looks configured (subuid present) — worth a
     verify-install check that it actually works (`podman run hello-world`).
 
-9. **Small sharp tools**: `tshark` (packet inspection when the 2.5GbE
+11. **Small sharp tools**: `tshark` (packet inspection when the 2.5GbE
     NIC misbehaves), `xh` (curl with JSON ergonomics), `aria2`
     (resumable/parallel downloads). Plus `ethtool` — already installed
     by hand here for the kit's r8169 link checks; belongs in
@@ -73,52 +94,61 @@ each item notes where it would live.
 
 ## Gaming
 
-10. **`gamescope`.** Not installed, and sway/wlroots has no HDR —
+12. **`gamescope`.** Not installed, and sway/wlroots has no HDR —
     `gamescope --hdr-enabled` is the only HDR path (arch/README.md notes this).
     It also solves per-game fractional scaling and tearing quirks.
 
-11. **`heroic-games-launcher` (AUR)** — GOG/Epic front-end next to Steam;
+13. **`heroic-games-launcher` (AUR)** — GOG/Epic front-end next to Steam;
     pairs with protonup-qt (already installed) for ProtonGE management.
 
-12. **Proton experiments**: with a 7900 XT, try `PROTON_USE_NTSYNC=1` on
+14. **Proton experiments**: with a 7900 XT, try `PROTON_USE_NTSYNC=1` on
     modern Proton builds (kernel supports ntsync) for throughput in
     CPU-bound titles; measure with `hyperfine`-style before/after frametime
     via the MangoHud overlay. MangoHud is installed but opt-in — consider
     `MANGOHUD=1` in a game-launch wrapper instead of globally.
 
+## Performance / reliability
+
+15. **systemd-oomd (or earlyoom).** 64 GB is plenty, but a runaway
+    compilation, browser tab, or greedy game can OOM-freeze the whole box.
+    systemd-oomd ships with base systemd — enable it as a user service
+    (`systemctl --user enable --now systemd-oomd`), or use earlyoom (AUR)
+    for more aggressive SIGTERM-before-swap behavior. Either way, one
+    line in post-install.sh and the box degrades instead of locking up.
+
 ## Look & feel (joy)
 
-13. **Theme the desktop from the wallpaper.** You already generate seamless
+16. **Theme the desktop from the wallpaper.** You already generate seamless
     wallpapers — `wallust` (or pywal) can extract a palette and repaint
     waybar accents, sway `client.focused` borders, and foot colors to
     match. Hook it into `set-wallpaper` so the whole desktop shifts with
     the background.
 
-14. **Restyle the sddm theme.** The login screen is a cloned elarun with a
+17. **Restyle the sddm theme.** The login screen is a cloned elarun with a
     swapped background — functional but dated. A minimal custom QML
     matching the waybar palette (dark panel, no user list, clock) would
     make the login feel like the rest of the setup.
 
-15. **pacman.conf cosmetics.** Still at defaults: add `Color` and
+18. **pacman.conf cosmetics.** Still at defaults: add `Color` and
     `ILoveCandy` (the pacman progress bar becomes Pac-Man — free joy).
     post-install can write these idempotently.
 
 ## Install kit / image generation
 
-16. **Mirrorlist automation.** Add `reflector` + `reflector.timer` so
+19. **Mirrorlist automation.** Add `reflector` + `reflector.timer` so
     pacman always uses fast, fresh mirrors — big `pacman -Syu` runs (and
     the VM test's package-cache seeding) get noticeably faster.
     Verified: reflector is on this machine already (installed by hand,
     timer still off) but absent from every package list.
 
-17. **CI smoke-boot for the ISO.** `arch/test/` is local-only by design,
+20. **CI smoke-boot for the ISO.** `arch/test/` is local-only by design,
     but a *separate*, minimal public CI job could boot the built ISO
     headless in QEMU and assert the kernel reaches the archinstall
     environment — catching ISO breakage (e.g. a bad package list) before
     you flash a USB stick. Keep the full VM-test suite local; this is just
     "does it boot".
 
-18. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
+21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once
     sbctl keys exist). Setting `SOURCE_DATE_EPOCH` / normalizing mtimes
     gets close to reproducible ISOs, so two builds of the same commit are
@@ -126,7 +156,7 @@ each item notes where it would live.
 
 ## Machine-state gaps — working here, not automated
 
-19. **Nothing enables the PipeWire user units.** packages/pacman.txt
+22. **Nothing enables the PipeWire user units.** packages/pacman.txt
     installs the stack, but no package ships a systemd preset
     (/usr/lib/systemd/user-preset holds only 90-systemd.preset) and
     archinstall's services list enables only NetworkManager — audio works
@@ -137,7 +167,7 @@ each item notes where it would live.
     has the `sudo -u "$TARGET_USER" env XDG_RUNTIME_DIR=…` pattern —
     enable those five units with it next to the sunshine step.
 
-20. **Hermes Agent is invisible to the kit.** post-install never mentions
+23. **Hermes Agent is invisible to the kit.** post-install never mentions
     hermes; the dashboard, proxy and gateway live only in hand-written
     units on this machine (~/.config/systemd/user/hermes-{dashboard,
     proxy,gateway}.service + a hermes-dashboard.service.d/
@@ -149,19 +179,19 @@ each item notes where it would live.
     root, not hardcoded. Ties into item 1: the dashboard binds plain
     HTTP on 0.0.0.0:9119.
 
-21. **xorg-xwayland is missing from the package lists.** Explicitly
+24. **xorg-xwayland is missing from the package lists.** Explicitly
     installed on this machine and required by nothing (Optional For:
     sway), so a fresh kit install omits it — and X11-only apps (Steam's
     client shell among them) have nothing to run under sway. Add it to
     packages/pacman-gaming.txt.
 
-22. **paccache.timer is never enabled.** pacman-contrib is in the lists
+25. **paccache.timer is never enabled.** pacman-contrib is in the lists
     but nothing turns on its cache trimmer, so /var/cache/pacman/pkg
     grows unbounded (same SSD — @pkg subvol). One line in post-install
     next to the snapper timers: `systemctl enable --now paccache.timer`
     (defaults — weekly, keep 3 versions each — are fine).
 
-23. **The AUR install glob can sweep in -debug artifacts.** The paru
+26. **The AUR install glob can sweep in -debug artifacts.** The paru
     bootstrap does `pacman -U "$BUILD"/paru/paru-*.pkg.tar.zst` and
     build_aur does `pacman -U "$BUILD/$pkg"/*.pkg.tar.zst`; a debug
     package built alongside gets installed too — this machine carries a
@@ -169,7 +199,7 @@ each item notes where it would live.
     the base package name (e.g. paru-[0-9]*.pkg.tar.zst; in build_aur the
     base name is $pkg) and `sudo pacman -Rns paru-debug` on this machine.
 
-24. **Nothing backs anything up.** The NAS exposes a backup share
+27. **Nothing backs anything up.** The NAS exposes a backup share
     (/mnt/proxima/backup, automounted via local-drives) and there is no
     rsync/restic/borg, no timer, no script anywhere — snapper covers bit
     rot and bad updates; it is not a copy of the data. Opt-in kit
