@@ -4,37 +4,114 @@
 # this only makes pending upgrades visible. Every pacman transaction is
 # snapshotted by snapper (snap-pac), so applying the listed updates is low-drama.
 #
+# Three signals, gathered independently so one failing source cannot hide the
+# others (each query exits non-zero on "nothing" and on errors such as the
+# pacman db lock during a transaction):
+#   1. pacman repos + AUR          (checkupdates / paru -Qua)
+#   2. device firmware             (fwupdmgr refresh + get-updates --json)
+#   3. Arch news since the last run (archlinux.org RSS; manual-intervention
+#      posts land here — state file in ~/.cache/check-updates)
+#
+# --dry-run prints the summary/body instead of sending the notification.
+#
 # NOTE: notify-send exits before the click can be delivered, so the actual
 # sending is delegated to check-updates-notify — a D-Bus sender has to STAY
 # ALIVE for notification actions to work. That file must sit next to this one.
 set -euo pipefail
+DRY_RUN=0
+if [[ ${1:-} == --dry-run ]]; then DRY_RUN=1; fi
 
-# checkupdates covers the pacman repos; `paru -Qua` covers the AUR (same
-# "pkg old -> new" format). Both exit non-zero on "no updates" and on errors
-# (e.g. the pacman db lock during a transaction) — treat each missing list as
-# "nothing to show", and gather the two independently so a failed AUR query
-# cannot hide repo updates (or vice versa).
+# --- 1. package updates ---
 updates=$({
   checkupdates 2>/dev/null || true
-  # tag the package NAME itself ("sunshine[aur] old -> new"): the summary
-  # below prints only $1 and $NF, so a separate "[aur]" prefix word would
-  # swallow the name out of the label.
-  paru -Qua 2>/dev/null | sed 's/^\([^ ]*\) /\1[aur] /'
+  # tag the package NAME itself ("sunshine[aur] old -> new"): the body below
+  # prints only $1 and $NF, so a separate "[aur]" prefix word would swallow
+  # the name out of the label.
+  # paru -Qua exits 1 even when it lists updates — without || true, pipefail
+  # killed the whole script here and the weekly nudge silently never fired.
+  paru -Qua 2>/dev/null | sed 's/^\([^ ]*\) /\1[aur] /' || true
 })
-count=$(grep -c . <<<"$updates" || true)
+pkg_count=$(grep -c . <<<"$updates" || true)
 
-if (( count == 0 )); then
+# --- 2. device firmware ---
+fw_count=0
+if command -v fwupdmgr >/dev/null 2>&1; then
+  # User-side metadata refresh needs network; ignore failure — stale metadata
+  # still answers get-updates, just against last week's LVFS.
+  timeout 90 fwupdmgr refresh --quiet >/dev/null 2>&1 || true
+  fw_json=$(timeout 60 fwupdmgr get-updates --json 2>/dev/null || true)
+  fw_count=$(grep -c '"DeviceId"' <<<"$fw_json" || true)
+fi
+
+# --- 3. Arch news since the last run ---
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/check-updates"
+STATE="$CACHE/arch-news.latest"
+news_items=""
+news_count=0
+# Descriptions contain literal newlines, so flatten the feed to one line
+# BEFORE splitting items — otherwise <pubDate> never lands on the same
+# line as <title>/<link> and the per-item parse below matches nothing.
+feed="$(curl -fsSL --max-time 20 https://archlinux.org/feeds/news/ 2>/dev/null | tr '\n' ' ' | sed 's#</item>#</item>\n#g' || true)"
+if [[ -n $feed ]]; then
+  latest=0
+  # link is parsed but unused today; kept so news items can link later
+  # shellcheck disable=SC2034
+  while IFS=$'\t' read -r pub title link; do
+    [[ -n ${pub:-} ]] || continue
+    ts=$(date -d "$pub" +%s 2>/dev/null || echo 0)
+    if (( ts > latest )); then latest=$ts; fi
+    if [[ -f $STATE ]] && (( ts > "$(cat "$STATE")" )); then
+      title="${title//&gt;/>}"; title="${title//&lt;/</}"; title="${title//&amp;/&}"
+      news_items+="${title}"$'\n'
+      news_count=$((news_count + 1))
+    fi
+  done < <(sed -n 's/^.*<title>\(.*\)<\/title>.*<link>\(.*\)<\/link>.*<pubDate>\(.*\)<\/pubDate>.*/\3\t\1\t\2/p' <<<"$feed")
+  if (( latest > 0 )); then
+    mkdir -p "$CACHE"
+    if [[ ! -f $STATE ]] || (( latest > "$(cat "$STATE")" )); then
+      echo "$latest" > "$STATE"   # first run: seed silently, don't dump old news
+    fi
+  fi
+fi
+
+# --- assemble ---
+summary_parts=()
+body=""
+if (( pkg_count > 0 )); then
+  summary_parts+=("$pkg_count package update(s)")
+  list=$(head -n 5 <<<"$updates" | awk '{print $1 " → " $NF}')
+  suffix=""
+  if (( pkg_count > 5 )); then
+    suffix="and $((pkg_count - 5)) more — "
+  fi
+  body+="$list
+${suffix}click to open the updater (password prompt inside)"
+fi
+if (( fw_count > 0 )); then
+  summary_parts+=("$fw_count firmware update(s)")
+  body+=$'\nrun: fwupdmgr get-updates'
+fi
+if (( news_count > 0 )); then
+  summary_parts+=("Arch news")
+  shown=$(head -n 3 <<<"$news_items")
+  more=""
+  if (( news_count > 3 )); then more=" — and $((news_count - 3)) more"; fi
+  body+=$'\nArch news:\n'"$shown"$'\n'"${more}details: https://archlinux.org/news/"
+fi
+if (( ${#summary_parts[@]} == 0 )); then
+  exit 0
+fi
+# NOTE: "${summary_parts[*]}" joins on the FIRST IFS char only (no space),
+# so build the join by hand.
+summary="${summary_parts[0]}"
+for (( i=1; i < ${#summary_parts[@]}; i++ )); do
+  summary+=", ${summary_parts[$i]}"
+done
+
+if (( DRY_RUN )); then
+  printf 'SUMMARY: %s\n\n%s\n' "$summary" "$body"
   exit 0
 fi
 
-list=$(head -n 5 <<<"$updates" | awk '{print $1 " → " $NF}')
-suffix=""
-if (( count > 5 )); then
-  suffix=$'and '"$((count - 5))"' more — '
-fi
-
-body="$list
-${suffix}click to open the updater (password prompt inside)"
-
 exec "$(dirname "$0")/check-updates-notify" \
-  "$count package update(s) available" "$body"
+  "$summary available" "$body"
