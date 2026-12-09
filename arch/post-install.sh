@@ -373,10 +373,12 @@ if [[ -s packages/aur.txt ]]; then
   # paru is a Rust build — minutes of cargo output — so only build it when
   # missing, and never silence it: a silent makepkg looks hung and hides
   # failures. Progress streams here; only the final pacman -U is quiet.
+  # [0-9]* anchors below: without one, a built paru-debug-*.pkg.tar.zst in
+  # the same directory is swept up and installed alongside (SUGGESTIONS #26)
   if pacman -Q paru >/dev/null 2>&1 \
      || { sudo -u "$TARGET_USER" git clone -q --depth 1 https://aur.archlinux.org/paru.git "$BUILD/paru" \
           && sudo -u "$TARGET_USER" bash -c "cd '$BUILD/paru' && makepkg -f --noconfirm" \
-          && pacman -U --noconfirm "$BUILD"/paru/paru-*.pkg.tar.zst; }; then
+          && pacman -U --noconfirm "$BUILD"/paru/paru-[0-9]*.pkg.tar.zst; }; then
     # paru -S cannot be used from a script: it shells out to `sudo pacman`
     # as $TARGET_USER, which prompts for a password root can't answer
     # (root's credentials don't carry through `sudo -u`). And `paru -S -`
@@ -428,7 +430,7 @@ if [[ -s packages/aur.txt ]]; then
         fi
       done
       if sudo -u "$TARGET_USER" bash -c "cd '$BUILD/$pkg' && makepkg -f --noconfirm" \
-         && pacman -U --noconfirm "$BUILD/$pkg"/*.pkg.tar.zst; then
+         && pacman -U --noconfirm "$BUILD/$pkg/$pkg-"*.pkg.tar.zst; then
         echo "  $pkg installed"
       else
         warn "$pkg: makepkg or pacman -U failed — check output above"
