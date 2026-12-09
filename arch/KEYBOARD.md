@@ -116,6 +116,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 |---|---|
 | `$mod+s` | screenshot: pick region (grim+slurp → file + clipboard) |
 | `$mod+Shift+s` | screenshot: full screen |
+| `$mod+Ctrl+s` | screen recording: pick region (wf-recorder → ~/shots/rec-<ts>.mp4); same key stops and finalizes the file |
 | `$mod+Next` (PgDn) | playerctl play/pause |
 | `$mod+Prior` (PgUp) | playerctl next track |
 | `XF86AudioRaiseVolume` / `Lower` / `Mute` | volume +5% / −5% / toggle mute |

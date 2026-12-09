@@ -240,6 +240,8 @@ bindsym $mod+Shift+r reload
 ######## Screenshots: grim+slurp — region / full, to file + clipboard ########
 bindsym $mod+s exec ~/.config/sway/scripts/shot-region
 bindsym $mod+Shift+s exec ~/.config/sway/scripts/shot-full
+# Region screen recording (toggle: same key stops; SUGGESTIONS #32)
+bindsym $mod+Ctrl+s exec ~/.config/sway/scripts/rec-region
 
 ######## Media / brightness / night light ########
 bindsym $mod+Next exec playerctl play-pause

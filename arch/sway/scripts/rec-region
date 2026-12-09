@@ -1,0 +1,16 @@
+#!/bin/sh
+# Region screen recording → ~/shots/rec-<ts>.mp4. Bound to $mod+Ctrl+S (../init).
+# Toggle: if wf-recorder is already running, stop it — SIGINT so the file
+# finalizes properly. Mirrors shot-region's grim+slurp interaction (slurp).
+set -e
+if pgrep -x wf-recorder >/dev/null 2>&1; then
+  pkill -INT -x wf-recorder
+  notify-send -t 4000 "recording stopped"
+  exit 0
+fi
+geom="$(slurp)" || exit 0
+[ -n "$geom" ] || exit 0
+mkdir -p "$HOME/shots"
+out="$HOME/shots/rec-$(date +%s).mp4"
+notify-send -t 4000 "recording" "$out"
+exec wf-recorder -g "$geom" -f "$out"
