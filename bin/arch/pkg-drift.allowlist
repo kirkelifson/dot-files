@@ -1,0 +1,46 @@
+# pkg-drift allowlist — explicit packages intentionally outside packages/*.txt
+# One package name (or glob) per line; '#' starts a comment. Keep this SMALL:
+# every line here hides future drift of that name. Prefer backfilling generic
+# tools into the package lists over allowlisting them.
+#
+# --- installed directly by archinstall (base system) ---
+base
+linux
+linux-firmware
+amd-ucode
+mkinitcpio
+sudo
+btrfs-progs
+dhcpcd
+efibootmgr
+wpa_supplicant
+
+# --- installed directly by post-install.sh (bootstrap / pinned prebuilt /
+#     GPU virtual-provider ordering) ---
+paru
+sunshine
+lib32-vulkan-mesa-layers
+lib32-vulkan-radeon
+vulkan-mesa-layers
+vulkan-radeon
+vulkan-tools
+libva-utils
+appstream
+
+# --- chatgpt-bin (machine-specific AUR app): promoted build/runtime deps ---
+# Revisit these if chatgpt-bin is removed.
+meson
+pyside6
+qt6-tools
+python-build
+python-installer
+python-pytest
+python-cachetools
+python-gevent-eventemitter
+python-inputs
+python-pycryptodomex
+python-pyxdg
+python-steam
+python-vcrpy
+python-wsproto
+python-zstandard

@@ -1,0 +1,137 @@
+#!/bin/bash
+# pkg-drift — explicit pacman packages that are NOT in the kit's package lists.
+#
+# The kit's lists (packages/pacman.txt, pacman-gaming.txt, aur.txt) are the
+# source of truth for a fresh install. Anything installed by hand afterwards
+# (the reflector / ethtool / xorg-xwayland class of gap) silently disappears
+# from the next rebuild. This surfaces that drift and triages it.
+#
+# Usage:
+#   pkg-drift            report mode: list strays (exit 1 if any, 0 if clean)
+#   pkg-drift --json     machine-readable report (same exit codes)
+#   pkg-drift -i         interactive triage per stray:
+#                          [b]ackfill into a package list (fresh installs get it)
+#                          [a]llow    add to pkg-drift.allowlist (intentional,
+#                                     machine-specific — documented, not hidden)
+#                          [r]emove   queue for sudo pacman -Rns — printed at
+#                                     the end, NEVER run (sudo needs a password)
+#                          [s]kip / [q]uit
+#
+# Only explicitly-installed packages are compared (-Qqe); dependencies never
+# flag. Orphans (pacman -Qtd) are reported in every mode; removing them is
+# left to the printed command since it needs sudo.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+LISTS=("$REPO/packages/pacman.txt" "$REPO/packages/pacman-gaming.txt" "$REPO/packages/aur.txt")
+ALLOWLIST="$REPO/bin/arch/pkg-drift.allowlist"
+MODE="${1:-report}"
+
+case $MODE in
+  report|-i|--json) ;;
+  *) echo "usage: pkg-drift [report | -i | --json]" >&2; exit 2 ;;
+esac
+[[ -f ${LISTS[0]} ]] || { echo "pkg-drift: package lists not found under $REPO/packages" >&2; exit 2; }
+
+kit="$(cat "${LISTS[@]}" 2>/dev/null | sed 's/#.*//' | awk '{$1=$1};1' | grep -v '^$' | sort -u || true)"
+explicit="$(pacman -Qqe | sort)"
+
+allowed() {
+  local pkg=$1 pat
+  [[ -f $ALLOWLIST ]] || return 1
+  while IFS= read -r pat; do
+    pat="${pat%%\#*}"
+    pat="${pat#"${pat%%[![:space:]]*}"}"
+    pat="${pat%"${pat##*[![:space:]]}"}"
+    [[ -z $pat ]] && continue
+    # shellcheck disable=SC2254  # unquoted $pat is the glob match
+    case $pkg in $pat) return 0 ;; esac
+  done < "$ALLOWLIST"
+  return 1
+}
+
+strays=()
+while IFS= read -r pkg; do
+  if ! allowed "$pkg"; then
+    strays+=("$pkg")
+  fi
+done < <(comm -23 <(printf '%s\n' "$explicit") <(printf '%s\n' "$kit"))
+
+desc() { pacman -Qi "$1" 2>/dev/null | sed -n 's/^Description *: //p' | head -n 1; }
+json_escape() { sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+orphans="$(pacman -Qtdq 2>/dev/null || true)"
+
+if [[ $MODE == --json ]]; then
+  first=1
+  printf '{"strays":['
+  for pkg in "${strays[@]}"; do
+    if (( ! first )); then printf ','; fi
+    printf '{"name":"%s","description":"%s"}' "$pkg" "$(desc "$pkg" | json_escape)"
+    first=0
+  done
+  printf '],"orphans":['
+  first=1
+  while IFS= read -r o; do
+    [[ -z $o ]] && continue
+    if (( ! first )); then printf ','; fi
+    printf '"%s"' "$o"
+    first=0
+  done <<<"$orphans"
+  printf ']}\n'
+  if (( ${#strays[@]} > 0 )); then exit 1; fi
+  exit 0
+fi
+
+if [[ $MODE == -i ]]; then
+  remove_q=()
+  for pkg in "${strays[@]}"; do
+    echo
+    echo "── $pkg"
+    echo "   $(desc "$pkg")"
+    read -r -p "   [b]ackfill  [a]llow  [r]emove  [s]kip  [q]uit: " ans
+    case $ans in
+      b)
+        echo "      1) packages/pacman.txt  2) packages/pacman-gaming.txt  3) packages/aur.txt"
+        read -r -p "      backfill into [1-3]: " li
+        case $li in
+          1) printf '%s\n' "$pkg" >> "${LISTS[0]}"; echo "      → appended to packages/pacman.txt" ;;
+          2) printf '%s\n' "$pkg" >> "${LISTS[1]}"; echo "      → appended to packages/pacman-gaming.txt" ;;
+          3) printf '%s\n' "$pkg" >> "${LISTS[2]}"; echo "      → appended to packages/aur.txt" ;;
+          *) echo "      skipped" ;;
+        esac ;;
+      a)
+        printf '%s  # %s\n' "$pkg" "$(desc "$pkg")" >> "$ALLOWLIST"
+        echo "      → allowlisted (bin/arch/pkg-drift.allowlist)" ;;
+      r) remove_q+=("$pkg") ;;
+      q) break ;;
+      *) ;;
+    esac
+  done
+  if (( ${#remove_q[@]} > 0 )); then
+    echo
+    echo "review, then run (needs your password — pkg-drift never runs sudo):"
+    echo "  sudo pacman -Rns -- ${remove_q[*]}"
+  fi
+  echo
+  echo "re-run 'pkg-drift' to see what's left."
+  exit 0
+fi
+
+# report mode
+if (( ${#strays[@]} == 0 )); then
+  echo "pkg-drift: clean — every explicit package is covered by the kit lists or allowlist."
+else
+  echo "pkg-drift: ${#strays[@]} explicit package(s) not covered (packages/*.txt + allowlist):"
+  for pkg in "${strays[@]}"; do
+    echo "  $pkg — $(desc "$pkg")"
+  done
+fi
+if [[ -n $orphans ]]; then
+  n="$(grep -c . <<<"$orphans" || true)"
+  echo
+  echo "orphans (installed as deps, no longer required): $n"
+  echo "  review with: pacman -Qtd   remove with: sudo pacman -Rns - < <(pacman -Qtdq)"
+fi
+if (( ${#strays[@]} > 0 )); then exit 1; fi
+exit 0
