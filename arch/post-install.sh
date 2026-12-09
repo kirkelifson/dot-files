@@ -159,6 +159,61 @@ if [[ -f /etc/snapper/configs/root ]]; then
   systemctl enable --now snapper-timeline.timer snapper-cleanup.timer
 fi
 
+step "Maintenance timers: btrfs scrub (monthly) + pacman cache trim (weekly)"
+systemctl enable --now btrfs-scrub@-.timer 2>/dev/null \
+  || warn "could not enable btrfs-scrub@-.timer — run: sudo systemctl enable --now btrfs-scrub@-.timer"
+systemctl enable --now paccache.timer 2>/dev/null \
+  || warn "could not enable paccache.timer — run: sudo systemctl enable --now paccache.timer"
+
+step "systemd-oomd: kill the user slice when swap runs out (runaway memory)"
+systemctl enable --now systemd-oomd.service 2>/dev/null \
+  || warn "could not enable systemd-oomd.service — run: sudo systemctl enable --now systemd-oomd.service"
+# oomd does nothing without a ManagedOOM* property on a target unit. Swap-
+# pressure kill (not memory-pressure): zram is 32 GB, so swap effectively
+# full = genuinely out of memory; memory-pressure kills would be far too
+# eager for an interactive desktop.
+mkdir -p /etc/systemd/system/user@.service.d
+cat > /etc/systemd/system/user@.service.d/10-oomd.conf <<'EOF'
+# Written by arch/post-install.sh — systemd-oomd kills this user slice when
+# swap is effectively exhausted, rescuing the box from OOM-freeze.
+[Service]
+ManagedOOMSwap=kill
+EOF
+systemctl daemon-reload 2>/dev/null || true
+
+step "reflector: weekly mirrorlist refresh, US + EU mirrors only"
+if pacman -Q reflector >/dev/null 2>&1; then
+  # Country names must match `reflector --list-countries` exactly — an
+  # unknown name makes the run fail and the timer logs an error instead.
+  cat > /etc/xdg/reflector/reflector.conf <<'EOF'
+# Written by arch/post-install.sh — US + EU pool only, https, rate-sorted.
+--save /etc/pacman.d/mirrorlist
+--country "United States,Germany,France,Netherlands,Sweden,Denmark,Poland,Czechia,Austria,Switzerland,United Kingdom,Ireland,Spain,Italy,Belgium,Norway,Finland"
+--protocol https
+--latest 20
+--sort rate
+EOF
+  systemctl enable --now reflector.timer 2>/dev/null \
+    || warn "could not enable reflector.timer — run: sudo systemctl enable --now reflector.timer"
+else
+  warn "reflector missing (packages/pacman.txt) — mirrorlist automation skipped"
+fi
+
+step "SMART monitoring: smartd self-tests (short daily 02:00, long Mondays 06:00)"
+if pacman -Q smartmontools >/dev/null 2>&1; then
+  # Managed file — post-install owns it; results land in the journal
+  # (journalctl -u smartd). -n standby,q leaves spun-down disks alone
+  # until the scheduled test wakes them.
+  cat > /etc/smartd.conf <<'EOF'
+# Written by arch/post-install.sh — monitors every SMART-capable disk.
+DEVICESCAN -a -n standby,q -s (S/../.././02|L/../.././01)
+EOF
+  systemctl enable --now smartd.service 2>/dev/null \
+    || warn "could not enable smartd.service — run: sudo systemctl enable --now smartd.service"
+else
+  warn "smartmontools missing (packages/pacman.txt) — SMART monitoring skipped"
+fi
+
 step "systemd-boot: 3s timeout, Arch default"
 CONF="/boot/loader/loader.conf"
 printf 'timeout 3\ndefault arch.conf\n' > "$CONF"
