@@ -1,5 +1,7 @@
 # JS packages installed globally on every platform with bun (from mise).
 # Installed by ./install via install_bun_globals.
 @earendil-works/pi-coding-agent
+@anthropic-ai/claude-code  # Claude Code CLI
+@openai/codex              # OpenAI Codex CLI
 
 cf  # Cloudflare CLI (provides `cf` and `cloudflare`)

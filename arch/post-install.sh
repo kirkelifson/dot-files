@@ -564,6 +564,24 @@ else
   rm -f "$AI_INSTALLER"
 fi
 
+step "AI coding CLIs — official user-level installers (grok, agy)"
+# Grok (xAI) and Antigravity (Google) ship curl|bash installers that run as
+# the target user, no root and no pacman/npm package: grok -> ~/.grok/bin,
+# agy -> ~/.local/bin. Both installers are idempotent; updates are handled
+# by the tools themselves (`grok update`, re-run the agy installer).
+if [[ -x /home/$TARGET_USER/.grok/bin/grok ]]; then
+  echo "  grok already installed — updates come from 'grok update'"
+else
+  sudo -u "$TARGET_USER" bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
+    || warn "grok installer failed — run as user: curl -fsSL https://x.ai/cli/install.sh | bash"
+fi
+if [[ -x /home/$TARGET_USER/.local/bin/agy ]]; then
+  echo "  agy already installed — updates come from re-running its installer"
+else
+  sudo -u "$TARGET_USER" bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' \
+    || warn "agy installer failed — run as user: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+fi
+
 step "Plexamp (Plex music client, pinned ${PLEXAMP_VER}) — x64 AppImage"
 # Same version-aware pattern as Sunshine: the pin stamp (/opt/plexamp/VERSION)
 # is the installed version — exact match = no-op; any other = warn (never
