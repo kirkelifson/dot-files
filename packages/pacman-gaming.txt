@@ -9,3 +9,5 @@ lutris
 protontricks
 lib32-libpulse
 discord
+# X11-only apps under sway (Steam's client shell needs it; SUGGESTIONS #24)
+xorg-xwayland

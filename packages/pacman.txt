@@ -132,6 +132,9 @@ pipewire
 pipewire-alsa
 pipewire-pulse
 pavucontrol
+# Audio DSP: per-device EQ/presets (Edifier speakers, BT headphones) —
+# the kit ships the tool, not presets (SUGGESTIONS #31)
+easyeffects
 
 # Display manager + sway WM session (sddm greets sway; see arch/README.md §4)
 sddm
@@ -148,6 +151,10 @@ swayidle
 asciiquarium
 grim
 slurp
+# Wayland screen recording (a rec-region binding is still SUGGESTIONS #32)
+wf-recorder
+# Wayland input event inspector (keyboard/pointer debugging)
+wev
 # sway init helpers (spawned by arch/sway/config) — wl-clipboard already in core
 polkit-gnome
 gammastep
@@ -201,6 +208,9 @@ yazi
 
 # System tuning (arch/README.md §11 — CPU/GPU control, fan curves)
 corectrl
+# GPU side on Wayland: fan curves / VRAM / power for the 7900 XT
+# (corectrl covers the CPU side) — extra/, not AUR (SUGGESTIONS #30)
+lact
 
 # Snapshots (btrfs rollback safety net — arch/README.md §2)
 snapper
@@ -213,6 +223,12 @@ zram-generator
 
 # Firmware updates (NVMe/GPU/motherboard via fwupdmgr; post-install refreshes metadata)
 fwupd
+# SMART disk health: smartd self-tests to the journal (post-install writes
+# /etc/smartd.conf and enables smartd.service) — SUGGESTIONS #29
+smartmontools
+# mirrorlist automation: fresh fast mirrors for pacman (enable reflector.timer
+# by hand post-install) — SUGGESTIONS #19
+reflector
 
 # checkupdates for the weekly update-visibility timer (arch/systemd/user)
 pacman-contrib
@@ -222,6 +238,8 @@ pacman-contrib
 wireshark-cli
 xh
 aria2
+# r8169 link checks (post-install/verify link probes use it) — SUGGESTIONS #11
+ethtool
 
 # system monitor
 btop
