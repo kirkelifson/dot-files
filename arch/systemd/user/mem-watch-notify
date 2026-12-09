@@ -1,0 +1,94 @@
+#!/usr/bin/python3
+"""mem-watch-notify — send the memory-pressure notification and STAY with it.
+
+Same shape as check-updates-notify: D-Bus notification actions are delivered
+to the connection that SENT the notification, so a bare notify-send -A
+exits before the click can ever arrive. This sends via GLib and waits for
+mako to report the notification acted on or closed.
+
+Default action (mako left-click on the notification): launches
+bin/arch/mem-purge in a foot terminal so apps can be picked and killed.
+MEM_WATCH_DRY=1 prints the command instead.
+
+usage: mem-watch-notify <summary> <body>
+"""
+import os
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("GLib", "2.0")
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+USAGE = "usage: mem-watch-notify <summary> <body>"
+WAIT_CAP_SECS = 6 * 3600  # never linger longer than a work session
+
+if len(sys.argv) != 3:
+    sys.exit(USAGE)
+SUMMARY, BODY = sys.argv[1], sys.argv[2]
+
+purge = os.path.expanduser("~/bin/arch/mem-purge")
+
+
+def launch_purge():
+    """Detach so the sender's death (helper quitting) can't take the
+    terminal with it."""
+    if os.environ.get("MEM_WATCH_DRY"):
+        print("dry-run: would launch foot -e %s" % purge, flush=True)
+        return
+    subprocess.Popen(("foot", "-e", purge), start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+proxy = Gio.DBusProxy.new_sync(
+    bus, Gio.DBusProxyFlags.NONE, None,
+    "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+    "org.freedesktop.Notifications", None)
+
+nid = proxy.call_sync(
+    "Notify",
+    GLib.Variant(
+        "(susssasa{sv}i)",
+        ("memory pressure",        # app_name — mako groups by it
+         0,
+         "dialog-warning",
+         SUMMARY,
+         BODY,
+         ("default", "Pick apps to kill"),
+         {},                       # hints
+         0)),                      # timeout 0 — mako keeps it until dismissed
+    Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+
+quitting = False
+
+
+def quit_loop():
+    global quitting
+    quitting = True
+    loop.quit()
+    return False
+
+
+def on_signal(conn, sender, path, iface, sig, params):
+    if sig == "ActionInvoked":
+        sig_nid, key = params.unpack()
+        if sig_nid == nid and key == "default":
+            launch_purge()
+            quit_loop()
+    elif sig == "NotificationClosed":
+        sig_nid, _reason = params.unpack()
+        if sig_nid == nid:
+            quit_loop()
+    return True
+
+
+bus.signal_subscribe("org.freedesktop.Notifications",
+                     "org.freedesktop.Notifications", None,
+                     "/org/freedesktop/Notifications", None, 0, on_signal)
+GLib.timeout_add_seconds(WAIT_CAP_SECS, quit_loop)
+
+loop = GLib.MainLoop()
+loop.run()

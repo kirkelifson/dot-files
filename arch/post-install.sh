@@ -719,6 +719,7 @@ step "Update nudges: weekly checkupdates+paru check + notify-send (user systemd 
 USYS="/home/$TARGET_USER/.config/systemd/user"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
+  mem-watch mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target waybar-alerts.service ssh-agent.service; do
   dst="$USYS/$f"
   [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
@@ -732,11 +733,11 @@ UENVDST="$UENVDIR/ssh-agent-sock.conf"
 ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/ssh-agent-sock.conf" "$UENVDST"
 if pacman -Q pacman-contrib >/dev/null 2>&1; then
   sudo -u "$TARGET_USER" env XDG_RUNTIME_DIR="/run/user/$(id -u "$TARGET_USER")" \
-    systemctl --user enable --now check-updates.timer waybar-alerts.service \
+    systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service \
     ssh-agent.service \
-    || warn "could not enable check-updates.timer/waybar-alerts.service/ssh-agent.service — run: systemctl --user enable --now check-updates.timer waybar-alerts.service ssh-agent.service"
+    || warn "could not enable check-updates.timer/mem-watch.timer/waybar-alerts.service/ssh-agent.service — run: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
 else
-  warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer waybar-alerts.service ssh-agent.service"
+  warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
 fi
 
 step "Silence TDX probe warning (AMD/VMs have no Intel TDX; the module logs an error every boot)"

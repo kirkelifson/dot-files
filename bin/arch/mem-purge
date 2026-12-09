@@ -1,0 +1,79 @@
+#!/bin/bash
+# mem-purge — interactive killer for memory hogs (mem-watch's click target).
+#
+# Lists the top processes by resident memory (RSS + swap), multi-select in
+# fzf, Enter kills the selection: SIGTERM first, 3s grace, then SIGKILL for
+# anything still alive. Reports the memory freed.
+#
+# usage:
+#   mem-purge            interactive picker (all processes)
+#   mem-purge PATTERN    picker pre-filtered to PATTERN (e.g. mem-purge chrome)
+#   mem-purge --list     non-interactive listing (top 15 by RSS)
+#   mem-purge --btop     open btop with the top offender pre-filtered (read-only)
+#
+# Protected processes are never listed — killing the session itself (sway,
+# audio, the bar, init) is the one unrecoverable move.
+set -euo pipefail
+
+protected() {
+  case $1 in
+    sway|swaybg|swayidle|swaylock|swaymsg|mako|waybar|sddm|sshd|systemd) return 0 ;;
+    pipewire|pipewire-pulse|pipewire-wireplumber|wireplumber) return 0 ;;
+    xdg-desktop-portal*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# pid|rss_mb|swap_mb|comm|args — top 40 by RSS, protected ones dropped.
+rows() {
+  local pid rss swap comm args
+  ps -eo pid=,rss=,comm= --sort=-rss | head -n 80 | while read -r pid rss comm; do
+    protected "$comm" && continue
+    swap="$(awk '/^VmSwap:/ {print $2}' "/proc/$pid/status" 2>/dev/null || echo 0)"
+    swap=$(( ${swap:-0} / 1024 ))
+    args="$(ps -p "$pid" -o args= 2>/dev/null | cut -c1-90)"
+    printf '%s|%d|%d|%s|%s\n' "$pid" "$(( rss / 1024 ))" "$swap" "$comm" "$args"
+  done | head -n 40
+}
+
+display() {  # rows -> "PID  RSS  SWAP  comm args"
+  awk -F'|' '{ printf "%7s  %6s MB  %6s MB  %-16s %s\n", $1, $2, $3, $4, $5 }'
+}
+
+case "${1:-}" in
+  --list)
+    rows | head -n 15 | display
+    exit 0 ;;
+  --btop)
+    top="$(rows | head -n 1 | cut -d'|' -f4)"
+    exec btop ${top:+-f "$top"} ;;
+esac
+
+mem_before="$(free -m | awk '/^Mem:/{print $7}')"
+pids="$(rows | display | fzf --multi --reverse \
+  --header 'select memory hogs (TAB multi-select, ENTER kills, ESC aborts)' \
+  --expect=enter,esc \
+  ${1:+--filter "$1"} | tail -n +2 || true)"
+[ -n "$pids" ] || { echo "nothing selected"; exit 0; }
+
+echo "killing (TERM → 3s → KILL):"
+to_kill=()
+while IFS= read -r line; do
+  pid="$(awk '{print $1}' <<<"$line")"
+  if kill -TERM "$pid" 2>/dev/null; then
+    echo "  TERM $line"
+    to_kill+=("$pid")
+  else
+    echo "  gone already: $line"
+  fi
+done <<<"$pids"
+sleep 3
+for pid in "${to_kill[@]:-}"; do
+  [ -n "$pid" ] || continue
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL "$pid" 2>/dev/null && echo "  KILL $pid (survived TERM)"
+  fi
+done
+sleep 1
+mem_after="$(free -m | awk '/^Mem:/{print $7}')"
+echo "available memory: ${mem_before} MB → ${mem_after} MB"

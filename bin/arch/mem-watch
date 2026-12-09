@@ -1,0 +1,60 @@
+#!/bin/bash
+# mem-watch — early-warning tripwire for memory exhaustion (user timer,
+# every 2 min). oomd (ManagedOOMSwap=kill) is the LAST resort; this fires
+# well before that: one notification when swap climbs past MEM_WARN, with
+# the top offenders and a click action that opens mem-purge. Re-arms below
+# MEM_REARM so a single bad spell doesn't nag every two minutes.
+#
+# Swap-based (not "available memory"): zram is 32 GB, so a high swap number
+# is the same signal oomd acts on, seen early.
+#
+# Env overrides: MEM_WATCH_WARN (pct, default 60), MEM_WATCH_REARM (default
+# 30), MEM_WATCH_DRY=1 prints instead of notifying.
+set -euo pipefail
+
+WARN="${MEM_WATCH_WARN:-60}"
+REARM="${MEM_WATCH_REARM:-30}"
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mem-watch"
+STATE="$STATE_DIR/warned"
+mkdir -p "$STATE_DIR"
+
+read -r swap_total swap_used mem_avail_mb <<<"$(free -m | awk '/^Swap:/{t=$2} /^Mem:/{a=$7} END{print t, 0, a}')"
+# free's Swap line: total used free — but zram used can read 0 on some
+# kernels in -m units; fall back to /proc/meminfo kB which is exact.
+if (( swap_total == 0 )); then
+  echo "no swap — nothing to watch" >&2
+  exit 0
+fi
+swap_used_kb="$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{print t-f}' /proc/meminfo)"
+swap_used="$(( swap_used_kb / 1024 ))"
+swap_pct="$(( swap_used * 100 / swap_total ))"
+
+top3="$(ps -eo rss=,comm=,args= --sort=-rss 2>/dev/null | head -n 12 \
+  | awk '{ rss=$1; $1=""; cmd=$2; sub(/^ /,"",$0); printf "%6d MB  %.60s\n", rss/1024, $0 }' | head -n 3)"
+
+warned=0
+[[ -f $STATE ]] && warned=1
+
+if (( swap_pct >= WARN )) && (( ! warned )); then
+  echo 1 > "$STATE"
+  body="swap ${swap_used} MB / ${swap_total} MB (${swap_pct}%)
+mem available: ${mem_avail_mb} MB
+
+top consumers:
+${top3:-unknown}
+
+click to pick apps to kill (oomd will kill everything below this)"
+  if [[ ${MEM_WATCH_DRY:-0} == 1 ]]; then
+    printf 'SUMMARY: memory pressure — swap %s%%\n\n%s\n' "$swap_pct" "$body"
+  else
+    exec "$(dirname "$0")/../systemd/user/mem-watch-notify" \
+      "memory pressure — swap ${swap_pct}%" "$body"
+  fi
+elif (( swap_pct < REARM )) && (( warned )); then
+  rm -f "$STATE"
+  echo "re-armed (swap ${swap_pct}%)"
+elif (( warned )); then
+  echo "still warned (swap ${swap_pct}% ≥ ${WARN}%) — not re-notifying"
+else
+  echo "healthy (swap ${swap_pct}%, mem avail ${mem_avail_mb} MB)"
+fi

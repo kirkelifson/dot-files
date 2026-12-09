@@ -1,0 +1,6 @@
+[Unit]
+Description=Memory-pressure early warning (swap tripwire -> mako + mem-purge)
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/arch/mem-watch
