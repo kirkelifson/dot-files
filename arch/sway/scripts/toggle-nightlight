@@ -1,14 +1,21 @@
 #!/bin/sh
 # toggle-nightlight — toggle the gammastep blue-light filter on/off.
 #
-# Toggle-off sends SIGUSR1, gammastep's documented pause/resume toggle: it
-# resets colors and pauses. NOTE: on this build the process actually EXITS
-# within ~1s of the pause (not a crash of ours), so "off" usually means the
-# process is gone, which the start branch below reverses. A state file in
-# $XDG_RUNTIME_DIR records on/off so bin/arch/waybar-nightlight (and Mod+n callers
-# via its toggle command) agree on the current mode — gammastep itself offers
-# no way to query state. Missing file → gammastep was started directly by
-# sway's exec line (which applies 3400K immediately), i.e. ON.
+# OFF = no gammastep + neutral gamma ramps; ON = gammastep at 3400K.
+# The STATE FILE is the single decision input — not pgrep. The process table
+# cannot be trusted for this: gammastep offers no state query, USR1 (the old
+# toggle) can land while the process is still starting (exit with no apply
+# AND no restore), and a dirty death leaves the warm ramp stuck on the
+# monitor (wlroots keeps the last LUT across DPMS cycles — verified: the
+# residual tint survives lock/unlock). So each toggle repairs reality:
+#   off: TERM any instance (its handler restores), wait for exit, then run
+#        `gammastep -x` as the OFF-state daemon — it applies AND KEEPS
+#        holding neutral ramps, self-healing any stale warm LUT. (Verified
+#        on 2.0.11: -x never exits on its own, so it must go to background.)
+#   on:  kill strays (including the -x daemon), start fresh at 3400K.
+# A state file in $XDG_RUNTIME_DIR records on/off so bin/arch/waybar-nightlight
+# and the Mod+n keybinding agree. Missing file → gammastep was started
+# directly by sway's exec line (which applies 3400K immediately), i.e. ON.
 #
 # The waybar module re-renders on SIGRTMIN+9 ("signal": 9 in its config);
 # the interval there is the fallback poll. Runtime file self-clears on
@@ -17,18 +24,27 @@ RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 STATE="$RUNTIME_DIR/nightlight.state"
 WAYBAR_SIGNAL=9   # waybar custom module "signal": 9  →  pkill -RTMIN+9 waybar
 
-if pgrep -x gammastep >/dev/null; then
-    cur=$(cat "$STATE" 2>/dev/null || echo on)
-    pkill -USR1 gammastep
-    if [ "$cur" = "on" ]; then
-        printf 'off\n' > "$STATE"
-    else
-        printf 'on\n' > "$STATE"
-    fi
-else
-    # Not running at all (crashed, or first run before sway's exec): start ON.
+case "$(cat "$STATE" 2>/dev/null || echo on)" in
+off)
+    # OFF → ON: drop any stray instance, start warm at 3400K.
+    pkill -x gammastep 2>/dev/null || true
     gammastep -P -O 3400 -l 38.9:-77.0 &
     printf 'on\n' > "$STATE"
-fi
+    ;;
+*)
+    # ON → OFF: TERM (handler restores colors), wait for exit, then force
+    # neutral ramps so "off" is visually neutral even after a dirty death.
+    pkill -x gammastep 2>/dev/null || true
+    i=0
+    while pgrep -x gammastep >/dev/null && [ "$i" -lt 20 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    # -x applies neutral ramps but does NOT exit on this build — background
+    # it as the OFF-state daemon (holding neutral also self-heals the LUT).
+    gammastep -x >/dev/null 2>&1 &
+    printf 'off\n' > "$STATE"
+    ;;
+esac
 
 pkill -RTMIN+"$WAYBAR_SIGNAL" -x waybar 2>/dev/null || true
