@@ -113,6 +113,7 @@ cifs-utils
 smbclient
 nmap
 mtr
+openbsd-netcat
 gnupg
 qrencode
 age
