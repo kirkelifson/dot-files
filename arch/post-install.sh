@@ -514,6 +514,17 @@ SUNSHINE_UNIT="$(sudo -u "$TARGET_USER" env "$UENV" \
 sudo -u "$TARGET_USER" env "$UENV" \
   systemctl --user enable "${SUNSHINE_UNIT:-app-dev.lizardbyte.app.Sunshine.service}" \
   || warn "could not enable the sunshine user unit — run: systemctl --user enable app-dev.lizardbyte.app.Sunshine.service"
+
+step "PipeWire user units (no preset ships them — a fresh install had no sound)"
+# packages/pacman.txt installs the stack but nothing ships a systemd preset
+# (/usr/lib/systemd/user-preset holds only 90-systemd.preset), so the units
+# stay off on a fresh install and audio is Dummy Output until enabled by hand.
+# enable --now is idempotent, so this is safe on every re-run.
+for unit in pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
+            wireplumber.service p11-kit-server.socket; do
+  sudo -u "$TARGET_USER" env "$UENV" systemctl --user enable --now "$unit" 2>/dev/null \
+    || warn "could not enable user unit $unit — run: systemctl --user enable --now $unit"
+done
 # Global prep commands: wake the display when a Moonlight client connects;
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
 # is a no-op when the screensaver fish is already up; skipped entirely when
