@@ -182,43 +182,92 @@ def gen_reaction_diffusion(path):
 
 
 def gen_truchet(path):
-    """Truchet tile mosaic — interlocking quarter-circle arcs, one accent."""
+    """Truchet tile mosaic — quarter-circle arcs, one colour per curve.
+
+    The original coloured each cell's arcs independently, so every curve
+    jumped colour at cell boundaries (visible as grid lines) and again at
+    the tile wrap. Instead the arcs are traced as closed curves on the
+    wrapped grid — every edge midpoint joins exactly two arcs, so the arcs
+    form disjoint cycles — and each cycle gets one colour: curves stay
+    smooth, the palette survives, and the tile wraps seamlessly.
+    """
     from PIL import ImageDraw
 
     CELL = 32
     GRID = SIZE // CELL
-    img = Image.new("RGB", (SIZE, SIZE), (16, 18, 24))
+    img = Image.new("RGB", (SIZE, SIZE), (18, 18, 24))
     draw = ImageDraw.Draw(img)
     rng = random.Random(99)
-    # single arc color: per-cell color cycling made every curve jump color at
-    # cell boundaries, which read as a grid of lines across the wallpaper
-    arc = (64, 198, 190)
-    glow = (26, 78, 78)
-    lw = 4
-    # overdraw one ring of cells on every side: corner-centered arcs reach
-    # into neighbouring cells, and without this the tile edges never receive
-    # the incoming arcs (a visible seam at every wrap)
-    for gy in range(-1, GRID + 1):
-        for gx in range(-1, GRID + 1):
-            x0 = gx * CELL
-            y0 = gy * CELL
-            if rng.random() < 0.5:
-                arcs = [
-                    ([x0 - CELL // 2, y0 - CELL // 2,
-                      x0 + CELL // 2, y0 + CELL // 2], 0, 90),
-                    ([x0 + CELL // 2, y0 + CELL // 2,
-                      x0 + CELL + CELL // 2, y0 + CELL + CELL // 2], 180, 270),
-                ]
-            else:
-                arcs = [
-                    ([x0 + CELL // 2, y0 - CELL // 2,
-                      x0 + CELL + CELL // 2, y0 + CELL // 2], 90, 180),
-                    ([x0 - CELL // 2, y0 + CELL // 2,
-                      x0 + CELL // 2, y0 + CELL + CELL // 2], 270, 360),
-                ]
-            for bbox, a0, a1 in arcs:
-                draw.arc(bbox, a0, a1, fill=glow, width=lw + 4)
-                draw.arc(bbox, a0, a1, fill=arc, width=lw)
+    colors = [(0, 180, 180), (120, 60, 180), (200, 80, 60), (60, 160, 90)]
+    lw = 3
+
+    # orientation of each cell, raster order (same rng as the original)
+    orient = [[rng.random() < 0.5 for _ in range(GRID)] for _ in range(GRID)]
+
+    # A node is an edge midpoint, identified wrapped at GRID:
+    #   ("H", gx, gy) = midpoint of the horizontal edge above cell (gy, gx)
+    #   ("V", gx, gy) = midpoint of the vertical edge left of cell (gy, gx)
+    # Each cell's two arcs join two adjacent edge midpoints; every node
+    # touches exactly two arcs, so the arcs form disjoint cycles.
+    def arcs_of(gy, gx):
+        o = orient[gy % GRID][gx % GRID]
+        ht = ("H", gx % GRID, gy % GRID)
+        hb = ("H", gx % GRID, (gy + 1) % GRID)
+        vl = ("V", gx % GRID, gy % GRID)
+        vr = ("V", (gx + 1) % GRID, gy % GRID)
+        if o:
+            return [(ht, vr), (vl, hb)]
+        return [(ht, vl), (vr, hb)]
+
+    node_arcs = {}
+    for gy in range(GRID):
+        for gx in range(GRID):
+            for slot, (n1, n2) in enumerate(arcs_of(gy, gx)):
+                node_arcs.setdefault(n1, []).append((gy, gx, slot, n2))
+                node_arcs.setdefault(n2, []).append((gy, gx, slot, n1))
+
+    cycle_of = {}
+    cid = 0
+    for gy in range(GRID):
+        for gx in range(GRID):
+            for slot in (0, 1):
+                start = (gy, gx, slot)
+                if start in cycle_of:
+                    continue
+                n1, n2 = arcs_of(gy, gx)[slot]
+                cycle_of[start] = cid
+                cur = n2
+                while True:
+                    nxt = [a for a in node_arcs[cur] if a[:3] not in cycle_of]
+                    if not nxt:
+                        break  # back where we started — cycle closed
+                    arc = nxt[0]
+                    cycle_of[arc[:3]] = cid
+                    cur = arc[3]
+            cid += 1
+
+    def arc_bbox(gy, gx, slot):
+        x0, y0 = gx * CELL, gy * CELL
+        o = orient[gy][gx]
+        if not o:  # slot 0: top-left corner arc, slot 1: bottom-right
+            if slot == 0:
+                return [x0 - CELL // 2, y0 - CELL // 2,
+                        x0 + CELL // 2, y0 + CELL // 2], 0, 90
+            return [x0 + CELL // 2, y0 + CELL // 2,
+                    x0 + CELL + CELL // 2, y0 + CELL + CELL // 2], 180, 270
+        # o=True: slot 0: top-right corner arc, slot 1: bottom-left
+        if slot == 0:
+            return [x0 + CELL // 2, y0 - CELL // 2,
+                    x0 + CELL + CELL // 2, y0 + CELL // 2], 90, 180
+        return [x0 - CELL // 2, y0 + CELL // 2,
+                x0 + CELL // 2, y0 + CELL + CELL // 2], 270, 360
+
+    for gy in range(GRID):
+        for gx in range(GRID):
+            for slot in (0, 1):
+                bbox, a0, a1 = arc_bbox(gy, gx, slot)
+                c = colors[cycle_of[(gy, gx, slot)] % len(colors)]
+                draw.arc(bbox, a0, a1, fill=c, width=lw)
     img.save(path)
     print(f"  {path.name}")
 
