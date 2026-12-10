@@ -116,6 +116,11 @@ bindsym $mod+i exec $browser
 # launcher: fzf in a floating foot window — apps, home files, shell commands
 bindsym $mod+d exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" foot --app-id=launcher ~/.config/sway/scripts/launcher
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
+# cava visualizer: focus the open one instead of stacking a second
+bindsym $mod+c exec sh -c 'swaymsg "[app_id=cava] focus" >/dev/null 2>&1 || exec foot --app-id=cava -e cava'
+# spectrogram (the heat-map one): same spawn-or-focus; absolute paths because
+# sway exec does not carry fish's PATH
+bindsym $mod+x exec sh -c 'swaymsg "[app_id=cavaspec] focus" >/dev/null 2>&1 || exec foot --app-id=cavaspec -e sh -c "cava -p $HOME/.config/cava/config-raw | $HOME/bin/arch/cava-spectrogram"'
 # YouTube: tiled mpv on the default browser's cookies (opens like any other
 # window; one-shot nudge shapes the tile to the video's aspect); menu lists
 # the playlists in ~/.config/yt-menu/playlists
