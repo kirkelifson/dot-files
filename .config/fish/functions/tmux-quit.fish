@@ -37,10 +37,15 @@ function __tmux_quit_tree --argument-names pid depth
     if test $depth -gt 4
         return
     end
-    for kid in (command ps -o pid= --ppid $pid | string trim)
-        set -l args (command ps -o args= -p $kid 2>/dev/null | string trim | cut -c1-100)
+    for kid in (command pgrep -P $pid)
+        set -l args (command ps -ww -o args= -p $kid 2>/dev/null | string trim | string join ' ')
         test -n "$args"; or continue
-        printf '%s└─ %s\n' (string repeat --count $depth -- '  ') "$args"
+        # The managed Hermes launcher execs Python with an inline bootstrap.
+        # Its entry point is near the end of argv, so match before truncating.
+        if string match -qr '^(?:[^[:space:]]*/)?python[0-9.]* -I -c import os, re, sys.*from hermes_cli[.]main import main' -- "$args"
+            set args hermes
+        end
+        printf '%s└─ %s\n' (string repeat --count $depth -- '  ') (string sub -l 100 -- "$args")
         __tmux_quit_tree $kid (math $depth + 1)
     end
 end
