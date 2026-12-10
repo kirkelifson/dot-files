@@ -15,6 +15,10 @@
 #                 keypress); input just dismisses it (never locks); the 600s
 #                 chain still locks after 10 idle minutes (keepawake-gated)
 #                 and the lock screen replaces the fish.
+#   toggle        what Mod+a actually runs: fish dies if one is up, else
+#                 manual. The key is the reliable off switch — the dismiss
+#                 watcher only fires after 2s of TRUE idle, so an actively
+#                 moving mouse can never dismiss the fish by itself.
 #   lock          swayidle 600s auto-lock + idle-resume: guarded real lock,
 #                 also arms the follower (screen off 10 min into the lock).
 #   blank         follower fired: DPMS off while swaylock still holds the
@@ -163,6 +167,17 @@ manual)
     fi
     touch "$FLAG"
     arm_watch "$BASE/screensaver stop"
+    ;;
+toggle)
+    # mod+a is an on/off switch. Dismissal must not depend on the dismiss
+    # watcher alone: it only fires after 2s of TRUE idle, so an actively
+    # moving mouse or typing hand can never dismiss the fish — and only 'q'
+    # exits from inside. The key itself is the reliable off switch.
+    if running; then
+        "$BASE/screensaver" stop
+    else
+        exec "$BASE/screensaver" manual
+    fi
     ;;
 start-force)
     # Deliberate lock: sign-in view FIRST; screen blanks via the 10 min follower.
