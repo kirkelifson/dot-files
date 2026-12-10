@@ -73,13 +73,13 @@ exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 #                idle-gate (skips while a non-screensaver window is fullscreen, mic is
 #                really captured, or keepawake ⚡ is on — *.monitor captures like cava
 #                don't count). The post-lock blank IGNORES the gate: a manual lock
-#                always gets burn-in protection (screen off 60s in).
+#                always gets burn-in protection (screen off 10 min in).
 #                Lock flow (Mod+Shift+L / launcher "Lock session"): the swaylock sign-in
-#                view appears IMMEDIATELY; after 60s of no input the screen blanks
-#                (DPMS — the session STAYS locked; a fish can never render over a
-#                lock: killing swaylock leaves sway's solid red locked fill). Any
-#                input wakes the sign-in view. The randomized fish belong to the
-#                unlocked idle path.
+#                view appears IMMEDIATELY; after 10 minutes of no input the screen
+#                blanks (DPMS — the session STAYS locked; a fish can never render
+#                over a lock: killing swaylock leaves sway's solid red locked
+#                fill). Any input wakes the sign-in view. The randomized fish
+#                belong to the unlocked idle path.
 #                The watcher/follower are systemd-run --user transient units (own cgroup +
 #                manager env — a nohup'd watcher used to die with the launcher's foot
 #                scope, or with "Unable to connect to the compositor" in a stripped env).

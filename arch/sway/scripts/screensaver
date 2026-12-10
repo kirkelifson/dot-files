@@ -4,17 +4,20 @@
 # Lock flow (redesigned 2026-12-10 after two live stranded-screen incidents):
 #   start-force   Mod+Shift+L / launcher "Lock session" / Sunshine disconnect:
 #                 the swaylock SIGN-IN VIEW appears IMMEDIATELY and a follower
-#                 unit is armed. After 5 minutes of no input (user hasn't
-#                 unlocked), `blank` turns the screen OFF (DPMS) — the locked
-#                 phase's screensaver; any input wakes straight back to the
-#                 sign-in view. The session stays locked the whole time.
+#                 unit is armed. After 10 minutes of no input (user hasn't
+#                 unlocked), `blank` turns the screen OFF (DPMS); any input
+#                 wakes straight back to the sign-in view. The session stays
+#                 locked the whole time.
 #   start         swayidle 300s: RANDOM screensaver fish on the unlocked
 #                 desktop (registry below); first input still locks
 #                 (idle-resume). This is where the fish live.
 #   lock          swayidle 600s auto-lock + idle-resume: guarded real lock,
-#                 also arms the follower (screen off after 5 min locked-idle).
+#                 also arms the follower (screen off 10 min into the lock).
 #   blank         follower fired: DPMS off while swaylock still holds the
 #                 lock; arms the watcher so input wakes the sign-in view.
+#                 (10 min in — no fish-over-lock: that died on
+#                 wlr-session-lock and needs an AUR lock fork the user
+#                 declined.)
 #   stop          kill fish + stop watcher/follower units (fish 'q' path).
 #
 # Hard constraint (live-proven twice on 2026-12-10): a foot fish can NEVER
@@ -90,13 +93,14 @@ arm_watch() {  # input -> idle-resume -> sign-in view; survives the caller
         >/dev/null 2>&1
 }
 
-arm_follower() {  # 5 min locked-idle -> blank: screen off, sign-in on wake.
-                  # 5 min, not 60s: the lock screen is themed and worth seeing
-                  # (user feedback after the first themed lock); still blanks
-                  # well before the main chain's 900s DPMS.
+arm_follower() {  # 10 min of locked-idle -> blank: screen off, sign-in on wake.
+                  # 10 min, per the user (2026-12-10): lock screen shows a
+                  # while, then DPMS protects the panel. The fish-over-lock
+                  # idea was dropped — no AUR lock forks; the fish lives on
+                  # the unlocked idle path only.
     systemctl --user stop "$FOLLOW_UNIT" 2>/dev/null
     systemd-run --user --collect --unit="$FOLLOW_UNIT" \
-        swayidle -w timeout 300 "$BASE/screensaver blank" >/dev/null 2>&1
+        swayidle -w timeout 600 "$BASE/screensaver blank" >/dev/null 2>&1
 }
 
 stop_units() {
@@ -135,12 +139,12 @@ start)
     arm_watch
     ;;
 start-force)
-    # Deliberate lock: sign-in view FIRST; screen blanks via the 5 min follower.
+    # Deliberate lock: sign-in view FIRST; screen blanks via the 10 min follower.
     lock_now
     ;;
 blank)
-    # 5 min into a lock (manual or auto): screen off — the locked phase's
-    # screensaver. The session STAYS locked (see the hard constraint in the
+    # 10 min into a lock (manual or auto): screen off. The session STAYS
+    # locked (see the hard constraint in the
     # header: killing swaylock can never reveal a fish); any input wakes the
     # sign-in view via the watcher + idle-resume's dpms on.
     stop_units  # this follower fired; a re-lock arms a fresh one

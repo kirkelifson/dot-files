@@ -107,7 +107,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+f` | fullscreen toggle |
 | `$mod+q` (or `$mod+Shift+c`) | close window |
 | `$mod+Shift+q` | swaynag confirmation → exit sway |
-| `$mod+Shift+l` | lock now — sign-in view immediately; screen blanks after 60s of no input (session stays locked); any input wakes the sign-in view |
+| `$mod+Shift+l` | lock now — sign-in view immediately; screen blanks after 10 minutes of no input (session stays locked); any input wakes the sign-in view |
 | `$mod+Shift+p` | toggle pinning the focused window at its current position/size across workspaces on its monitor; unpin leaves it floating (`$mod+Space` to tile again) |
 | `$mod+Ctrl+p` | Picture-in-Picture toggle (works from anywhere, targets the PiP window by title): tiled in the grid ↔ floating overlay stuck to every workspace at its last size, docked bottom-right |
 | Left-drag the border of a floating window | resize by the edge or corner; floating borders are 12 px wide |
