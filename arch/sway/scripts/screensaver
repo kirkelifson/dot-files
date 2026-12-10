@@ -73,7 +73,8 @@ PATTERN='app-id=screensaver'
 # wrapper turns any other exit into the lock). Only INSTALLED entries are
 # candidates, so machines without the AUR extras degrade gracefully.
 SCREENSAVERS=(
-    "aquarium|asciiquarium"
+    "aquarium|tty:asciiquarium"   # tty: = saver reads the real pty (its
+                                  # halfdelay timing needs a tty stdin)
     "matrix|cmatrix -u 7"
     "bonsai|cbonsai -i"
     "pipes|pipes.sh -f 40"
@@ -85,17 +86,23 @@ pick_screensaver() {
     local avail=() e cmd
     for e in "${SCREENSAVERS[@]}"; do
         cmd=${e#*|}; cmd=${cmd%% *}
+        cmd=${cmd#tty:}   # the tty: prefix is for fish-wrapper, not a binary
         command -v "$cmd" >/dev/null 2>&1 && avail+=("$e")
     done
     ((${#avail[@]})) || return 1
     echo "${avail[RANDOM % ${#avail[@]}]}"
 }
 
-launch() {  # $1 = "name|command"
-    local name=${1%%|*} cmd=${1#*|}
+launch() {  # $1 = "name|command" (command may carry a tty: stdin prefix)
+    local name=${1%%|*} spec=${1#*|}
+    local pty_flag="" cmd=$spec
+    if [[ $cmd == tty:* ]]; then
+        pty_flag="--pty"      # saver reads the real pty: halfdelay timing
+        cmd=${cmd#tty:}       # needs a tty stdin (asciiquarium)
+    fi
     # fish-wrapper wires dismissal (any key / mouse motion -> stop, no lock),
     # the pty-size settle for curses savers, and the crash->lock path.
-    swaymsg exec "foot --app-id=screensaver -F $BASE/fish-wrapper '$cmd'"
+    swaymsg exec "foot --app-id=screensaver -F $BASE/fish-wrapper $pty_flag '$cmd'"
     printf '%s\n' "$name" >"$FLAG"
 }
 

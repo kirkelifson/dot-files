@@ -1,50 +1,177 @@
-#!/bin/sh
-# Fish wrapper — runs inside the screensaver's foot window (launch() spawns:
-#   foot --app-id=screensaver -F fish-wrapper '<saver command>'
-# and wires dismissal for the fish.
-#
-# Dismissal contract (user, 2026-12-10): the fish is ALWAYS dismissible with
-# mouse movement or keyboard input, and it never auto-locks. swayidle can't
-# do this — its resume fires only after an idle period, so an actively moving
-# mouse resets it forever. Instead fish-input-reader (python) takes the pty
-# as the SOLE input reader: it enables any-motion mouse reporting (?1003h),
-# eats foot's answers to the saver's terminal queries, and exits on the first
-# real input byte — the wrapper then tears the fish down WITHOUT the lock.
-# The saver runs with stdin /dev/null (async sh would do that anyway), so the
-# reader never competes for bytes. A crashed saver (non-zero exit) still
-# brings the lock — never a free unlock.
-#
-# The settle loop first: foot execs the client at its default 24x80 pty and
-# only then resizes to the fullscreen grid (measured 24x80 -> 83x349 within
-# 250ms); curses savers like cmatrix ignore SIGWINCH, so the saver must not
-# start until the size is stable (3 samples ~0.3s, 5s cap).
-trap "" INT
-BASE=$(dirname "$(readlink -f "$0")")
-i=0; n=0
-while [ "$n" -lt 3 ] && [ "$i" -lt 50 ]; do
-    i=$((i+1)); a=$(stty size); sleep 0.1
-    [ "$a" = "$(stty size)" ] && n=$((n+1)) || n=0
-done
+#!/usr/bin/python3
+"""Fish wrapper — runs inside the screensaver's foot window (launch() spawns:
+    foot --app-id=screensaver -F fish-wrapper [--pty] '<saver command>'
+) and wires dismissal for the fish.
 
-"$@" </dev/null &
-cpid=$!
-# </dev/tty: async commands get stdin from /dev/null (POSIX), which made the
-# reader EOF instantly and self-dismiss every fish — the reader must open the
-# fish's real pty itself (it does, via /dev/tty).
-python3 "$BASE/fish-input-reader" </dev/tty & rpid=$!
+Dismissal contract (user, 2026-12-10): the fish is ALWAYS dismissible with
+mouse movement or keyboard input, and it never auto-locks. swayidle can't do
+this — its resume fires only after an idle period, so an actively moving
+mouse resets it forever. This wrapper owns the real pty's input exclusively:
+it enables any-motion mouse reporting (?1003h), eats foot's answers to the
+saver's terminal queries, and on the first real input byte kills the saver
+and tears the fish down WITHOUT the lock.
 
-# whichever ends first decides: reader = input happened -> dismiss;
-# saver = it exited itself ('q' -> 0 -> dismiss; crash -> lock)
-while kill -0 "$rpid" 2>/dev/null && kill -0 "$cpid" 2>/dev/null; do
-    sleep 0.05
-done
-if ! kill -0 "$rpid" 2>/dev/null; then
-    exec "$BASE/screensaver" stop           # input -> dismiss, never lock
-fi
-wait "$cpid"; rc=$?
-kill "$rpid" 2>/dev/null
-if [ "$rc" -eq 0 ]; then
-    exec "$BASE/screensaver" stop           # deliberate exit (q) -> no lock
-else
-    exec "$BASE/idle-resume"                # crash -> lock, never a free unlock
-fi
+The saver's stdin: by default /dev/null. With --pty it gets a wrapper-owned
+pty pair in poll mode (VMIN=0/VTIME=1) — never any bytes, never EOF — so
+halfdelay-based savers (asciiquarium) keep their animation tick at the right
+speed. (A /dev/null stdin makes such savers spin: halfdelay's read returns
+instantly on EOF instead of pacing the loop.)
+
+A crashed saver (non-zero exit) still brings the lock — never a free unlock.
+"""
+import fcntl
+import os
+import pty
+import signal
+import struct
+import sys
+import termios
+import threading
+import time
+
+BASE = os.path.dirname(os.path.realpath(__file__))
+RT = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+
+signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C arrives as a byte anyway
+
+args = sys.argv[1:]
+fake_pty = bool(args) and args[0] == "--pty"
+if fake_pty:
+    args = args[1:]
+
+# the real fish pty (foot's): rendering surface + our input source
+rt = os.open("/dev/tty", os.O_RDWR)
+
+# settle: foot execs the client at its default 24x80 pty and only then
+# resizes to the fullscreen grid; curses savers ignore SIGWINCH, so wait for
+# a stable size (3 stable samples ~0.4s, 5s cap) before starting the saver
+def winsize():
+    return struct.unpack("HHHH", fcntl.ioctl(rt, termios.TIOCGWINSZ, b"\0" * 8))[:2]
+
+i = n = 0
+while n < 3 and i < 50:
+    i += 1
+    a = winsize()
+    time.sleep(0.1)
+    b = winsize()
+    n = n + 1 if a == b else 0
+
+# saver stdin: --pty gets a wrapper-owned pty in poll mode (VMIN=0/VTIME=1) —
+# its reads time out instead of blocking or EOF-ing, so halfdelay pacing works
+# and the saver never actually receives a byte. Everyone else: /dev/null.
+saver_stdin = None
+if fake_pty:
+    master, slave = pty.openpty()
+    # the saver's curses needs a real size — a 0x0 pty kills ncurses init
+    ws = struct.pack("HHHH", *winsize(), 0, 0)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, ws)
+    fa = termios.tcgetattr(slave)
+    fa[6][termios.VMIN] = 0
+    fa[6][termios.VTIME] = 1
+    termios.tcsetattr(slave, termios.TCSANOW, fa)
+
+pid = os.fork()
+if pid == 0:  # saver
+    os.close(rt)
+    if fake_pty:
+        os.close(master)
+        os.dup2(slave, 0)
+    else:
+        dn = os.open("/dev/null", os.O_RDONLY)
+        os.dup2(dn, 0)
+    os.execvp(args[0], args)
+    os._exit(127)
+
+if fake_pty:
+    os.close(slave)
+
+# input reader: raw poll mode on the real pty. CSI finals c/R/u are terminal
+# REPLIES (device attributes, cursor position, kitty flags — foot answers the
+# saver's ncurses startup queries on this stream) and must never dismiss;
+# everything else — plain bytes, mouse events, arrows — is real input.
+REPLY_FINALS = b"cRu"
+input_seen = threading.Event()
+DEBUG = os.environ.get("FISH_READER_DEBUG")
+
+def dbg(msg):
+    if DEBUG:
+        with open(DEBUG, "a") as fh:
+            fh.write(f"{time.monotonic():.3f} {msg}\n")
+
+def reader():
+    dbg("start")
+    a = termios.tcgetattr(rt)
+    a[0] &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP |
+              termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON)
+    a[1] &= ~termios.OPOST
+    a[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON |
+              termios.ISIG | termios.IEXTEN)
+    a[6][termios.VMIN] = 0
+    a[6][termios.VTIME] = 1
+    termios.tcsetattr(rt, termios.TCSANOW, a)
+    os.write(rt, b"\x1b[?1003h")
+    buf = b""
+    while True:
+        try:
+            d = os.read(rt, 4096)
+        except OSError:
+            dbg("read OSError -> return")
+            return  # pty closed
+        if not d:
+            continue  # poll timeout, never EOF on a tty
+        if DEBUG:
+            dbg("read " + d.hex())
+        buf += d
+        while buf:
+            if buf[0:1] != b"\x1b":
+                dbg("real input: plain byte")
+                input_seen.set()
+                return
+            b1 = buf[1:2]
+            if b1 == b"[":
+                i = 2
+                while i < len(buf) and not (0x40 <= buf[i] <= 0x7E):
+                    i += 1
+                if i >= len(buf):
+                    break  # incomplete CSI — wait
+                final = buf[i:i + 1]
+                buf = buf[i + 1:]
+                dbg(f"CSI final={final!r}")
+                if final not in REPLY_FINALS:
+                    dbg("real input: CSI")
+                    input_seen.set()
+                    return
+            elif b1 in (b"]", b"P"):  # OSC / DCS reply — swallow to BEL or ST
+                j, k = buf.find(b"\x07"), buf.find(b"\x1b\\")
+                ends = [x for x in (j, k) if x != -1]
+                if not ends:
+                    break
+                e = min(ends)
+                buf = buf[e + (2 if buf[e:e + 2] == b"\x1b\\" else 1):]
+            else:
+                dbg("real input: lone ESC")
+                input_seen.set()
+                return  # lone ESC = ESC key
+
+threading.Thread(target=reader, daemon=True).start()
+
+# first side to finish decides: reader = user input -> dismiss (stop, no
+# lock); saver exit 0 = deliberate -> dismiss; saver crash -> lock
+while True:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        break
+    if input_seen.is_set():
+        try:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        except (ProcessLookupError, ChildProcessError):
+            pass
+        os.execv(f"{BASE}/screensaver", [f"{BASE}/screensaver", "stop"])
+    time.sleep(0.05)
+
+rc = os.waitstatus_to_exitcode(status)
+if rc <= 0:
+    os.execv(f"{BASE}/screensaver", [f"{BASE}/screensaver", "stop"])   # dismissed
+else:
+    os.execv(f"{BASE}/idle-resume", [f"{BASE}/idle-resume"])           # crash -> lock
