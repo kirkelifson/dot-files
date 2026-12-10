@@ -421,58 +421,14 @@ if [[ -s packages/aur.txt ]]; then
     # feeds # comment lines to pacman as package targets, aborting the
     # batch. Instead: clone from AUR, import any PGP signing keys, install
     # repo deps as root, recurse into AUR deps (makepkg never needs sudo),
-    # makepkg as $TARGET_USER, pacman -U as root.
-    build_aur() {
-      local pkg="$1" depth="${2:-0}" srcinfo dep key
-      if (( depth > 4 )); then
-        warn "$pkg: dependency nesting deeper than 5 levels — build manually"
-        return 1
-      fi
-      if pacman -Q "$pkg" >/dev/null 2>&1; then
-        (( depth == 0 )) && echo "  AUR: $pkg (already installed)"
-        return 0
-      fi
-      echo "  AUR: $pkg"
-      sudo -u "$TARGET_USER" git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$BUILD/$pkg" \
-        || { warn "$pkg: clone from AUR failed"; return 1; }
-      srcinfo=$(sudo -u "$TARGET_USER" bash -c "cd '$BUILD/$pkg' && makepkg --printsrcinfo")
-      # Import PGP keys the sources are signed with, else makepkg aborts
-      # on signature verification (e.g. 1Password's release key). Try
-      # ubuntu's keyserver FIRST: keys.openpgp.org strips UIDs from
-      # unverified keys and gpg then SILENTLY SKIPS the import (exit 0,
-      # nothing in the keyring). Verify the key actually landed.
-      while IFS= read -r key; do
-        imported=""
-        for ks in keyserver.ubuntu.com keys.openpgp.org; do
-          if sudo -u "$TARGET_USER" gpg --batch --keyserver "$ks" --recv-keys "$key" \
-             && sudo -u "$TARGET_USER" gpg --batch --list-keys "$key" >/dev/null 2>&1; then
-            imported=1
-            break
-          fi
-        done
-        [[ -n $imported ]] \
-          || warn "$pkg: could not import signing key $key — signature check may fail"
-      done < <(awk '/validpgpkeys =/ {print $3}' <<<"$srcinfo")
-      # One unresolvable dep must not abort the others: repo deps install
-      # individually as root, AUR deps recurse (they're not in pacman repos).
-      # Field-match $1 exactly so optdepends (optional, trailing ": desc")
-      # are excluded — SRCINFO lines are tab-indented, so no ^ anchor.
-      for dep in $(awk '$1 ~ /^(make|check)?depends(_[a-z0-9]+)?$/ && $2 == "=" {print $3}' <<<"$srcinfo" | sort -u); do
-        if pacman -Si "$dep" >/dev/null 2>&1; then
-          pacman -S --needed --noconfirm "$dep" >/dev/null \
-            || warn "$pkg: repo dep $dep failed to install — makepkg will likely fail"
-        else
-          build_aur "$dep" $((depth + 1)) || warn "$pkg: AUR dep $dep failed"
-        fi
-      done
-      if sudo -u "$TARGET_USER" bash -c "cd '$BUILD/$pkg' && makepkg -f --noconfirm" \
-         && pacman -U --noconfirm "$BUILD/$pkg/$pkg-"*.pkg.tar.zst; then
-        echo "  $pkg installed"
-      else
-        warn "$pkg: makepkg or pacman -U failed — check output above"
-        return 1
-      fi
-    }
+    # makepkg as $TARGET_USER, pacman -U as root — that logic lives in
+    # arch/aur-build.sh, sourced here. KIT_DIR first (matches the running
+    # script), then the just-pulled checkout for piped invocations.
+    AUR_LIB="$KIT_DIR/aur-build.sh"
+    [[ -s $AUR_LIB ]] || AUR_LIB="arch/aur-build.sh"
+    [[ -s $AUR_LIB ]] || die "arch/aur-build.sh not found — git pull the checkout and re-run"
+    # shellcheck source=aur-build.sh
+    source "$AUR_LIB"
     while IFS= read -r pkg; do
       pkg="${pkg%%#*}"; pkg="${pkg//[[:space:]]/}" # strip comments/whitespace
       [[ -z $pkg ]] && continue
@@ -501,13 +457,9 @@ if pacman -Q sunshine >/dev/null 2>&1; then
     warn "If $installed_ver is an intentional upgrade, bump SUNSHINE_VER and SUNSHINE_SHA256 in arch/post-install.sh (recompute the hash from the downloaded release asset, never the URL)."
   fi
 else
-  asset="/tmp/sunshine-${SUNSHINE_VER}-1-x86_64.pkg.tar.zst"
-  curl -fsSL "$SUNSHINE_URL" -o "$asset" \
-    || die "could not download Sunshine ${SUNSHINE_VER} — check the release tag"
-  printf '%s  %s\n' "$SUNSHINE_SHA256" "$asset" | sha256sum -c - >/dev/null \
-    || die "Sunshine checksum mismatch — asset does not match the pinned hash, NOT installing"
-  pacman -U --noconfirm "$asset"
-  rm -f "$asset"
+  fetch_pinned_asset Sunshine "$SUNSHINE_VER" "$SUNSHINE_SHA256" "$SUNSHINE_URL"
+  pacman -U --noconfirm "$PINNED_ASSET"
+  rm -rf "$PINNED_ASSET_DIR"
   echo "  Installed Sunshine ${SUNSHINE_VER}-1."
 fi
 # The upstream package sets caps as =p (permitted only), which Sunshine cannot
@@ -630,23 +582,19 @@ if [[ -f $PLEXAMP_DIR/VERSION ]]; then
     warn "If $pinned_ver is an intentional upgrade, bump PLEXAMP_VER and PLEXAMP_SHA256 in arch/post-install.sh (recompute the hash from the downloaded AppImage, never the URL)."
   fi
 else
-  asset="/tmp/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
-  curl -fsSL "$PLEXAMP_URL" -o "$asset" \
-    || die "could not download Plexamp ${PLEXAMP_VER} — check the version tag"
-  printf '%s  %s\n' "$PLEXAMP_SHA256" "$asset" | sha256sum -c - >/dev/null \
-    || die "Plexamp checksum mismatch — asset does not match the pinned hash, NOT installing"
-  chmod +x "$asset"
+  fetch_pinned_asset Plexamp "$PLEXAMP_VER" "$PLEXAMP_SHA256" "$PLEXAMP_URL"
+  chmod +x "$PINNED_ASSET"
   mkdir -p "$PLEXAMP_DIR"
-  install -m 755 "$asset" "$PLEXAMP_DIR/Plexamp.AppImage"
+  install -m 755 "$PINNED_ASSET" "$PLEXAMP_DIR/Plexamp.AppImage"
   printf '%s\n' "$PLEXAMP_VER" > "$PLEXAMP_DIR/VERSION"
   # Desktop entry + icons live inside the image; --appimage-extract needs no
-  # fuse2 (it extracts to ./squashfs-root in the CWD, so anchor it in /tmp).
+  # fuse2 (it extracts to ./squashfs-root in the CWD — anchored in the
+  # private temp dir, never a predictable /tmp path).
   # Exec line mirrors the proven AUR plexamp-appimage recipe — keep the
   # sandbox flag: the FUSE mount location breaks Electron's seccomp filter.
-  rm -rf /tmp/squashfs-root
-  (cd /tmp && "./Plexamp-${PLEXAMP_VER}-x86_64.AppImage" --appimage-extract >/dev/null)
+  (cd "$PINNED_ASSET_DIR" && "./$(basename "$PINNED_ASSET")" --appimage-extract >/dev/null)
   for res in 32x32 128x128 256x256@2; do
-    install -D -m 644 "/tmp/squashfs-root/usr/share/icons/hicolor/$res/apps/Plexamp.png" \
+    install -D -m 644 "$PINNED_ASSET_DIR/squashfs-root/usr/share/icons/hicolor/$res/apps/Plexamp.png" \
       "/usr/share/icons/hicolor/$res/apps/Plexamp.png"
   done
   cat > /usr/share/applications/Plexamp.desktop <<EOF
@@ -661,7 +609,7 @@ Terminal=false
 Type=Application
 MimeType=x-scheme-handler/plex
 EOF
-  rm -rf /tmp/squashfs-root "$asset"
+  rm -rf "$PINNED_ASSET_DIR"
   command -v update-desktop-database >/dev/null \
     && update-desktop-database /usr/share/applications || true
   command -v gtk-update-icon-cache >/dev/null \
