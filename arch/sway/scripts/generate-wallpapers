@@ -192,8 +192,11 @@ def gen_truchet(path):
     rng = random.Random(99)
     colors = [(0, 180, 180), (120, 60, 180), (200, 80, 60), (60, 160, 90)]
     lw = 3
-    for gy in range(GRID):
-        for gx in range(GRID):
+    # overdraw one ring of cells on every side: corner-centered arcs reach
+    # into neighbouring cells, and without this the tile edges never receive
+    # the incoming arcs (a visible seam at every wrap)
+    for gy in range(-1, GRID + 1):
+        for gx in range(-1, GRID + 1):
             x0 = gx * CELL
             y0 = gy * CELL
             c = colors[(gx + gy) % len(colors)]
@@ -309,6 +312,114 @@ def gen_hex_grid(path):
     print(f"  {path.name}")
 
 
+def gen_fish_scales(path):
+    """Shippo — overlapping fish scales in offset rows (lattice-tiling)."""
+    from PIL import ImageDraw
+
+    R = 32                            # scale radius
+    COL, ROW = 2 * R, R               # lattice steps (offset rows → shippo)
+    NX, NY = SIZE // COL, SIZE // ROW  # 8 x 16 lattice periods per tile
+    img = Image.new("RGB", (SIZE, SIZE), (10, 16, 24))
+    draw = ImageDraw.Draw(img)
+    perm = _perm(47)
+
+    def scale_color(col, row):
+        # tiling noise over the lattice — both axes wrap at the periods
+        cw, rw = col % NX, row % NY
+        a = perm[(perm[cw] + rw) % 256] / 255
+        b = perm[(perm[(cw + 7) % NX] + rw) % 256] / 255
+        t = (0.6 * a + 0.4 * b) ** 1.3
+        return (int(14 + t * 30), int(40 + t * 130), int(70 + t * 150))
+
+    # overdraw one ring of scales on every side; clipping crops it back
+    for row in range(-1, NY + 2):
+        for col in range(-1, NX + 2):
+            cx = col * COL + (COL // 2 if row % 2 else 0)
+            cy = row * ROW
+            c = scale_color(col, row)
+            # lower half-disc — each scale overlaps the row drawn before it
+            draw.chord([cx - R, cy - R, cx + R, cy + R], 0, 180,
+                       fill=c, outline=(8, 12, 18), width=2)
+    img.save(path)
+    print(f"  {path.name}")
+
+
+def gen_weave(path):
+    """Plain weave — interleaved warp/weft strips with thread shading."""
+    from PIL import ImageDraw
+
+    S = 32
+    N = SIZE // S   # 16 — even, so the over/under checkerboard wraps the seam
+    img = Image.new("RGB", (SIZE, SIZE), (10, 10, 14))
+    draw = ImageDraw.Draw(img)
+    rng = random.Random(63)
+    warp_base = [(40 + rng.randint(-8, 8), 90 + rng.randint(-10, 10),
+                  120 + rng.randint(-12, 12)) for _ in range(N)]
+    weft_base = [(120 + rng.randint(-12, 12), 70 + rng.randint(-10, 10),
+                  40 + rng.randint(-8, 8)) for _ in range(N)]
+
+    def shade(c, f):
+        return (clamp(c[0] * f), clamp(c[1] * f), clamp(c[2] * f))
+
+    G = 3  # thread gutter so the dark background reads as the gap
+    for c in range(N):  # warp (vertical) strips, full height
+        draw.rectangle([c * S + G, 0, (c + 1) * S - G, SIZE], fill=warp_base[c])
+        draw.line([c * S + S // 2, 0, c * S + S // 2, SIZE],
+                  fill=shade(warp_base[c], 1.5), width=2)
+        draw.line([c * S + G, 0, c * S + G, SIZE], fill=shade(warp_base[c], 0.55), width=1)
+        draw.line([(c + 1) * S - G, 0, (c + 1) * S - G, SIZE],
+                  fill=shade(warp_base[c], 0.55), width=1)
+    for r in range(N):  # weft (horizontal) strips, only where the weft is over
+        for c in range(N):
+            if (r + c) % 2:
+                continue
+            draw.rectangle([c * S + G, r * S + G, (c + 1) * S - G, (r + 1) * S - G],
+                           fill=weft_base[r])
+            draw.line([c * S + G, r * S + S // 2, (c + 1) * S - G, r * S + S // 2],
+                      fill=shade(weft_base[r], 1.5), width=2)
+    img.save(path)
+    print(f"  {path.name}")
+
+
+def gen_halftone(path):
+    """Halftone dot grid — dot radius driven by tiling fBm."""
+    from PIL import ImageDraw
+
+    CELL = 16
+    N = SIZE // CELL
+    img = Image.new("RGB", (SIZE, SIZE), (14, 16, 20))
+    draw = ImageDraw.Draw(img)
+    perm = _perm(77)
+    for gy in range(N):
+        for gx in range(N):
+            cx, cy = gx * CELL + CELL // 2, gy * CELL + CELL // 2
+            t = fbm(cx, cy, perm, octaves=4, base_freq=4)
+            r = 1.5 + t * (CELL // 2 - 2)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=(int(20 + t * 60), int(60 + t * 140), int(90 + t * 150)))
+    img.save(path)
+    print(f"  {path.name}")
+
+
+def gen_waves(path):
+    """Interfering integer-frequency sine waves — silk moiré (exact tiling)."""
+    import numpy as np
+
+    W = H = SIZE
+    yy, xx = np.mgrid[0:H, 0:W]
+    v = np.zeros((H, W))
+    # integer frequencies are what make the tile wrap seamlessly
+    for fx, fy, ph in [(3, 1, 0.0), (-2, 3, 1.7), (1, -4, 3.9), (5, 2, 2.2)]:
+        v += np.sin(2 * np.pi * (fx * xx / W + fy * yy / H) + ph)
+    v = (v - v.min()) / (v.max() - v.min())
+    r = 10 + v * 60 + np.sin(v * math.pi) * 20
+    g = 20 + v * 150
+    b_ = 60 + v * 165
+    rgb = np.stack([np.clip(r, 0, 255), np.clip(g, 0, 255), np.clip(b_, 0, 255)], -1)
+    Image.fromarray(rgb.astype("uint8")).save(path)
+    print(f"  {path.name}")
+
+
 # ── main ─────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -318,5 +429,9 @@ if __name__ == "__main__":
     gen_hex_grid(OUT / "hex-grid.png")
     gen_voronoi(OUT / "voronoi.png")
     gen_reaction_diffusion(OUT / "reaction-diffusion.png")
+    gen_fish_scales(OUT / "fish-scales.png")
+    gen_weave(OUT / "weave.png")
+    gen_halftone(OUT / "halftone.png")
+    gen_waves(OUT / "waves.png")
     print("Done. Set one with:")
     print(f"  swaymsg 'output * bg {OUT}/<name>.png tile'")
