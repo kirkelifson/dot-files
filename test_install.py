@@ -176,6 +176,7 @@ class InstallTests(unittest.TestCase):
             printf '# comment\\n\\ncurl\\nmissing-package\\nfish\\n' > "$HOME/repo/packages/apt.txt"
             dir="$HOME/repo"
             run_as_root() { "$@"; }
+            dpkg() { return 1; }
             apt-get() {
                 case "$1" in
                     update) return 0 ;;
@@ -189,6 +190,21 @@ class InstallTests(unittest.TestCase):
             grep -qx 'install -y curl fish' "$HOME/installed"
         ''')
         self.assertIn('missing-package (skipped)', output)
+
+    def test_apt_skips_update_when_everything_installed(self):
+        # dpkg -s works without apt lists, so a machine that already has
+        # every apt.txt entry must not pay an `apt-get update` on every run
+        self.run_shell('''
+            os=Linux
+            mkdir -p "$HOME/repo/packages"
+            printf 'curl\\nfish\\n' > "$HOME/repo/packages/apt.txt"
+            dir="$HOME/repo"
+            run_as_root() { "$@"; }
+            dpkg() { return 0; }
+            apt-get() { printf '%s\\n' "$*" >> "$HOME/calls"; }
+            install_system_packages
+            test ! -e "$HOME/calls"
+        ''')
 
 
 if __name__ == '__main__':

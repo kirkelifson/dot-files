@@ -94,19 +94,27 @@ install_system_packages() {
 
 # apt: one unknown name aborts the whole xargs batch with no report, so check
 # each entry with apt-cache first (same treatment as the FreeBSD pkg branch),
-# install the resolvable ones, and report the missing by name.
+# install the resolvable ones, and report the missing by name. dpkg -s works
+# without apt lists, so a machine that already has every entry skips
+# `apt-get update` entirely; the update runs only when something is missing
+# (fresh systems need current lists before apt-cache can validate names).
 install_apt_packages() {
   local file=$1 package
-  local packages=()
-  run_as_root apt-get update
+  local missing=() packages=()
   while IFS= read -r package; do
     case "$package" in ""|\#*) continue ;; esac
+    dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
+  done < "$file"
+  [ "${#missing[@]}" -gt 0 ] || return 0
+
+  run_as_root apt-get update
+  for package in "${missing[@]}"; do
     if apt-cache show "$package" > /dev/null 2>&1; then
       packages+=("$package")
     else
-      echo "[!] apt package unavailable in these repositories: $package (skipped)"
+      printf '[!] apt package unavailable in these repositories: %s (skipped)\n' "$package"
     fi
-  done < "$file"
+  done
   if [ "${#packages[@]}" -gt 0 ]; then
     run_as_root apt-get install -y "${packages[@]}"
   fi
