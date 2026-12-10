@@ -2,11 +2,12 @@
 # set-wallpaper — pick a wallpaper from ~/.config/sway/wallpapers/ via wofi
 # or pass a name directly:  set-wallpaper plasma
 #
-# Applies immediately via swaymsg AND persists by writing the
-# output line into the sway config so it survives reload/restart.
+# Applies immediately via swaymsg AND persists by writing an override line to
+# ~/.local/state/sway/wallpaper — a host-local file the sway config includes
+# AFTER its defaults, so the choice survives reload/restart WITHOUT touching
+# the repo-tracked config.
 
 WALL_DIR="$HOME/.config/sway/wallpapers"
-SWAY_CFG="$HOME/.config/sway/config"
 
 if [ -n "$1" ]; then
     PICK="$1"
@@ -31,15 +32,14 @@ fi
 # Apply live
 swaymsg "output * bg $FILE tile"
 
-# Persist in sway config: replace or append the output * bg line.
-# --follow-symlinks: the config is a repo symlink; bare sed -i replaces the
-# inode and clobbers the link (found when post-install's .pre-symlink guard
-# caught the regular-file fallout on a re-run)
-if grep -q '^output \* bg' "$SWAY_CFG" 2>/dev/null; then
-    sed -i --follow-symlinks "s|^output \* bg.*|output * bg $FILE tile|" "$SWAY_CFG"
-else
-    printf '\n######## Wallpaper ########\noutput * bg %s tile\n' "$FILE" >> "$SWAY_CFG"
-fi
+# Persist host-locally: the sway config ends with
+#   include ~/.local/state/sway/wallpaper
+# so this file overrides the repo's default output line on this machine only.
+# Never write the choice into the repo-tracked config — that would dirty the
+# worktree on every wallpaper change.
+STATE_DIR="$HOME/.local/state/sway"
+mkdir -p "$STATE_DIR"
+printf 'output * bg %s tile\n' "$FILE" > "$STATE_DIR/wallpaper"
 
 # Persist for the lock screen too — swaylock reads ~/.config/swaylock/config.
 # scaling=tile matches the tiled desktop (wallpapers are seamless tiles).
@@ -48,7 +48,8 @@ printf 'image=%s\nscaling=tile\n' "$FILE" > "$HOME/.config/swaylock/config"
 
 # The sddm LOGIN screen can't read $HOME (700) — update it separately, as root:
 #   sudo ~/.config/sway/scripts/update-sddm-background
-# (reads the wallpaper from this sway config line, so run it after this script)
+# (reads the wallpaper from the ~/.local/state/sway/wallpaper override this
+# script writes, so run it after set-wallpaper)
 
 # Repaint the desktop to match (wallust palette → sway border accent, waybar
 # accents, foot palette). No-op until wallust is installed; waylust notifies

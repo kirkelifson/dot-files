@@ -325,3 +325,11 @@ for_window [app_id="steam_app_*"] allow_tearing enable
 for_window [shell="xwayland"] max_render_time 90
 # Mark urgent windows
 for_window [urgent=latest] focus
+
+# Host-local wallpaper + accent overrides (written by set-wallpaper / waylust
+# into ~/.local/state/sway/). These live OUTSIDE the repo on purpose: changing
+# your wallpaper or accent must not dirty the committed config. Missing files
+# are only a log line at startup — the defaults above stand until you change
+# either. sway parses includes in order, so an override here wins.
+include ~/.local/state/sway/wallpaper
+include ~/.local/state/sway/accent

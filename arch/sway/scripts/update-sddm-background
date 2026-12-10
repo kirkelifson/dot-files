@@ -3,8 +3,10 @@
 #
 # Run as ROOT:   sudo ~/.config/sway/scripts/update-sddm-background
 #
-# - Picks the wallpaper from the sway config's `output * bg` line
-#   (fallback: first png in ~/.config/sway/wallpapers, or pass a path as $1)
+# - Picks the wallpaper from set-wallpaper's host-local override
+#   (~/.local/state/sway/wallpaper), then the sway config's default
+#   `output * bg` line (fallback: first png in ~/.config/sway/wallpapers,
+#   or pass a path as $1)
 # - Wallpapers are small seamless tiles (~512px), so they get pre-tiled into a
 #   3840x2160 background — the greeter can't read $HOME (mode 700) anyway, and
 #   stretching a 512px tile to 4K would look terrible
@@ -23,13 +25,21 @@ CONF=/etc/sddm.conf.d/10-dotfiles.conf
 OUT_W=3840 OUT_H=2160
 
 # --- pick source wallpaper ---------------------------------------------------
+# set-wallpaper persists the current choice host-locally; the repo config's
+# output line is only the shipped default.
 if [[ $# -ge 1 ]]; then
     SRC=$1
-elif BG_LINE=$(grep '^output \* bg' "$SWAY_CFG" 2>/dev/null | tail -1) && [[ -n ${BG_LINE:-} ]]; then
-    SRC=$(awk '{print $4}' <<<"$BG_LINE")
-    SRC=${SRC/#\~/$USER_HOME}
 else
-    SRC=$(ls "$WALL_DIR"/*.png 2>/dev/null | head -1)
+    SRC=""
+    for SRC_FILE in "$USER_HOME/.local/state/sway/wallpaper" "$SWAY_CFG"; do
+        if BG_LINE=$(grep '^output \* bg' "$SRC_FILE" 2>/dev/null | tail -1) \
+           && [[ -n ${BG_LINE:-} ]]; then
+            SRC=$(awk '{print $4}' <<<"$BG_LINE")
+            SRC=${SRC/#\~/$USER_HOME}
+            break
+        fi
+    done
+    [[ -n $SRC ]] || SRC=$(ls "$WALL_DIR"/*.png 2>/dev/null | head -1)
 fi
 
 if [[ -z ${SRC:-} || ! -f $SRC ]]; then

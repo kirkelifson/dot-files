@@ -35,6 +35,11 @@ from datetime import datetime
 from pathlib import Path
 
 STATE = Path.home() / ".local/state/wallust"
+# Host-local sway overrides the config includes after its defaults — written
+# here instead of the repo-tracked config so theming never dirties the repo.
+SWAY_STATE = Path.home() / ".local/state/sway"
+WALLPAPER_STATE = SWAY_STATE / "wallpaper"
+ACCENT_STATE = SWAY_STATE / "accent"
 COLORS_JSON = STATE / "colors.json"
 WAYBAR_CSS = STATE / "waybar-theme.css"
 FOOT_COLORS = STATE / "foot-colors.ini"
@@ -58,8 +63,16 @@ def notify(msg):
 
 
 def current_wallpaper():
-    m = re.search(r"^output \* bg (\S+) tile", SWAY_CFG.read_text(), re.M)
-    return Path(m.group(1)).expanduser() if m else None
+    # Prefer the host-local override set-wallpaper writes; fall back to the
+    # repo config's default output line (pre-first-change installs).
+    for path in (WALLPAPER_STATE, SWAY_CFG):
+        try:
+            m = re.search(r"^output \* bg (\S+) tile", path.read_text(), re.M)
+        except OSError:
+            continue
+        if m:
+            return Path(m.group(1)).expanduser()
+    return None
 
 
 def load_colors():
@@ -120,12 +133,15 @@ def apply_sway(accent):
             ["swaymsg", "-q",
              f"client.focused {accent} #1a1a1e #ffffff {accent} {accent}"],
             env=dict(os.environ, SWAYSOCK=sock), check=False)
-    # Persist in the repo config (a symlink — open('w') writes through the
-    # link; only sed -i replaces the inode and breaks it)
-    text = SWAY_CFG.read_text()
-    new, n = re.subn(r"^set \$accent \S+$", f"set $accent {accent}", text, flags=re.M)
-    if n:
-        SWAY_CFG.write_text(new)
+    # Persist host-locally: the repo config ends with
+    #   include ~/.local/state/sway/accent
+    # so this file's set/client.focused pair overrides the repo defaults on
+    # this machine only. NEVER rewrite the repo-tracked config — that would
+    # dirty the worktree on every accent change.
+    ACCENT_STATE.parent.mkdir(parents=True, exist_ok=True)
+    ACCENT_STATE.write_text(
+        f"set $accent {accent}\n"
+        f"client.focused          $accent #1a1a1e #ffffff $accent   $accent\n")
 
 
 def apply_waybar(accent, wallpaper_name):
