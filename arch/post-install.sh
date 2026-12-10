@@ -897,7 +897,6 @@ sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" \
   "gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' && \
    gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark'" \
   || warn "could not set gsettings dark theme (portal/gtk-theme)"
-pacman -S --needed --noconfirm --asdeps - < <(grep -v '^#' packages/pacman.txt | grep -v '^$') >/dev/null 2>&1 || true
 
 step "Local LLM: ollama + ROCm backend (+ suggested model pulls)"
 # packages/pacman.txt installs the plain ollama build; this full-AMD kit adds

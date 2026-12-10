@@ -33,7 +33,7 @@ check_uncommitted_changes() {
       read -r -p "    Continue anyway? [y/N] " answer
       if [ "$answer" != "y" ] && [ "$answer" != "Y" ]; then
         echo -e "[!] Aborting."
-        exit 0
+        exit 1
       fi
     fi
   fi
@@ -166,12 +166,14 @@ link_dotfiles() {
   echo -e "[+] Creating soft-links to dot-files."
 
   local dotfile basename target
-  for dotfile in $(find "$dir" -maxdepth 1 -name ".*" \
-    | grep -v '\.git$' \
-    | grep -v '\.github$' \
-    | grep -v '\.config$' \
-    | grep -v '\.vim$'); do
-    basename="$(basename "$dotfile")"
+  # Top-level dotfiles only. The case filter replaces the old find|grep -v
+  # chain and also skips the glob's . / .. entries; behavior is unchanged
+  # (.git, .github, .config, .vim are excluded — .gitignore still links).
+  for dotfile in "$dir"/.*; do
+    case "${dotfile##*/}" in
+      .|..|.git|.github|.config|.vim) continue ;;
+    esac
+    basename="${dotfile##*/}"
     target="$HOME/$basename"
     # Back up existing non-symlink files/directories before linking
     if [ -e "$target" ] && [ ! -L "$target" ]; then
@@ -349,14 +351,20 @@ install_fonts() {
   fi
 
   echo -e "[+] Installing GohuFont Nerd Font..."
-  local tmpdir
-  tmpdir=$(mktemp -d)
+  local tmpdir extracted=0
+  tmpdir=$(mktemp -d) || return 1
   if curl -fsSL "$gohu_url" -o "$tmpdir/Gohu.tar.xz"; then
-    tar -xJf "$tmpdir/Gohu.tar.xz" \
+    # Guarded: a corrupt download must not kill the whole install (set -e)
+    # and leak the temp dir.
+    if tar -xJf "$tmpdir/Gohu.tar.xz" \
       -C "$tmpdir" \
       GohuFont11NerdFontMono-Regular.ttf \
       GohuFont14NerdFontMono-Regular.ttf \
-      2>/dev/null
+      2>/dev/null; then
+      extracted=1
+    fi
+  fi
+  if [ "$extracted" -eq 1 ]; then
     cp "$tmpdir"/GohuFont*NerdFontMono*.ttf "$font_dir"/ 2>/dev/null || true
     command -v fc-cache > /dev/null 2>&1 && fc-cache -f "$font_dir"
     echo -e "\t[>] GohuFont Nerd Font installed to $font_dir"

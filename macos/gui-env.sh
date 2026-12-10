@@ -59,7 +59,7 @@ if [ "${1:-}" = "no-agent" ]; then
 fi
 
 mkdir -p "$PLIST_DIR"
-if [ ! -f "$PLIST" ] || ! grep -q "$SELF" "$PLIST"; then
+if [ ! -f "$PLIST" ] || ! grep -qF "$SELF" "$PLIST"; then
     cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
