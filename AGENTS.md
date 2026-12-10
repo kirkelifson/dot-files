@@ -101,4 +101,8 @@ CONTRIBUTING.md):
 
 Anything host-specific that shouldn't be committed goes in
 `~/.config/fish/local.fish` (fish) or is edited directly on the host
-(e.g. `search_dirs` in `bin/tmux-sessionizer`).
+(e.g. `search_dirs` in `bin/tmux-sessionizer`). Wallpaper and accent
+choices persist host-locally in `~/.local/state/sway/` (`wallpaper`,
+`accent` — includes at the end of `arch/sway/config`); `set-wallpaper`/
+`waylust` write there, and those choices must never be moved back into
+the repo-tracked config.
