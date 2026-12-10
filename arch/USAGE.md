@@ -139,8 +139,9 @@ post-install.
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |
 | `rec-region` | Mod+Ctrl+s region screen recording (wf-recorder → ~/shots/rec-<ts>.mp4); toggle — same key stops and finalizes the file |
 | `generate-wallpapers` | Regenerates the wallpaper tiles in `~/.config/sway/wallpapers/` |
-| `set-wallpaper` | Mod+w (or `set-wallpaper <name>`); also mirrors the choice into the SDDM background |
-| `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper |
+| `set-wallpaper` | Mod+w (or `set-wallpaper <name>`); also mirrors the choice into the SDDM background, then re-themes the desktop via `waylust` |
+| `waylust` | Runs automatically from `set-wallpaper` (or directly: `waylust [wallpaper]`) — wallust extracts a palette from the wallpaper and repaints the sway border accent, the waybar accents (bar border, focused workspace, clock, mode banners, somafm playing), the foot 16-color palette and the swaylock indicator colors. Needs the `wallust` AUR package; sway/waybar apply live, foot on new windows (the pre-forked server keeps its palette until next login). Files: `arch/wallust/` (config + palette template, linked to `~/.config/wallust`), generated state in `~/.local/state/wallust/` |
+| `update-sddm-background` | Run as root: syncs SDDM's login background to the current wallpaper and accents the greeter's hostname/clock text with the waylust accent |
 | `toggle-nightlight` | Mod+n — single toggle for gammastep; writes the state file the waybar module reads |
 | `hermes-follow` | Mod+m toggle or click on the bar's `hermes` banner (left, next to the workspace list). Watches `hermes-*` tmux panes for turn completion or a blocking prompt. The banner turns red for a 3 s grace window before focus switches; the warning and confirmation toasts show the target terminal's `[wN]` when it can be resolved. Events queue. This is a Waybar banner, not a Sway mode, so other bindings stay active. |
 | `foot-dup` | Mod+Shift+Return — duplicate the focused foot: same working directory, the foreground process's command line (incl. pipeline members) pre-filled at the prompt, not started |

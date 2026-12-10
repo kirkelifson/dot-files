@@ -301,10 +301,13 @@ arch/
 ├── local-drives               ← data drive automount from /etc/dot-files/drives.tsv (host-local, never committed; opt-in after first apply)
 ├── verify-install.sh          ← run as your user after install: health check
 ├── ssh/authorized_keys        ← pubkey-only sshd (host-local copy, never symlinked)
+├── wallust/
+│   ├── wallust.toml           ← wallpaper palette extraction (feeds waylust theming)
+│   └── templates/colors.json  ← palette dumped as JSON for arch/sway/scripts/waylust
 ├── sway/
 │   ├── config                 ← sway WM config (keybinds, autostart, 4K144 VRR)
 │   ├── foot.ini               ← terminal config
-│   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers
+│   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers, waylust
 ├── archinstall/
 │   ├── user_configuration.json   ← unattended archinstall 4.x config (disk layout, packages, services)
 │   └── user_credentials.json     ← CREATE THIS (never commit): {"users": [{"username": "kirk", "!password": "...", "sudo": true}]}

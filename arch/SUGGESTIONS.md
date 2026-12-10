@@ -100,12 +100,6 @@ into the register at the bottom instead of being renumbered.
 
 ## Look & feel (joy)
 
-16. **Theme the desktop from the wallpaper.** You already generate seamless
-    wallpapers — `wallust` (or pywal) can extract a palette and repaint
-    waybar accents, sway `client.focused` borders, and foot colors to
-    match. Hook it into `set-wallpaper` so the whole desktop shifts with
-    the background.
-
 17. **Restyle the sddm theme.** The login screen is a cloned elarun with a
     swapped background — functional but dated. A minimal custom QML
     matching the waybar palette (dark panel, no user list, clock) would
@@ -156,6 +150,17 @@ into the register at the bottom instead of being renumbered.
 ## Done register (numbers kept for cross-references)
 
 All shipped 2026-12-09 unless noted:
+
+- **#16** (2026-12-10) waylust — `set-wallpaper` runs wallust (`arch/wallust/`
+  config, template dumps the palette as JSON) and repaints the sway
+  `client.focused` accent (persisted via the `set $accent` line), the waybar
+  accents (generated stylesheet imported at the bottom of style.css;
+  `reload_style_on_change` picks the rewrite up live), the foot 16-color
+  palette (foot.ini include target — new windows only, the pre-forked foot
+  server bakes its config at start) and the swaylock indicator colors
+  (managed block in ~/.config/swaylock/config); update-sddm-background
+  accents the greeter's hostname/clock text. `wallust` is in
+  packages/aur.txt.
 
 - **#5** btrfs scrub timer — post-install enables it (live machine already had it).
 - **#11** small sharp tools — tshark/xh/aria2 were already listed; ethtool backfilled.
