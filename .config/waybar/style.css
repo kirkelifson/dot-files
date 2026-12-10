@@ -1,4 +1,13 @@
-/* Waybar style — dark, minimal, matches the 1c1c1c terminal aesthetic */
+/* Waybar style — dark, minimal, matches the 1c1c1c terminal aesthetic.
+   The @import at the BOTTOM pulls in the wallust accent overrides generated
+   by arch/sway/scripts/waylust (hooked into set-wallpaper). It must stay
+   last: the imported rules re-style some of the selectors below, and on
+   equal specificity GTK gives the later rule the win. The selectors in the
+   generated file carry a window#waybar prefix so they also outrank the
+   lower-specificity defaults here. A missing file (wallust never run) is
+   only a log line — the defaults stand. Absolute path: GTK resolves
+   @import against this stylesheet's real location, which differs between
+   the ~/.config symlink and the repo checkout. */
 
 * {
     font-family: "JetBrainsMono Nerd Font Mono", "Liberation Mono", monospace;
@@ -250,3 +259,5 @@ window#waybar {
 #tray > .needs-attention {
     -gtk-icon-effect: highlight;
 }
+
+@import url("/home/xtc/.local/state/wallust/waybar-theme.css");

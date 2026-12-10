@@ -1,0 +1,32 @@
+# wallust — wallpaper palette extraction for the dot-files desktop.
+# Installed to ~/.config/wallust/ by post-install.sh (dir symlink).
+# Consumed by arch/sway/scripts/waylust: set-wallpaper runs wallust (via
+# waylust) on the new wallpaper and repaints the sway border accent, the
+# waybar accents and the foot terminal palette to match.
+#
+# backend "resized": "full" reads every pixel (slow on 4K-sized images),
+# "thumb" ignores the aspect ratio; resized is the accurate-but-fast middle.
+backend = "resized"
+
+# CIE Lch keeps hue/chroma through the histogram sort, which tends to give
+# more usable terminal shades than plain Lab on generated tile wallpapers.
+color_space = "lch"
+
+# Dark background + light-contrast colors. NOT "dark16": its fake 16 shades
+# come out far too dark on these wallpapers — measured ANSI text contrast
+# 1.1-2.4:1 (unreadable; foot's starlight builtins sit at 3.9-8.8:1).
+# check_contrast lifts every palette color against the generated background;
+# measured with it: min 2.2-4.5:1, avg 4.1-6.0:1 across all five wallpapers.
+palette = "dark"
+check_contrast = true
+
+# Fixed low threshold. The auto "best threshold" over-merges monochrome
+# generated tiles — truchet.png dies with "Not enough colors!" — while 2-10
+# still separates them; 10 keeps palettes sane on rich wallpapers too.
+threshold = 10
+
+[templates]
+# Machine-readable palette dump. waylust picks the accent from it and writes
+# the sway/waybar/foot files itself — those need scoring logic, not templating.
+colorsjson.template = 'colors.json'
+colorsjson.target = '~/.local/state/wallust/colors.json'

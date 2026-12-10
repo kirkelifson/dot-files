@@ -400,6 +400,12 @@ FOOT_DST="/home/$TARGET_USER/.config/foot/foot.ini"
 [[ -e $FOOT_DST && ! -L $FOOT_DST ]] && mv "$FOOT_DST" "$FOOT_DST.pre-symlink"
 ln -sfn "/home/$TARGET_USER/dot-files/arch/sway/foot.ini" "$FOOT_DST"
 
+step "wallust palette theming config (waylust — sway borders, waybar accents, foot colors)"
+WALLUST_SRC="/home/$TARGET_USER/dot-files/arch/wallust"
+WALLUST_DST="/home/$TARGET_USER/.config/wallust"
+[[ -e $WALLUST_DST && ! -L $WALLUST_DST ]] && mv "$WALLUST_DST" "$WALLUST_DST.pre-symlink"
+ln -sfn "$WALLUST_SRC" "$WALLUST_DST"
+
 # AUR packages via paru. makepkg refuses to run as root, so the helper is
 # built as $TARGET_USER and installed with pacman as root (no password
 # prompts). Firefox covers the browser if this step fails.

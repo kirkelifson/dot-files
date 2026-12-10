@@ -7,6 +7,10 @@
 # GE-Proton updater (arch/README.md §7 — per-game Proton versions)
 protonup-qt
 
+# wallpaper palette extraction — waylust (arch/sway/scripts/waylust) themes
+# sway borders, waybar accents and the foot palette from the wallpaper
+wallust
+
 # udev access rules for game controllers (DualSense hidraw/uinput — rumble,
 # adaptive triggers, and non-Steam apps reading the controller)
 game-devices-udev

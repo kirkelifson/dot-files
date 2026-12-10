@@ -6,6 +6,11 @@
     "height": 36,
     "spacing": 0,
 
+    // waylust (arch/sway/scripts/waylust) rewrites the wallust accent
+    // stylesheet imported by style.css; this watch makes the bar pick the
+    // new palette up without a restart
+    "reload_style_on_change": true,
+
     "modules-left": [
         "sway/workspaces",
         "sway/mode",

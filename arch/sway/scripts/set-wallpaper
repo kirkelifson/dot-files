@@ -50,4 +50,11 @@ printf 'image=%s\nscaling=tile\n' "$FILE" > "$HOME/.config/swaylock/config"
 #   sudo ~/.config/sway/scripts/update-sddm-background
 # (reads the wallpaper from this sway config line, so run it after this script)
 
+# Repaint the desktop to match (wallust palette → sway border accent, waybar
+# accents, foot palette). No-op until wallust is installed; waylust notifies
+# on failure itself.
+if command -v wallust >/dev/null 2>&1 && [ -x "$HOME/.config/sway/scripts/waylust" ]; then
+    "$HOME/.config/sway/scripts/waylust" "$FILE"
+fi
+
 notify-send "Wallpaper" "Set to $PICK"

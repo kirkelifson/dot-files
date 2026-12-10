@@ -77,6 +77,24 @@ for y in range(0, h, th):
 canvas.save(dst)
 EOF
 
+# --- accent the greeter text (waylust palette) --------------------------------
+# The stock elarun QML hardcodes its blue (#0b678c) on the hostname and clock
+# text — those are the only `color: "#RRGGBB"` literals in the theme, so swap
+# them all for the wallpaper accent waylust picked (idempotent: re-runs write
+# the same value; no accent file = wallust never ran, stock colours stand).
+ACCENT_FILE="$USER_HOME/.local/state/wallust/accent"
+if [[ -f $ACCENT_FILE ]]; then
+  ACCENT=$(<"$ACCENT_FILE")
+  /usr/bin/python3 - "$THEME_DIR/Main.qml" "${ACCENT#\#}" <<'EOF'
+import re, sys
+path, accent = sys.argv[1], sys.argv[2]
+qml = open(path).read()
+qml, n = re.subn(r'color: "#[0-9a-fA-F]{6}"', f'color: "#{accent}"', qml)
+open(path, "w").write(qml)
+print(f"greeter accent: #{accent} ({n} text elements)")
+EOF
+fi
+
 # --- select the theme --------------------------------------------------------
 mkdir -p /etc/sddm.conf.d
 if ! grep -q '^Current=dotfiles' "$CONF" 2>/dev/null; then

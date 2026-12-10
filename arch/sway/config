@@ -31,9 +31,12 @@ gaps outer 2
 smart_gaps on
 smart_borders on
 
-# Focused window border colour: cyan accent matching the bar
+# Focused window border colour: accent matching the bar. waylust rewrites the
+# $accent line (persisted) and applies the same colour live; the other slots
+# stay hand-set.
+set $accent #00B4B4
 # class                 border  bg      text    indicator child_border
-client.focused          #50b4b4 #1a1a1e #ffffff #50b4b4   #50b4b4
+client.focused          $accent #1a1a1e #ffffff $accent   $accent
 client.focused_inactive #333338 #1a1a1e #888888 #333338   #333338
 client.unfocused        #222226 #1a1a1e #666666 #222226   #222226
 client.urgent           #cc6666 #cc6666 #ffffff #cc6666   #cc6666
