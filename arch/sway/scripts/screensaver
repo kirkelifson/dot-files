@@ -121,7 +121,7 @@ arm_follower() {  # 10 min of locked-idle -> blank: screen off, sign-in on wake.
                   # the unlocked idle path only.
     systemctl --user stop "$FOLLOW_UNIT" 2>/dev/null
     systemd-run --user --collect --unit="$FOLLOW_UNIT" \
-        swayidle -w timeout 600 "$BASE/screensaver blank" >/dev/null 2>&1
+        swayidle -w timeout 600 "$BASE/screensaver blank" resume "$BASE/idle-resume" >/dev/null 2>&1
 }
 
 stop_units() {

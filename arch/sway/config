@@ -86,9 +86,11 @@ exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 #                scope, or with "Unable to connect to the compositor" in a stripped env).
 #   The 300s resume clause dismisses the fish on input — it NEVER locks (the
 #   600s timeout owns locking). Note swayidle has NO standalone `resume`
-#   command: a trailing `resume X` binds to the LAST timeout, so it must hang
-#   off the 300s timer.
-exec swayidle -w timeout 300 '~/.config/sway/scripts/screensaver start' resume '~/.config/sway/scripts/screensaver stop' timeout 600 '~/.config/sway/scripts/screensaver should-lock && ~/.config/sway/scripts/screensaver lock' timeout 900 '~/.config/sway/scripts/screensaver should-lock && swaymsg output DP-1 dpms off'
+#   command: a trailing `resume X` binds to the LAST timeout, so each resume
+#   must immediately follow its own timeout (300s and the 900s dpms-off both
+#   carry one — the resume clause is the ONLY guaranteed dpms wake; the
+#   blank-phase transient watcher is best-effort, never load-bearing).
+exec swayidle -w timeout 300 '~/.config/sway/scripts/screensaver start' resume '~/.config/sway/scripts/screensaver stop' timeout 600 '~/.config/sway/scripts/screensaver should-lock && ~/.config/sway/scripts/screensaver lock' timeout 900 '~/.config/sway/scripts/screensaver should-lock && swaymsg output DP-1 dpms off' resume 'swaymsg output DP-1 dpms on'
 # gammastep    — night light; starts ON at 3400K; Mod+n toggles on/off
 exec gammastep -P -O 3400 -l 38.9:-77.0
 # cliphist     — clipboard history: listener feeding cliphist from wl-paste
