@@ -390,24 +390,23 @@ install_ghostty_terminfo() {
   src=$(mktemp)
   if infocmp -1 -x -A "$bundle" xterm-ghostty > "$src" 2> /dev/null && \
      tic -x -o "$HOME/.terminfo" "$src" > /dev/null 2>&1; then
-    echo -e "[+] Installed xterm-ghostty terminfo to ~/.terminfo"
+    printf '[+] Installed xterm-ghostty terminfo to ~/.terminfo\n'
   else
-    echo -e "[!] Could not install xterm-ghostty terminfo; pagers may warn about the terminal type"
+    printf '[!] Could not install xterm-ghostty terminfo; pagers may warn about the terminal type\n'
   fi
   rm -f "$src"
 }
 
 setup_fish_shell() {
-  # Install fish if missing
+  # Install fish if missing. On macOS the Brewfile usually supplies it, but
+  # brew's prefix may be missing from this bash session's PATH — fix that
+  # first, then fall back to an explicit install below.
   if ! command -v fish > /dev/null 2>&1; then
-    # Homebrew may have just installed it but it's not in this bash session's PATH
-    if [ "$os" = "Darwin" ] && [ -x /opt/homebrew/bin/fish ]; then
-      export PATH="/opt/homebrew/bin:$PATH"
-    fi
+    [ "$os" = "Darwin" ] && [ -x /opt/homebrew/bin/fish ] && export PATH="/opt/homebrew/bin:$PATH"
   fi
 
   if ! command -v fish > /dev/null 2>&1; then
-    echo -e "[+] Fish shell not found. Installing..."
+    printf '[+] Fish shell not found. Installing...\n'
     if [ "$os" = "Darwin" ] && command -v brew > /dev/null 2>&1; then
       brew install fish
       export PATH="/opt/homebrew/bin:$PATH"
@@ -427,34 +426,37 @@ setup_fish_shell() {
   fi
 
   local fish_path
-  fish_path=$(command -v fish)
-  echo -e "[+] Setting up fish shell ($fish_path)."
+  # Canonicalize: command -v may resolve through /usr/sbin → /usr/bin, and the
+  # /etc/shells + chsh comparisons below must match the registered path.
+  fish_path=$(readlink -f "$(command -v fish)")
+  printf '[+] Setting up fish shell (%s).\n' "$fish_path"
 
   # Add fish to /etc/shells if not present
   if ! grep -q "^${fish_path}$" /etc/shells 2>/dev/null; then
-    echo -e "\t[>] Adding fish to /etc/shells (requires sudo)"
+    printf '\t[>] Adding fish to /etc/shells (requires sudo)\n'
     echo "$fish_path" | sudo tee -a /etc/shells > /dev/null
   fi
 
   # Detect current shell (macOS uses dscl, Linux uses getent)
+  local user="${USER:-$(id -un)}"
   local current_shell=""
   if [ "$os" = "Darwin" ]; then
-    current_shell=$(dscl . -read /Users/"$USER" UserShell 2>/dev/null | awk '{print $2}')
+    current_shell=$(dscl . -read "/Users/$user" UserShell 2>/dev/null | awk '{print $2}')
   else
-    current_shell=$(getent passwd "$USER" 2>/dev/null | cut -d: -f7)
+    current_shell=$(getent passwd "$user" 2>/dev/null | cut -d: -f7)
   fi
-  current_shell="${current_shell:-$SHELL}"
+  current_shell="${current_shell:-${SHELL:-}}"
 
   if [ "$current_shell" != "$fish_path" ]; then
     if is_ci; then
-      echo -e "\t[>] CI detected, skipping chsh (no valid account password to authenticate it)."
+      printf '\t[>] CI detected, skipping chsh (no valid account password to authenticate it).\n'
       return
     fi
-    echo -e "\t[>] Changing default shell to fish"
+    printf '\t[>] Changing default shell to fish\n'
     chsh -s "$fish_path"
-    echo -e "\t[!] Default shell changed. Please restart your terminal."
+    printf '\t[!] Default shell changed. Please restart your terminal.\n'
   else
-    echo -e "\t[>] Fish is already the default shell"
+    printf '\t[>] Fish is already the default shell\n'
   fi
 }
 
