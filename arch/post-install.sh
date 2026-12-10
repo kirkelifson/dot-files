@@ -38,6 +38,46 @@ WARNS=0 FAILS=0
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; WARNS=$((WARNS+1)); }
 die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; FAILS=$((FAILS+1)); exit 1; }
 
+# systemctl enable --now with warn-not-die per unit: optional services must
+# not abort the run, one failed unit must not hide the others, and the
+# warning always carries the manual command. The rare enable-only units
+# (sddm, the sunshine user unit) call systemctl directly instead — enabling
+# must not start them inside this script.
+enable_system_unit() {
+  local unit
+  for unit in "$@"; do
+    systemctl enable --now "$unit" 2>/dev/null \
+      || warn "could not enable $unit — run: sudo systemctl enable --now $unit"
+  done
+}
+
+# User-unit twin: runs as $TARGET_USER with the session runtime dir.
+enable_user_unit() {
+  local unit
+  for unit in "$@"; do
+    sudo -u "$TARGET_USER" env "XDG_RUNTIME_DIR=/run/user/$(id -u "$TARGET_USER")" \
+      systemctl --user enable --now "$unit" 2>/dev/null \
+      || warn "could not enable user unit $unit — run: systemctl --user enable --now $unit"
+  done
+}
+
+# Download a pinned release asset and verify its SHA256. Both happen inside
+# a PRIVATE mktemp dir — never a predictable /tmp path a local user can
+# pre-plant as a symlink (root would follow it). On success the asset path
+# is in PINNED_ASSET and its dir in PINNED_ASSET_DIR; the caller removes
+# PINNED_ASSET_DIR when done. Download/checksum failures die, naming the tool.
+fetch_pinned_asset() {
+  local name="$1" ver="$2" sha="$3" url="$4" dir asset
+  dir=$(mktemp -d)
+  asset="$dir/$(basename "$url")"
+  curl -fsSL "$url" -o "$asset" \
+    || { rm -rf "$dir"; die "could not download $name ${ver} — check the release tag"; }
+  printf '%s  %s\n' "$sha" "$asset" | sha256sum -c - >/dev/null \
+    || { rm -rf "$dir"; die "$name checksum mismatch — asset does not match the pinned hash, NOT installing"; }
+  PINNED_ASSET="$asset"
+  PINNED_ASSET_DIR="$dir"
+}
+
 [[ $EUID -eq 0 ]] || die "Run with sudo (sudo bash post-install.sh)."
 
 # Log the whole run to /var/log (same-day re-runs append) while keeping the
@@ -143,7 +183,7 @@ cat > /etc/systemd/zram-generator.conf <<'EOF'
 zram-size = ram / 2
 compression-algorithm = zstd
 EOF
-systemctl enable --now systemd-zram-setup@zram0.service 2>/dev/null || true
+enable_system_unit systemd-zram-setup@zram0.service
 
 step "Snapper: root snapshot timeline (hourly) + cleanup"
 if [[ ! -f /etc/snapper/configs/root ]]; then
@@ -156,18 +196,14 @@ if [[ -f /etc/snapper/configs/root ]]; then
     key="TIMELINE_LIMIT_${kv%%:*}"
     sed -i "s/^$key=.*/$key=\"${kv#*:}\"/" /etc/snapper/configs/root
   done
-  systemctl enable --now snapper-timeline.timer snapper-cleanup.timer
+  enable_system_unit snapper-timeline.timer snapper-cleanup.timer
 fi
 
 step "Maintenance timers: btrfs scrub (monthly) + pacman cache trim (weekly)"
-systemctl enable --now btrfs-scrub@-.timer 2>/dev/null \
-  || warn "could not enable btrfs-scrub@-.timer — run: sudo systemctl enable --now btrfs-scrub@-.timer"
-systemctl enable --now paccache.timer 2>/dev/null \
-  || warn "could not enable paccache.timer — run: sudo systemctl enable --now paccache.timer"
+enable_system_unit btrfs-scrub@-.timer paccache.timer
 
 step "systemd-oomd: kill the user slice when swap runs out (runaway memory)"
-systemctl enable --now systemd-oomd.service 2>/dev/null \
-  || warn "could not enable systemd-oomd.service — run: sudo systemctl enable --now systemd-oomd.service"
+enable_system_unit systemd-oomd.service
 # oomd does nothing without a ManagedOOM* property on a target unit. Swap-
 # pressure kill (not memory-pressure): zram is 32 GB, so swap effectively
 # full = genuinely out of memory; memory-pressure kills would be far too
@@ -193,8 +229,7 @@ if pacman -Q reflector >/dev/null 2>&1; then
 --latest 20
 --sort rate
 EOF
-  systemctl enable --now reflector.timer 2>/dev/null \
-    || warn "could not enable reflector.timer — run: sudo systemctl enable --now reflector.timer"
+  enable_system_unit reflector.timer
 else
   warn "reflector missing (packages/pacman.txt) — mirrorlist automation skipped"
 fi
@@ -208,8 +243,7 @@ if pacman -Q smartmontools >/dev/null 2>&1; then
 # Written by arch/post-install.sh — monitors every SMART-capable disk.
 DEVICESCAN -a -n standby,q -s (S/../.././02|L/../.././01)
 EOF
-  systemctl enable --now smartd.service 2>/dev/null \
-    || warn "could not enable smartd.service — run: sudo systemctl enable --now smartd.service"
+  enable_system_unit smartd.service
 else
   warn "smartmontools missing (packages/pacman.txt) — SMART monitoring skipped"
 fi
@@ -330,7 +364,7 @@ else
   warn "No public keys in ${AK_SRC} — add keys there, then re-run this step"
 fi
 sshd -t || die "sshd config test failed — fix $SSHD_DIR/10-lan-hardening.conf"
-systemctl enable --now sshd.service
+enable_system_unit sshd.service
 ss -tlnp | grep -E ':8631\b' || warn "sshd is not listening on 8631 yet — check: systemctl status sshd"
 
 step "sway config: symlink config + scripts → ~/.config/sway"
@@ -522,11 +556,8 @@ step "PipeWire user units (no preset ships them — a fresh install had no sound
 # (/usr/lib/systemd/user-preset holds only 90-systemd.preset), so the units
 # stay off on a fresh install and audio is Dummy Output until enabled by hand.
 # enable --now is idempotent, so this is safe on every re-run.
-for unit in pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
-            wireplumber.service p11-kit-server.socket; do
-  sudo -u "$TARGET_USER" env "$UENV" systemctl --user enable --now "$unit" 2>/dev/null \
-    || warn "could not enable user unit $unit — run: systemctl --user enable --now $unit"
-done
+enable_user_unit pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
+  wireplumber.service p11-kit-server.socket
 # Global prep commands: wake the display when a Moonlight client connects;
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
 # is a no-op when the screensaver fish is already up; skipped entirely when
@@ -716,7 +747,7 @@ fi
 step "Bluetooth: enable the service when an adapter is present"
 if pacman -Q bluez >/dev/null 2>&1 && ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
   rfkill unblock bluetooth 2>/dev/null || true
-  systemctl enable --now bluetooth.service || warn "bluetooth service failed to start"
+  enable_system_unit bluetooth.service
 else
   echo "  No Bluetooth adapter detected — service left off"
 fi
@@ -752,10 +783,7 @@ UENVDST="$UENVDIR/ssh-agent-sock.conf"
 [[ -e $UENVDST && ! -L $UENVDST ]] && mv "$UENVDST" "$UENVDST.pre-symlink"
 ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/ssh-agent-sock.conf" "$UENVDST"
 if pacman -Q pacman-contrib >/dev/null 2>&1; then
-  sudo -u "$TARGET_USER" env XDG_RUNTIME_DIR="/run/user/$(id -u "$TARGET_USER")" \
-    systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service \
-    ssh-agent.service \
-    || warn "could not enable check-updates.timer/mem-watch.timer/waybar-alerts.service/ssh-agent.service — run: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
+  enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service
 else
   warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
 fi
@@ -905,8 +933,7 @@ step "Local LLM: ollama + ROCm backend (+ suggested model pulls)"
 # the ROCm ggml backend (hipblas + rocm lib only — same binary, same unit).
 pacman -S --needed --noconfirm ollama-rocm \
   || warn "ollama-rocm not installed — GPU inference unavailable (CPU fallback still works)"
-systemctl enable --now ollama.service \
-  || warn "ollama.service not enabled — run: sudo systemctl enable --now ollama.service"
+enable_system_unit ollama.service
 # Model pulls are multi-GB and machine-dependent: recommend the set pinned in
 # the repo-tracked pi config instead of pulling. Keeps pi/opencode defaults
 # flowing from GitHub — no second list to maintain.
