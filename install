@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
 os="$(uname -s)"
 
@@ -9,7 +9,7 @@ os="$(uname -s)"
 # standard $CI variable (set by GitHub Actions and most other CI systems);
 # set DOTFILES_CI=1 to force it elsewhere (e.g. a fast local relink).
 is_ci() {
-  [ -n "$CI" ] || [ -n "$DOTFILES_CI" ]
+  [ -n "${CI:-}" ] || [ -n "${DOTFILES_CI:-}" ]
 }
 
 # Omarchy (Arch + Hyprland) manages its own terminal, tmux, and mise configs
@@ -23,8 +23,8 @@ is_omarchy() {
 check_uncommitted_changes() {
   if command -v git > /dev/null 2>&1 && [ -d "$dir/.git" ]; then
     if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
-      echo -e "[!] Warning: dot-files repo has uncommitted changes."
-      echo -e "    You may want to commit or stash before running install."
+      printf '[!] Warning: dot-files repo has uncommitted changes.\n'
+      printf '    You may want to commit or stash before running install.\n'
       if is_ci; then
         # No stdin to answer a prompt with; read's EOF would kill the script
         # under set -e. CI freshness is covered by the workflow's own checks.
@@ -32,7 +32,7 @@ check_uncommitted_changes() {
       fi
       read -r -p "    Continue anyway? [y/N] " answer
       if [ "$answer" != "y" ] && [ "$answer" != "Y" ]; then
-        echo -e "[!] Aborting."
+        printf '[!] Aborting.\n'
         exit 1
       fi
     fi
@@ -42,25 +42,25 @@ check_uncommitted_changes() {
 # OS decides the package manager: Homebrew, FreeBSD pkg, apt, or pacman.
 install_system_packages() {
   if is_ci; then
-    echo -e "[+] CI detected, skipping system package installation."
+    printf '[+] CI detected, skipping system package installation.\n'
     return
   fi
 
   if [ "$os" = "Darwin" ]; then
     if ! command -v brew > /dev/null 2>&1; then
-      echo -e "[+] Homebrew not found. Installing..."
+      printf '[+] Homebrew not found. Installing...\n'
       /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
       eval "$(/opt/homebrew/bin/brew shellenv)"
     fi
     if [ -f "$dir/Brewfile" ]; then
-      echo -e "[+] Installing Homebrew packages from Brewfile."
+      printf '[+] Installing Homebrew packages from Brewfile.\n'
       # Homebrew refuses to load formulas from taps it doesn't trust
       # ("Refusing to load formula ... from untrusted tap"), so trust every
       # tap declared in the Brewfile before bundling. Trusting an already
       # trusted tap is a no-op, so this stays idempotent.
       local tap
       while IFS= read -r tap; do
-        echo -e "\t[>] Trusting tap $tap"
+        printf '\t[>] Trusting tap %s\n' "$tap"
         brew trust "$tap"
       done < <(grep -E '^tap "' "$dir/Brewfile" | sed -E 's/^tap "([^"]+)".*/\1/')
       # No --no-lock: Homebrew dropped Brewfile.lock.json and now rejects the flag
@@ -70,7 +70,7 @@ install_system_packages() {
     install_freebsd_packages
   elif command -v apt-get > /dev/null 2>&1; then
     if [ -f "$dir/packages/apt.txt" ]; then
-      echo -e "[+] Installing apt packages from packages/apt.txt."
+      printf '[+] Installing apt packages from packages/apt.txt.\n'
       install_apt_packages "$dir/packages/apt.txt"
     fi
   elif command -v pacman > /dev/null 2>&1; then
@@ -83,10 +83,10 @@ install_system_packages() {
         <(pacman -Qq | sort) \
         <(grep -v '^#' "$dir/packages/pacman.txt" | grep -v '^$' | sort))
       if [ -n "$missing" ]; then
-        echo -e "[+] Installing pacman packages from packages/pacman.txt."
+        printf '[+] Installing pacman packages from packages/pacman.txt.\n'
         printf '%s\n' "$missing" | sudo pacman -S --needed --noconfirm -
       else
-        echo -e "[+] pacman packages already installed — nothing to do."
+        printf '[+] pacman packages already installed — nothing to do.\n'
       fi
     fi
   fi
@@ -163,7 +163,7 @@ backup_path() {
 # Soft-link all dotfiles/bin into $HOME. (.vim is handled separately below —
 # it has runtime dirs (pack/, tmp/, undo/) that shouldn't live in the repo.)
 link_dotfiles() {
-  echo -e "[+] Creating soft-links to dot-files."
+  printf '[+] Creating soft-links to dot-files.\n'
 
   local dotfile basename target
   # Top-level dotfiles only. The case filter replaces the old find|grep -v
@@ -213,13 +213,13 @@ link_config_dir() {
     if [ -e "$HOME/.config/$name" ] && [ ! -L "$HOME/.config/$name" ]; then
       backup_path "$HOME/.config/$name" "$HOME/.config/$name-backup"
     fi
-    echo -e "\t[>] Linking $name config"
+    printf '\t[>] Linking %s config\n' "$name"
     ln -sfn "$dir/.config/$name" "$HOME/.config/$name"
   fi
 }
 
 link_config_dirs() {
-  echo -e "[+] Setting up .config directories."
+  printf '[+] Setting up .config directories.\n'
   mkdir -p ~/.config
 
   link_config_dir fish
@@ -244,7 +244,7 @@ link_config_dirs() {
   fi
   if is_omarchy; then
     # Omarchy ships and updates its own nvim (LazyVim) config; leave it alone.
-    echo -e "\t[>] Omarchy detected, leaving its nvim config alone"
+    printf '\t[>] Omarchy detected, leaving its nvim config alone\n'
   else
     link_config_dir nvim
   fi
@@ -256,14 +256,14 @@ link_config_dirs() {
     if is_omarchy; then
       # Omarchy's ghostty config pulls in the active theme and is edited in
       # place by `omarchy font set` / text-size. Replacing it breaks theming.
-      echo -e "\t[>] Omarchy detected, leaving its ghostty config alone"
+      printf '\t[>] Omarchy detected, leaving its ghostty config alone\n'
     elif [ "$os" = "Darwin" ]; then
       local ghostty_dir="$HOME/Library/Application Support/com.mitchellh.ghostty"
       mkdir -p "$ghostty_dir"
       if [ -e "$ghostty_dir/config" ] && [ ! -L "$ghostty_dir/config" ]; then
         backup_path "$ghostty_dir/config" "$ghostty_dir/config.backup"
       fi
-      echo -e "\t[>] Linking ghostty config (macOS)"
+      printf '\t[>] Linking ghostty config (macOS)\n'
       ln -sf "$dir/.config/ghostty/config" "$ghostty_dir/config"
     else
       link_config_dir ghostty
@@ -286,7 +286,7 @@ link_mise_config() {
     rm "$mise_dir"
   fi
   mkdir -p "$mise_dir/conf.d"
-  echo -e "\t[>] Linking mise config (conf.d/dot-files.toml)"
+  printf '\t[>] Linking mise config (conf.d/dot-files.toml)\n'
   ln -sfn "$dir/.config/mise/config.toml" "$mise_dir/conf.d/dot-files.toml"
 }
 
@@ -309,7 +309,7 @@ setup_omarchy_tmux() {
   if [ -e "$cfg" ] || [ -L "$cfg" ]; then
     backup_path "$cfg" "$cfg.omarchy-default"
   fi
-  echo -e "\t[>] Pointing Omarchy's tmux config at ~/.tmux.conf"
+  printf "\\t[>] Pointing Omarchy's tmux config at ~/.tmux.conf\\n"
   printf '# Managed by dot-files/install: Omarchy tools source this file.\n%s\n' "$stub" > "$cfg"
 }
 
@@ -317,14 +317,14 @@ setup_vim_packages() {
   mkdir -p ~/.vim/tmp ~/.vim/undo
 
   if [ ! -d ~/.vim/pack/bundle/start ]; then
-    echo -e "[+] Adding vim packages."
+    printf '[+] Adding vim packages.\n'
     mkdir -p ~/.vim/pack/bundle/start
     git clone https://github.com/AlessandroYorba/Sierra ~/.vim/pack/bundle/start/Sierra &> /dev/null
     git clone https://github.com/itchyny/lightline.vim ~/.vim/pack/bundle/start/lightline.vim &> /dev/null
     git clone https://github.com/ervandew/supertab.git ~/.vim/pack/bundle/start/supertab &> /dev/null
     git clone https://github.com/airblade/vim-gitgutter ~/.vim/pack/bundle/start/vim-gitgutter &> /dev/null
   else
-    echo -e "[+] Updating vim packages."
+    printf '[+] Updating vim packages.\n'
     local package
     for package in ~/.vim/pack/bundle/start/*/; do
       git -C "$package" pull &> /dev/null
@@ -346,11 +346,11 @@ install_fonts() {
   mkdir -p "$font_dir"
 
   if ls "$font_dir"/GohuFont*NerdFontMono* > /dev/null 2>&1; then
-    echo -e "[+] GohuFont Nerd Font already installed."
+    printf '[+] GohuFont Nerd Font already installed.\n'
     return
   fi
 
-  echo -e "[+] Installing GohuFont Nerd Font..."
+  printf '[+] Installing GohuFont Nerd Font...\n'
   local tmpdir extracted=0
   tmpdir=$(mktemp -d) || return 1
   if curl -fsSL "$gohu_url" -o "$tmpdir/Gohu.tar.xz"; then
@@ -367,9 +367,9 @@ install_fonts() {
   if [ "$extracted" -eq 1 ]; then
     cp "$tmpdir"/GohuFont*NerdFontMono*.ttf "$font_dir"/ 2>/dev/null || true
     command -v fc-cache > /dev/null 2>&1 && fc-cache -f "$font_dir"
-    echo -e "\t[>] GohuFont Nerd Font installed to $font_dir"
+    printf '\t[>] GohuFont Nerd Font installed to %s\n' "$font_dir"
   else
-    echo -e "\t[!] Could not download GohuFont. Install manually from https://font.gohu.org/"
+    printf '\t[!] Could not download GohuFont. Install manually from https://font.gohu.org/\n'
   fi
   rm -rf "$tmpdir"
 }
@@ -418,7 +418,7 @@ setup_fish_shell() {
     elif command -v pacman > /dev/null 2>&1; then
       sudo pacman -S --needed --noconfirm fish
     else
-      echo -e "[!] Could not install fish. Install it manually and re-run."
+      printf '[!] Could not install fish. Install it manually and re-run.\n'
     fi
   fi
 
@@ -468,19 +468,19 @@ install_mise_runtimes() {
     if [ -x "$HOME/.local/bin/mise" ]; then
       export PATH="$HOME/.local/bin:$PATH"
     else
-      echo -e "[+] mise not found. Installing..."
+      printf '[+] mise not found. Installing...\n'
       curl -fsSL https://mise.run | sh
       export PATH="$HOME/.local/bin:$PATH"
     fi
   fi
 
   if is_ci; then
-    echo -e "[+] CI detected, skipping mise language runtime installation."
+    printf '[+] CI detected, skipping mise language runtime installation.\n'
     return
   fi
 
   if command -v mise > /dev/null 2>&1; then
-    echo -e "[+] Installing language runtimes via mise (merged global and project configs)."
+    printf '[+] Installing language runtimes via mise (merged global and project configs).\n'
     mise install
   fi
 }
@@ -492,7 +492,7 @@ setup_launchd_gui_env() {
   if [ "$os" = "Darwin" ]; then
     echo "[+] Setting launchd GUI environment (PATH, EDITOR, locales)…"
     bash "$(cd "$(dirname "$0")" && pwd)/macos/gui-env.sh"
-    echo -e "    Relaunch GUI apps (incl. Hermes Desktop) to pick it up."
+    printf '    Relaunch GUI apps (incl. Hermes Desktop) to pick it up.\n'
   fi
 }
 
@@ -509,13 +509,13 @@ link_agent_configs() {
     # by link_dotfiles before this runs — ln -sfn would replace the tracked
     # file with a dangling symlink to itself and dirty the repo.
     if [ "$dst" -ef "$src" ]; then
-      echo -e "\t[>] $link already in place (via directory link)"
+      printf '\t[>] %s already in place (via directory link)\n' "$link"
       continue
     fi
     if [ -e "$dst" ] && [ ! -L "$dst" ]; then
       backup_path "$dst" "$dst-backup"
     fi
-    echo -e "\t[>] Linking $link"
+    printf '\t[>] Linking %s\n' "$link"
     ln -sfn "$src" "$dst"
   done
 }
@@ -541,7 +541,7 @@ install_bun_globals() {
     pkg="$(echo "$pkg" | tr -d '[:space:]')"
     [ -n "$pkg" ] || continue
     if bun pm ls -g 2> /dev/null | grep -qF "$pkg"; then
-      echo -e "\t[>] $pkg already installed"
+      printf '\t[>] %s already installed\n' "$pkg"
     else
       bun add -g "$pkg"
     fi
@@ -553,7 +553,7 @@ if [ "$os" = "FreeBSD" ]; then
   export PATH="/usr/local/bin:/usr/local/sbin:$PATH"
 fi
 check_uncommitted_changes
-echo -e "Installing dot-files:"
+printf 'Installing dot-files:\n'
 install_system_packages
 link_dotfiles
 link_config_dirs
@@ -565,4 +565,4 @@ setup_fish_shell
 install_mise_runtimes
 setup_launchd_gui_env
 install_bun_globals
-echo -e "[!] Restart terminal session for changes to take effect."
+printf '[!] Restart terminal session for changes to take effect.\n'
