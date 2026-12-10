@@ -9,8 +9,9 @@
 #                 wakes straight back to the sign-in view. The session stays
 #                 locked the whole time.
 #   start         swayidle 300s: RANDOM screensaver fish on the unlocked
-#                 desktop (registry below); first input still locks
-#                 (idle-resume). This is where the fish live.
+#                 desktop (registry below). Input dismisses it (fish-wrapper
+#                 reader) — locking is only the 600s idle chain's job. This
+#                 is where the fish live.
 #   manual        keybinding start: fish NOW, bypassing idle-gate (deliberate
 #                 keypress); input just dismisses it (never locks); the 600s
 #                 chain still locks after 10 idle minutes (keepawake-gated)
@@ -50,9 +51,11 @@
 #     not-yet-collected unit makes systemd-run refuse the name).
 #
 # Fish contract: the wrapper traps SIGINT (Ctrl+C can never be an unlock
-# bypass); 'q' exits 0 = deliberate dismissal -> stop; any other exit ->
-# idle-resume brings the sign-in view back. State invariant: FLAG exists <=>
-# fish was seen RUNNING (content = the screensaver's registry name).
+# bypass). ANY input (key or mouse motion — the wrapper enables mouse
+# reporting and races the saver for the pty) dismisses the fish without
+# locking; a crashed saver (non-zero) brings the lock — never a free unlock.
+# State invariant: FLAG exists <=> fish was seen RUNNING (content = the
+# screensaver's registry name).
 set -u
 
 BASE="$HOME/.config/sway/scripts"
@@ -89,11 +92,9 @@ pick_screensaver() {
 
 launch() {  # $1 = "name|command"
     local name=${1%%|*} cmd=${1#*|}
-    # foot execs the client at its default 24x80 pty and only then resizes to
-    # the fullscreen grid (live-measured: 24x80 -> 83x349 within 250ms) —
-    # curses screensavers like cmatrix ignore SIGWINCH, so the command must
-    # not start until the size has settled (3 stable samples, ~0.3s, 5s cap).
-    swaymsg exec "foot --app-id=screensaver -F sh -c 'trap \"\" INT; i=0; n=0; while [ \"\$n\" -lt 3 ] && [ \"\$i\" -lt 50 ]; do i=\$((i+1)); a=\$(stty size); sleep 0.1; [ \"\$a\" = \"\$(stty size)\" ] && n=\$((n+1)) || n=0; done; $cmd; rc=\$?; if [ \$rc -eq 0 ]; then $BASE/screensaver stop; else $BASE/idle-resume; fi'"
+    # fish-wrapper wires dismissal (any key / mouse motion -> stop, no lock),
+    # the pty-size settle for curses savers, and the crash->lock path.
+    swaymsg exec "foot --app-id=screensaver -F $BASE/fish-wrapper '$cmd'"
     printf '%s\n' "$name" >"$FLAG"
 }
 
@@ -148,31 +149,34 @@ lock_now() {  # every real-lock path funnels here: guarded + env-proof
 
 case ${1:-} in
 start)
-    if running; then touch "$FLAG"; exit 0; fi   # re-fire on an existing fish:
-    "$BASE/idle-gate" || exit 0                  # do NOT re-arm a lock watcher
-    saver=$(pick_screensaver) || exit 0          # over a manual one (input there
-    launch "$saver"                              # must dismiss, not lock)
-    arm_watch
+    pgrep -x swaylock >/dev/null && exit 0   # locked — no fish under the lock
+    if running; then exit 0; fi
+    "$BASE/idle-gate" || exit 0              # fullscreen app or call in progress
+    saver=$(pick_screensaver) || exit 0      # nothing installed — no-op
+    launch "$saver"                          # fish-wrapper wires dismissal
     ;;
 manual)
     # Keybinding start: deliberate, so the idle-gate does not veto it (a
     # fullscreen game or live call does not matter — the user asked). It never
-    # auto-locks: any input dismisses the fish (dismiss watcher -> stop), and
-    # the machine locks only via the 600s idle chain (keepawake-gated). A
-    # crashed fish still locks (wrapper -> idle-resume, never a free unlock).
+    # auto-locks: the fish-wrapper dismisses on any input, and the machine
+    # locks only via the 600s idle chain (keepawake-gated). A crashed fish
+    # still locks (wrapper -> idle-resume, never a free unlock).
     pgrep -x swaylock >/dev/null && exit 0   # locked already — no fish under it
+    # the same keypress that dismissed a fish <2s ago must not restart one
+    if [ -f "$RUNTIME/screensaver.dismissed" ]; then
+        age=$(( $(date +%s) - $(cat "$RUNTIME/screensaver.dismissed") ))
+        [ "$age" -lt 2 ] && exit 0
+    fi
     if ! running; then
         saver=$(pick_screensaver) || exit 0
         launch "$saver"
     fi
     touch "$FLAG"
-    arm_watch "$BASE/screensaver stop"
     ;;
 toggle)
-    # mod+a is an on/off switch. Dismissal must not depend on the dismiss
-    # watcher alone: it only fires after 2s of TRUE idle, so an actively
-    # moving mouse or typing hand can never dismiss the fish — and only 'q'
-    # exits from inside. The key itself is the reliable off switch.
+    # mod+a is an on/off switch. The wrapper's input reader also dismisses on
+    # any key/mouse motion, but only while the fish terminal has focus — the
+    # key works from anywhere, so it stays the reliable off switch.
     if running; then
         "$BASE/screensaver" stop
     else
@@ -198,7 +202,11 @@ resume-watcher)
     systemctl --user stop "$WATCH_UNIT" 2>/dev/null  # one-shot
     ;;
 stop)
-    pkill -f "$PATTERN" || true   # exit 1 when nothing to kill — fine
+    if pkill -f "$PATTERN" 2>/dev/null; then
+        # remember WHEN a fish was dismissed: the input that dismissed it may
+        # be the mod+a press itself, and manual must not instantly restart one
+        printf '%s\n' "$(date +%s)" >"$RUNTIME/screensaver.dismissed" 2>/dev/null || true
+    fi
     stop_units
     rm -f "$FLAG"
     rmdir "$CLAIM" 2>/dev/null
