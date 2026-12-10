@@ -1,10 +1,25 @@
 #!/usr/bin/env python3
-"""Toggle the original window on all workspaces of its current output."""
+"""Toggle the original window on all workspaces of its current output.
+
+Pinning floats the window at its current frame, applies the floating
+border and sticks it to every workspace on its output. Unpinning (the
+same key again, or `sway-pin unpin`) puts the window back exactly how
+it looked before pinning: a tiled window returns to the grid with its
+tiled border, a window that was already floating keeps floating with
+its original border and frame. The pre-pin state is remembered per
+window id in $XDG_RUNTIME_DIR/sway-pin-state.json.
+"""
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+
+STATE_FILE = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+    "sway-pin-state.json",
+)
 
 
 def swaymsg(*args):
@@ -27,13 +42,69 @@ def focused_window(node, floating=False):
     return None
 
 
+def load_state():
+    try:
+        with open(STATE_FILE) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    tmp = STATE_FILE + ".tmp"
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, STATE_FILE)
+    except OSError:
+        pass  # remembering is a convenience; pinning works without it
+
+
+def border_command(window):
+    """Sway command restoring this window's own border, or None."""
+    style, width = window.get("border"), window.get("current_border_width")
+    if style == "none":
+        return "border none"
+    if style in ("normal", "pixel") and width is not None:
+        return f"border {style} {width}"
+    return None  # e.g. csd — nothing sane to restore
+
+
+def notify(msg):
+    try:
+        subprocess.Popen(["notify-send", "-a", "sway-pin", "Window pinning", msg],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def toggle(unpin=False, dry_run=False, border_width=None):
     focused = focused_window(swaymsg("-t", "get_tree"))
     if focused is None:
         raise RuntimeError("Focus a window first")
     window, floating = focused
+    state = load_state()
+    key = str(window["id"])
     if window["sticky"]:
+        # Unpin: put the window back how it looked before pinning.
         commands = ["sticky disable"]
+        saved = state.pop(key, None)
+        re_tiled = bool(saved and not saved.get("floating"))
+        if re_tiled:
+            commands.append("floating disable")
+        if saved and saved.get("border_cmd"):
+            commands.append(saved["border_cmd"])
+        if saved and not re_tiled and saved.get("rect", {}).get("width"):
+            # Floating restore: the pin may have resized the content to
+            # keep the outer frame when the border changed — undo that too.
+            rect = saved["rect"]
+            commands.extend([
+                f"resize set width {rect['width']} px height {rect['height']} px",
+                f"move absolute position {rect['x']} px {rect['y']} px",
+            ])
+        message = ("Unpinned — back in the tiling grid" if re_tiled else
+                   "Unpinned — floating again ($mod+Space tiles it)")
     elif unpin:
         return
     else:
@@ -56,12 +127,21 @@ def toggle(unpin=False, dry_run=False, border_width=None):
                 f"move absolute position {rect['x']} px {rect['y']} px",
             ])
         commands.append("sticky enable")
+        state[key] = {"floating": floating, "border_cmd": border_command(window),
+                      "rect": window["rect"]}
+        message = ("Pinned to every workspace on this monitor — "
+                   "press again to unpin")
 
-    command = f"[con_id={window['id']}] " + ", ".join(commands)
     if dry_run:
-        print(command)
-    else:
-        swaymsg(command)
+        print("\n".join(f"[con_id={window['id']}] {c}" for c in commands))
+        return
+    save_state(state)
+    # One swaymsg process per command: a comma-chained list after
+    # `floating enable` proved unreliable live (pip-toggle's run_each —
+    # sticky/border/resize after floating were silently skipped).
+    for command in commands:
+        swaymsg(f"[con_id={window['id']}] {command}")
+    notify(message)
 
 
 def main():

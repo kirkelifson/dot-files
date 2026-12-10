@@ -104,6 +104,8 @@ class PinTest(unittest.TestCase):
         unpinned = self.windows()[cid][1]
         self.assertFalse(unpinned["sticky"])
         self.assertEqual(unpinned["rect"], original["rect"])
+        self.assertEqual(unpinned["type"], "floating_con")
+        self.assertEqual(unpinned["current_border_width"], 2)
 
     def test_original_keeps_its_frame_across_workspaces(self):
         self.ipc("workspace 2")
@@ -133,7 +135,11 @@ class PinTest(unittest.TestCase):
         self.ipc(f"[con_id={cid}] focus")
         result = self.pin()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(self.windows()[cid][1]["sticky"])
+        restored = self.windows()[cid][1]
+        self.assertFalse(restored["sticky"])
+        # Unpin puts a pre-pin tiled window back in the grid, own border.
+        self.assertEqual(restored["type"], "con")
+        self.assertEqual(restored["current_border_width"], 2)
         self.ipc("workspace 2")
         self.assertEqual(self.windows()[cid][0], "1")
         self.assertEqual(set(self.windows()), set(before))

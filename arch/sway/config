@@ -99,7 +99,7 @@ exec wl-paste -p -n --watch wl-copy
 # foot server  — foot terminal: pre-forked server makes new windows instant
 exec foot --server
 # dim-inactive — dims non-focused windows to 85% opacity; restores on focus
-# (Picture-in-Picture overlays are exempt and stay opaque)
+# (Picture-in-Picture overlays and pinned windows are exempt and stay opaque)
 exec /usr/bin/python3 ~/.config/sway/scripts/dim-inactive
 # XDG autostart entries (portals etc.)
 exec dex -a
@@ -240,7 +240,9 @@ bindsym $mod+minus scratchpad show
 
 ######## Pin the original window ########
 # Float at its current frame and stick to every workspace on this output.
-# Press again to unpin without closing it. Mod+Space returns it to tiling.
+# Press again to unpin: restores how it looked before pinning (tiled again,
+# or its original float). Pinned windows stay opaque (dim-inactive exempts
+# them).
 bindsym $mod+Shift+p exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/sway-pin --border-width $float_border
 
 # Picture-in-Picture toggle: grid <-> sticky overlay (no focus needed — the
