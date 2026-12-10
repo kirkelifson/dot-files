@@ -4,6 +4,10 @@
 Focused windows always get opacity 1.0. Run as a daemon from the sway
 config's Autostart section.
 
+Picture-in-Picture overlays (Firefox/Chromium title their PiP window
+"Picture-in-Picture") are exempt: they stay at opacity 1.0 even unfocused,
+so the video stays readable while the main window has focus.
+
 Reads sway's event stream directly over the i3 IPC socket instead of piping
 `swaymsg -m subscribe` through stdout: at session start a burst of window
 events (browser tab restore, pre-forked foot) outran swaymsg's stdout pipe,
@@ -23,6 +27,9 @@ import sys
 import time
 
 DIM = "0.85"
+# Exempt from dimming (kept at opacity 1.0 even when unfocused): Firefox and
+# Chromium title their Picture-in-Picture overlay window "Picture-in-Picture".
+PIP_TITLE = "picture-in-picture"
 DEBOUNCE = 0.05  # seconds of quiet between an event burst and the dim pass
 
 MAGIC = b"i3-ipc"
@@ -91,6 +98,10 @@ def windows():
         stack.extend(children)
 
 
+def is_pip(w):
+    return PIP_TITLE in (w.get("name") or "").lower()
+
+
 def dim_all():
     wins = list(windows())
     focused = next((w for w in wins if w.get("focused")), None)
@@ -99,7 +110,7 @@ def dim_all():
     batch = []
     for w in wins:
         live_ids.add(w["id"])
-        level = "1" if w["id"] == focused_id else DIM
+        level = "1" if w["id"] == focused_id or is_pip(w) else DIM
         if levels.get(w["id"]) != level:
             batch.append(f"[con_id={w['id']}] opacity {level};")
             levels[w["id"]] = level

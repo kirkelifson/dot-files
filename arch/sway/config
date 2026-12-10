@@ -84,6 +84,7 @@ exec wl-paste -p -n --watch wl-copy
 # foot server  — foot terminal: pre-forked server makes new windows instant
 exec foot --server
 # dim-inactive — dims non-focused windows to 85% opacity; restores on focus
+# (Picture-in-Picture overlays are exempt and stay opaque)
 exec /usr/bin/python3 ~/.config/sway/scripts/dim-inactive
 # XDG autostart entries (portals etc.)
 exec dex -a
