@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""Input reader for the fish screensaver wrapper. Exits 0 on REAL user input —
+any key, click or pointer motion — and keeps eating terminal-query replies
+(foot answers ncurses' startup queries on the input stream; those bytes must
+not dismiss the fish).
+
+Opens /dev/tty directly: POSIX hands an async command's stdin /dev/null, which
+made inherited-stdin readers hit instant EOF and self-dismiss (that bug made
+every fish dismiss itself right after starting).
+
+Also enables any-motion mouse reporting (?1003h) and raw mode, so pointer
+movement reaches this reader as bytes.
+"""
+import os
+import sys
+import termios
+
+tty = os.open("/dev/tty", os.O_RDWR)
+os.write(tty, b"\x1b[?1003h")  # any-motion mouse reporting -> motion bytes flow
+
+# raw: bytes unbuffered, no echo, no signals (Ctrl+C arrives as a byte and
+# dismisses like any other input)
+attrs = termios.tcgetattr(tty)
+attrs[0] &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP |
+              termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON)
+attrs[1] &= ~termios.OPOST
+attrs[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON |
+              termios.ISIG | termios.IEXTEN)
+attrs[6][termios.VMIN] = 1
+attrs[6][termios.VTIME] = 0
+termios.tcsetattr(tty, termios.TCSANOW, attrs)
+
+# CSI finals that are terminal REPLIES, never user input:
+#   c = device attributes, R = cursor position, u = kitty keyboard flags
+REPLY_FINALS = b"cRu"
+
+buf = b""
+while True:
+    d = os.read(tty, 4096)
+    if not d:
+        sys.exit(1)  # pty closed — not user input
+    buf += d
+    while buf:
+        b0 = buf[0:1]
+        if b0 != b"\x1b":
+            sys.exit(0)  # plain key byte
+        b1 = buf[1:2]
+        if b1 == b"[":
+            i = 2
+            while i < len(buf) and not (0x40 <= buf[i] <= 0x7E):
+                i += 1
+            if i >= len(buf):
+                break  # incomplete CSI — wait for the rest
+            final = buf[i:i + 1]
+            buf = buf[i + 1:]
+            if final not in REPLY_FINALS:
+                sys.exit(0)  # arrows, mouse, F-keys... = real input
+        elif b1 in (b"]", b"P"):  # OSC / DCS reply — swallow to BEL or ST
+            j, k = buf.find(b"\x07"), buf.find(b"\x1b\\")
+            ends = [x for x in (j, k) if x != -1]
+            if not ends:
+                break  # incomplete — wait
+            e = min(ends)
+            buf = buf[e + (2 if buf[e:e + 2] == b"\x1b\\" else 1):]
+        else:
+            sys.exit(0)  # lone ESC = ESC key

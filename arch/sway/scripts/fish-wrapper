@@ -6,13 +6,13 @@
 # Dismissal contract (user, 2026-12-10): the fish is ALWAYS dismissible with
 # mouse movement or keyboard input, and it never auto-locks. swayidle can't
 # do this — its resume fires only after an idle period, so an actively moving
-# mouse resets it forever. Instead a reader races the saver for the pty:
-#   - mouse motion: the wrapper enables any-motion reporting (?1003h), foot
-#     then streams pointer moves into the pty, and the FIRST byte dismisses.
-#   - keyboard: every key reaches the pty; first byte dismisses. (If a 'q'
-#     slips through to the saver instead, the saver exits 0 = same dismissal.)
-# Either way `screensaver stop` tears the fish down WITHOUT the lock. A
-# crashed saver (non-zero exit) still brings the lock — never a free unlock.
+# mouse resets it forever. Instead fish-input-reader (python) takes the pty
+# as the SOLE input reader: it enables any-motion mouse reporting (?1003h),
+# eats foot's answers to the saver's terminal queries, and exits on the first
+# real input byte — the wrapper then tears the fish down WITHOUT the lock.
+# The saver runs with stdin /dev/null (async sh would do that anyway), so the
+# reader never competes for bytes. A crashed saver (non-zero exit) still
+# brings the lock — never a free unlock.
 #
 # The settle loop first: foot execs the client at its default 24x80 pty and
 # only then resizes to the fullscreen grid (measured 24x80 -> 83x349 within
@@ -28,11 +28,10 @@ done
 
 "$@" </dev/null &
 cpid=$!
-(
-    printf '\033[?1003h'   # any-motion mouse reporting -> motion bytes flow
-    stty raw -echo 2>/dev/null
-    dd bs=16 count=1 >/dev/null 2>&1   # first input byte, any kind
-) & rpid=$!
+# </dev/tty: async commands get stdin from /dev/null (POSIX), which made the
+# reader EOF instantly and self-dismiss every fish — the reader must open the
+# fish's real pty itself (it does, via /dev/tty).
+python3 "$BASE/fish-input-reader" </dev/tty & rpid=$!
 
 # whichever ends first decides: reader = input happened -> dismiss;
 # saver = it exited itself ('q' -> 0 -> dismiss; crash -> lock)

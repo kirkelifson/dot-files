@@ -51,11 +51,10 @@
 #     not-yet-collected unit makes systemd-run refuse the name).
 #
 # Fish contract: the wrapper traps SIGINT (Ctrl+C can never be an unlock
-# bypass). ANY input (key or mouse motion — the wrapper enables mouse
-# reporting and races the saver for the pty) dismisses the fish without
-# locking; a crashed saver (non-zero) brings the lock — never a free unlock.
-# State invariant: FLAG exists <=> fish was seen RUNNING (content = the
-# screensaver's registry name).
+# bypass). ANY input (key or mouse motion — fish-input-reader takes the pty)
+# dismisses the fish without locking; a crashed saver (non-zero) brings the
+# lock — never a free unlock. State invariant: FLAG exists <=> fish was seen
+# RUNNING (content = the screensaver's registry name).
 set -u
 
 BASE="$HOME/.config/sway/scripts"
