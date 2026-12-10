@@ -85,7 +85,11 @@ pick_screensaver() {
 
 launch() {  # $1 = "name|command"
     local name=${1%%|*} cmd=${1#*|}
-    swaymsg exec "foot --app-id=screensaver -F sh -c 'trap \"\" INT; $cmd; rc=\$?; if [ \$rc -eq 0 ]; then $BASE/screensaver stop; else $BASE/idle-resume; fi'"
+    # foot execs the client at its default 24x80 pty and only then resizes to
+    # the fullscreen grid (live-measured: 24x80 -> 83x349 within 250ms) —
+    # curses screensavers like cmatrix ignore SIGWINCH, so the command must
+    # not start until the size has settled (3 stable samples, ~0.3s, 5s cap).
+    swaymsg exec "foot --app-id=screensaver -F sh -c 'trap \"\" INT; i=0; n=0; while [ \"\$n\" -lt 3 ] && [ \"\$i\" -lt 50 ]; do i=\$((i+1)); a=\$(stty size); sleep 0.1; [ \"\$a\" = \"\$(stty size)\" ] && n=\$((n+1)) || n=0; done; $cmd; rc=\$?; if [ \$rc -eq 0 ]; then $BASE/screensaver stop; else $BASE/idle-resume; fi'"
     printf '%s\n' "$name" >"$FLAG"
 }
 
