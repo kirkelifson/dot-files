@@ -93,10 +93,9 @@ disconnect)
     if quiet_enabled; then
         silence_audio
     fi
-    # Lock on disconnect — the Mod+Shift+L path: no-op when swaylock is
-    # already up, and start-force no-ops when the screensaver fish is up.
-    pgrep -x swaylock >/dev/null 2>&1 \
-        || "$HOME/.config/sway/scripts/screensaver" start-force >/dev/null 2>&1
+    # Lock on disconnect — the Mod+Shift+L path: start-force shows the
+    # swaylock sign-in view immediately (guards swaylock internally).
+    "$HOME/.config/sway/scripts/screensaver" start-force >/dev/null 2>&1
     ;;
 esac
 exit 0

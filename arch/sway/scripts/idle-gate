@@ -40,9 +40,31 @@ else
     exit 1   # something is fullscreen
 fi
 
-# 2) mic capture check: any PulseAudio/PipeWire stream recording from a source
-if pactl list source-outputs 2>/dev/null | grep -q '^Source Output #'; then
-    exit 1
-fi
+# 2) mic capture check: a stream recording from a REAL source (hardware mic —
+#    voice/video calls). Captures from a *.monitor source (cava and other
+#    visualizers reading the OUTPUT) are not a call and must not inhibit.
+/usr/bin/python3 - <<'PY'
+import re, subprocess, sys
 
-exit 0
+try:
+    def captures(flag):
+        out = subprocess.run(["pactl", "list", flag],
+                             capture_output=True, text=True).stdout
+        found, cur = [], None
+        for line in out.splitlines():
+            m = re.match(r"(?:Source|Source Output) #(\d+)", line)
+            if m:
+                cur = m.group(1)
+            m = re.match(r"\s+(?:Name|Source): (.+)$", line)
+            if m and cur is not None:
+                found.append((cur, m.group(1).strip()))
+        return found
+
+    monitors = {i for i, name in captures("sources") if name.endswith(".monitor")}
+    for _, src in captures("source-outputs"):
+        if src not in monitors:
+            sys.exit(1)  # a real (non-monitor) source is being recorded
+except Exception:
+    sys.exit(0)          # pactl missing/unreadable — fail open, as before
+sys.exit(0)
+PY

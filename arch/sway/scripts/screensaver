@@ -1,116 +1,179 @@
 #!/usr/bin/env bash
-# Fullscreen ASCII aquarium screensaver — eye candy + burn-in prevention.
+# Screensaver + session lock control point for the idle chain.
 #
-# Modes:
-#   start        auto (swayidle 300s): skipped when idle-gate inhibits
-#                (fullscreen app or live call)
-#   start-force  manual (Mod+Shift+L): ALWAYS starts — the fish REPLACES the
-#                lock view. Session is technically unlocked while it shows;
-#                the real lock lands on first input (idle-resume) and the
-#                600s auto-lock is the safety net. Press 'q' in the fish to
-#                dismiss it without locking (exit code 0); a crash exits
-#                non-zero and locks instead — never a free unlock. Ctrl+C is
-#                IGNORED (the wrapper traps SIGINT, so the fish inherits the
-#                ignore): killing the fish via Ctrl+C left FLAG set on an
-#                unlocked desktop, and the surprise lock outliving its
-#                swaylock strands the session on sway's solid-red lock fill.
-#   stop         kill fish + clear state
-#   lock         guarded auto-lock (600s swayidle timeout): never stacks a
-#                second lock client on one that is already running
-#   should-lock  exit 0 when the 600s lock / 900s dpms timeouts may run:
-#                fish active (user locked manually = intent) or gate clear.
-#                CRITICAL: without the flag check, idle-gate would see the
-#                fullscreen fish as "a game" and never let the safety-net
-#                lock fire.
+# Lock flow (redesigned 2026-12-10 after two live stranded-screen incidents):
+#   start-force   Mod+Shift+L / launcher "Lock session" / Sunshine disconnect:
+#                 the swaylock SIGN-IN VIEW appears IMMEDIATELY and a follower
+#                 unit is armed. After 5 minutes of no input (user hasn't
+#                 unlocked), `blank` turns the screen OFF (DPMS) — the locked
+#                 phase's screensaver; any input wakes straight back to the
+#                 sign-in view. The session stays locked the whole time.
+#   start         swayidle 300s: RANDOM screensaver fish on the unlocked
+#                 desktop (registry below); first input still locks
+#                 (idle-resume). This is where the fish live.
+#   lock          swayidle 600s auto-lock + idle-resume: guarded real lock,
+#                 also arms the follower (screen off after 5 min locked-idle).
+#   blank         follower fired: DPMS off while swaylock still holds the
+#                 lock; arms the watcher so input wakes the sign-in view.
+#   stop          kill fish + stop watcher/follower units (fish 'q' path).
 #
-# State invariant: FLAG exists  <=>  fish was seen RUNNING.
-# start-force waits synchronously for foot before touching FLAG, so idle-resume
-# can trust it (async launch + immediate input was the "sometimes doesn't lock"
-# bug). idle-resume claims an atomic mkdir lockfile before spawning swaylock so
-# double resume sources (main swayidle + watcher) can't double-spawn.
+# Hard constraint (live-proven twice on 2026-12-10): a foot fish can NEVER
+# take over the screen while the session is locked. A toplevel renders below
+# swaylock's layer-shell overlay, and killing swaylock does NOT unlock —
+# wlr-session-lock keeps the session locked behind sway's solid red fill
+# (that red screen IS a dead lock manager). The only unlock is PAM. So the
+# locked phase gets DPMS off, and the randomized fish belong to the UNLOCKED
+# idle path, where the mechanics are: FLAG <=> fish running, every fish spawn
+# arms the input watcher, idle-resume re-locks on first input, the 600s
+# auto-lock is the safety net.
+#
+# Reliability rules (live failure modes, 2026-12-10):
+#   - watcher/follower are systemd-run --user transient units: their own
+#     cgroup (the launcher foot's scope teardown killed the old nohup'd
+#     watcher) and the manager env (a nohup'd child died with "Unable to
+#     connect to the compositor" — no WAYLAND_DISPLAY in the caller env).
+#   - swaylock must run FOREGROUND as the unit's MainPID: `-f` daemonizes,
+#     the unit deactivates and systemd KILLS the forked swaylock (red screen,
+#     no password prompt).
+#   - lock_now resets a stale screensaver-lock unit before systemd-run (a
+#     not-yet-collected unit makes systemd-run refuse the name).
+#
+# Fish contract: the wrapper traps SIGINT (Ctrl+C can never be an unlock
+# bypass); 'q' exits 0 = deliberate dismissal -> stop; any other exit ->
+# idle-resume brings the sign-in view back. State invariant: FLAG exists <=>
+# fish was seen RUNNING (content = the screensaver's registry name).
 set -u
 
 BASE="$HOME/.config/sway/scripts"
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 FLAG="$RUNTIME/screensaver.active"
-WATCH_PID="$RUNTIME/screensaver-watch.pid"
 CLAIM="$RUNTIME/screensaver.locking"
+WATCH_UNIT="screensaver-watch"
+FOLLOW_UNIT="screensaver-follower"
 # foot window is tagged --app-id=screensaver so pkill can't hit anything else
 # (swayidle's own cmdline mentions "screensaver" too — the app-id= prefix avoids it)
 PATTERN='app-id=screensaver'
 
+# Registry: name|command. The command must quit on 'q' with exit 0 (the
+# wrapper turns any other exit into the lock). Only INSTALLED entries are
+# candidates, so machines without the AUR extras degrade gracefully.
+SCREENSAVERS=(
+    "aquarium|asciiquarium"
+    "matrix|cmatrix"
+    "bonsai|cbonsai -i"
+    "pipes|pipes.sh"
+)
+
 running() { [[ -n $(pgrep -f "$PATTERN") ]]; }
 
-launch() {
-    # foot -F = fullscreen on the focused output. The wrapper decides by
-    # asciiquarium's exit code (verified live): 'q' exits 0 = intentional
-    # dismissal -> clean up so the next input does NOT lock. ANY other exit
-    # (a crash) -> idle-resume brings up the REAL lock. Dismissing by Ctrl+C
-    # was the unlock bypass, so the wrapper traps SIGINT: sh ignores it and
-    # the ignore is inherited by asciiquarium, making Ctrl+C a complete no-op.
-    swaymsg exec "foot --app-id=screensaver -F sh -c 'trap \"\" INT; /usr/bin/asciiquarium; rc=\$?; if [ \$rc -eq 0 ]; then $BASE/screensaver stop; else $BASE/idle-resume; fi'"
+pick_screensaver() {
+    local avail=() e cmd
+    for e in "${SCREENSAVERS[@]}"; do
+        cmd=${e#*|}; cmd=${cmd%% *}
+        command -v "$cmd" >/dev/null 2>&1 && avail+=("$e")
+    done
+    ((${#avail[@]})) || return 1
+    echo "${avail[RANDOM % ${#avail[@]}]}"
 }
 
-kill_watcher() {
-    [[ -f $WATCH_PID ]] && kill "$(cat "$WATCH_PID")" 2>/dev/null
-    rm -f "$WATCH_PID"
+launch() {  # $1 = "name|command"
+    local name=${1%%|*} cmd=${1#*|}
+    swaymsg exec "foot --app-id=screensaver -F sh -c 'trap \"\" INT; $cmd; rc=\$?; if [ \$rc -eq 0 ]; then $BASE/screensaver stop; else $BASE/idle-resume; fi'"
+    printf '%s\n' "$name" >"$FLAG"
 }
 
-arm_watcher() {
-    # One-shot swayidle: arms after 2s idle, fires idle-resume on the next
-    # input, then removes itself. Guarantees the real lock lands even if the
-    # main swayidle's resume hadn't armed for this idle cycle.
-    kill_watcher
-    nohup sh -c "swayidle -w timeout 2 true resume '$BASE/screensaver resume-watcher' >/dev/null 2>&1 & echo \$! > '$WATCH_PID'" \
-        >/dev/null 2>&1 &
+arm_watch() {  # input -> idle-resume -> sign-in view; survives the caller
+    systemctl --user stop "$WATCH_UNIT" 2>/dev/null
+    systemd-run --user --collect --unit="$WATCH_UNIT" \
+        --property=Restart=on-failure \
+        swayidle -w timeout 2 true resume "$BASE/screensaver resume-watcher" \
+        >/dev/null 2>&1
+}
+
+arm_follower() {  # 5 min locked-idle -> blank: screen off, sign-in on wake.
+                  # 5 min, not 60s: the lock screen is themed and worth seeing
+                  # (user feedback after the first themed lock); still blanks
+                  # well before the main chain's 900s DPMS.
+    systemctl --user stop "$FOLLOW_UNIT" 2>/dev/null
+    systemd-run --user --collect --unit="$FOLLOW_UNIT" \
+        swayidle -w timeout 300 "$BASE/screensaver blank" >/dev/null 2>&1
+}
+
+stop_units() {
+    systemctl --user stop "$WATCH_UNIT" "$FOLLOW_UNIT" 2>/dev/null
+}
+
+lock_now() {  # every real-lock path funnels here: guarded + env-proof
+    arm_follower
+    pgrep -x swaylock >/dev/null && return 0
+    # via the user manager: the lock comes up even when the caller's env
+    # lost WAYLAND_DISPLAY (the exact failure that once stranded the session).
+    # NO -f here: -f daemonizes, the unit's MainPID exits, and systemd
+    # deactivates the unit KILLING the forked swaylock — sway's red locked
+    # fill with no password prompt (live-found 2026-12-10). Foreground swaylock
+    # stays the unit's MainPID for as long as the session is locked.
+    # A stale (not yet collected) unit makes systemd-run refuse the name —
+    # clear it first; we only get here when no swaylock is alive, so stopping
+    # the unit cannot kill a live lock.
+    systemctl --user stop screensaver-lock 2>/dev/null
+    systemctl --user reset-failed screensaver-lock 2>/dev/null
+    if ! systemd-run --user --collect --unit=screensaver-lock \
+            swaylock >/dev/null 2>&1; then
+        swaylock -f 2>>"$RUNTIME/screensaver-lock.err"
+    fi
+    sleep 0.3
+    pgrep -x swaylock >/dev/null || notify-send -u critical "lock failed" \
+        "swaylock did not start — session is NOT locked (journalctl --user -u screensaver-lock)"
 }
 
 case ${1:-} in
 start)
-    if running; then touch "$FLAG"; exit 0; fi   # already up — just arm state
-    "$BASE/idle-gate" || exit 0                  # fullscreen app or call in progress
-    command -v asciiquarium >/dev/null || exit 0 # not installed yet — no-op
-    launch
-    touch "$FLAG"
+    if running; then touch "$FLAG"; arm_watch; exit 0; fi
+    "$BASE/idle-gate" || exit 0           # fullscreen app or call in progress
+    saver=$(pick_screensaver) || exit 0   # nothing installed — no-op
+    launch "$saver"
+    arm_watch
     ;;
 start-force)
-    # manual lock: deliberate keypress overrides the call/game gate
-    if ! running; then
-        if command -v asciiquarium >/dev/null; then
-            launch
-            # wait for foot to actually exist — FLAG must never lie
-            for _ in $(seq 1 20); do
-                running && break
-                sleep 0.1
-            done
-        fi
-        running || exec swaylock -f   # fish failed/missing — plain lock, always safe
-    fi
-    touch "$FLAG"
-    arm_watcher
+    # Deliberate lock: sign-in view FIRST; screen blanks via the 5 min follower.
+    lock_now
+    ;;
+blank)
+    # 5 min into a lock (manual or auto): screen off — the locked phase's
+    # screensaver. The session STAYS locked (see the hard constraint in the
+    # header: killing swaylock can never reveal a fish); any input wakes the
+    # sign-in view via the watcher + idle-resume's dpms on.
+    stop_units  # this follower fired; a re-lock arms a fresh one
+    pgrep -x swaylock >/dev/null || exit 0  # user unlocked meanwhile — no blanking
+    swaymsg 'output DP-1 dpms off'
+    arm_watch
     ;;
 resume-watcher)
     "$BASE/idle-resume"
-    kill_watcher   # one-shot: never leave a 2s-cycle resume trigger behind
+    systemctl --user stop "$WATCH_UNIT" 2>/dev/null  # one-shot
     ;;
 stop)
     pkill -f "$PATTERN" || true   # exit 1 when nothing to kill — fine
-    kill_watcher
+    stop_units
     rm -f "$FLAG"
     rmdir "$CLAIM" 2>/dev/null
     ;;
 lock)
-    # guarded auto-lock for the 600s swayidle timeout: never stack a second
-    # lock client on one that is already running (a failed acquire would exit
-    # silently via -f's daemonize)
-    pgrep -x swaylock >/dev/null || exec swaylock -f
+    lock_now
     ;;
 should-lock)
     [[ -f $FLAG ]] && exit 0
     exec "$BASE/idle-gate"
     ;;
+list)
+    echo "installed (randomizer pool):"
+    for e in "${SCREENSAVERS[@]}"; do
+        cmd=${e#*|}; cmd=${cmd%% *}
+        command -v "$cmd" >/dev/null 2>&1 && echo "  $e" || echo "  $e  (not installed)"
+    done
+    ;;
 *)
-    echo "usage: $0 start|start-force|stop|should-lock" >&2
+    echo "usage: $0 start|start-force|blank|resume-watcher|stop|lock|should-lock|list" >&2
     exit 2
     ;;
 esac

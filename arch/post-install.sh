@@ -518,8 +518,8 @@ enable_user_unit pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
   wireplumber.service p11-kit-server.socket
 # Global prep commands: wake the display when a Moonlight client connects;
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
-# is a no-op when the screensaver fish is already up; skipped entirely when
-# swaylock is already up). Runs with the session env from the user unit.
+# shows the swaylock sign-in view immediately and no-ops when swaylock is
+# already up). Runs with the session env from the user unit.
 # All logic lives in bin/arch/sunshine-prep (available via ~/bin/arch): Sunshine
 # execs prep commands WITHOUT a shell, so inline "cmd || true" breaks (the
 # operators reach the program as arguments), and ANY nonzero exit aborts

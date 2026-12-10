@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# swayidle global resume: runs on idle → active transitions.
-# If the aquarium was showing (manual "fish lock" or auto screensaver), the
+# swayidle global resume: runs on idle -> active transitions.
+# If the aquarium was showing (the unlocked-desktop auto screensaver), the
 # first input brings up the REAL lock screen immediately — before any keys
-# reach a window. Dismissing the fish with 'q' clears its flag, so the next
-# input does NOT lock.
+# reach a window. It also wakes the display after the locked phase's DPMS
+# blank (dpms on at the bottom runs on every resume). Dismissing the fish
+# with 'q' clears its flag, so the next input does NOT lock.
 #
-# Idempotent + race-safe: the main swayidle and the per-start watcher may both
-# call this concurrently; the atomic CLAIM dir ensures exactly one swaylock.
+# Idempotent + race-safe: the main swayidle and the per-start watcher may
+# both call this concurrently; the atomic CLAIM dir ensures exactly one lock.
+# The lock itself goes through `screensaver lock` (systemd-run'd swaylock),
+# so it comes up even when this script's caller has a stripped environment.
 set -u
 
 BASE="$HOME/.config/sway/scripts"
@@ -16,9 +19,7 @@ CLAIM="$RUNTIME/screensaver.locking"
 
 if [[ -f $FLAG ]] && mkdir "$CLAIM" 2>/dev/null; then
     rm -f "$FLAG"
-    # log swaylock's stderr: if it ever dies while the session is locked, sway
-    # shows its solid-red lock fill and the reason must come from here
-    pgrep -x swaylock >/dev/null || swaylock -f 2>>"$RUNTIME/screensaver-lock.err"   # never stack lock screens
+    "$BASE/screensaver" lock   # sign-in view + follower arm; guarded internally
     rmdir "$CLAIM" 2>/dev/null
 fi
 

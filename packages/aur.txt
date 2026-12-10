@@ -14,3 +14,8 @@ wallust
 # udev access rules for game controllers (DualSense hidraw/uinput — rumble,
 # adaptive triggers, and non-Steam apps reading the controller)
 game-devices-udev
+
+# Screensaver fish for the lock flow (arch/sway/scripts/screensaver registry —
+# both quit on 'q' with exit 0, the wrapper's lock-on-crash contract)
+cbonsai
+pipes.sh
