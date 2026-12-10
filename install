@@ -179,22 +179,15 @@ link_dotfiles() {
     if [ -e "$target" ] && [ ! -L "$target" ]; then
       backup_path "$target" "${target}-backup"
     fi
-    echo -e "\t[>] Linking $dotfile"
+    printf '\t[>] Linking %s\n' "$dotfile"
     ln -sfn "$dotfile" "$target"
   done
 
   # .vim: copy repo contents (syntax files) and ensure runtime dirs exist
   if [ -d "$dir/.vim" ]; then
-    echo -e "\t[>] Setting up ~/.vim"
+    printf '\t[>] Setting up ~/.vim\n'
     mkdir -p ~/.vim
     cp -r "$dir/.vim/syntax" ~/.vim/ 2>/dev/null || true
-  fi
-
-  # Sublime Text
-  if [ -d "/Applications/Sublime Text.app" ]; then
-    if [ ! -f "$dir/bin/subl" ]; then
-      ln -s "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl" "$dir/bin/subl"
-    fi
   fi
 
   # ~/bin: same guard as the top-level dotfiles — back up a pre-existing REAL
@@ -203,7 +196,7 @@ link_dotfiles() {
   if [ -e ~/bin ] && [ ! -L ~/bin ]; then
     backup_path ~/bin ~/bin-backup
   fi
-  echo -e "\t[>] Linking $dir/bin"
+  printf '\t[>] Linking %s/bin\n' "$dir"
   ln -sfn "$dir/bin" ~
 }
 
