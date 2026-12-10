@@ -11,6 +11,9 @@
 #   start         swayidle 300s: RANDOM screensaver fish on the unlocked
 #                 desktop (registry below); first input still locks
 #                 (idle-resume). This is where the fish live.
+#   manual        keybinding start: fish NOW, bypassing idle-gate (deliberate
+#                 keypress); input brings the sign-in view and the 600s
+#                 auto-lock still lands later (that part stays keepawake-gated).
 #   lock          swayidle 600s auto-lock + idle-resume: guarded real lock,
 #                 also arms the follower (screen off 10 min into the lock).
 #   blank         follower fired: DPMS off while swaylock still holds the
@@ -138,6 +141,19 @@ start)
     launch "$saver"
     arm_watch
     ;;
+manual)
+    # Keybinding start: deliberate, so the idle-gate does not veto it (a
+    # fullscreen game or live call does not matter — the user asked). The
+    # lock process continues on its own afterwards: first input brings the
+    # sign-in view (watcher), and the 600s auto-lock still fires while idle
+    # unless keepawake is on (should-lock consults the gate).
+    if ! running; then
+        saver=$(pick_screensaver) || exit 0
+        launch "$saver"
+    fi
+    touch "$FLAG"
+    arm_watch
+    ;;
 start-force)
     # Deliberate lock: sign-in view FIRST; screen blanks via the 10 min follower.
     lock_now
@@ -177,7 +193,7 @@ list)
     done
     ;;
 *)
-    echo "usage: $0 start|start-force|blank|resume-watcher|stop|lock|should-lock|list" >&2
+    echo "usage: $0 start|manual|start-force|blank|resume-watcher|stop|lock|should-lock|list" >&2
     exit 2
     ;;
 esac
