@@ -128,7 +128,7 @@ def gen_nebula(path):
 
 
 def gen_reaction_diffusion(path):
-    """Gray-Scott reaction-diffusion (toroidal) — bold coral worms on teal."""
+    """Gray-Scott reaction-diffusion (toroidal) — dark coral worms on teal."""
     import numpy as np
 
     N = 256
@@ -160,15 +160,16 @@ def gen_reaction_diffusion(path):
         a = np.clip(a + dt * (Da * lap9(a) - ab2 + f * (1 - a)), 0.0, 1.0)
         b = np.clip(b + dt * (Db * lap9(b) + ab2 - (k + f) * b), 0.0, 1.0)
 
-    # Render: chemical B with hard contrast; toroidal gradient darkens edges
+    # Render: chemical B with hard contrast; toroidal gradient darkens edges.
+    # Kept deliberately dark (user) — dim worms on a deep slate-teal field.
     v = (b - b.min()) / (b.max() - b.min())
     v = np.clip((v - 0.25) / 0.5, 0, 1) ** 0.8  # push midtones out
     gx = (np.roll(v, -1, 0) - np.roll(v, 1, 0)) / 2
     gy = (np.roll(v, -1, 1) - np.roll(v, 1, 1)) / 2
     edge = np.clip(np.hypot(gx, gy) * 6, 0, 1)
-    r = 10 + v * 235
-    g = 26 + v * 110 - edge * 18
-    b_ = 34 + v * 60 + (1 - v) * 120 - edge * 30
+    r = 6 + v * 150 - edge * 10
+    g = 16 + v * 66 - edge * 14
+    b_ = 24 + v * 44 + (1 - v) * 70 - edge * 22
     rgb = np.stack([np.clip(r, 0, 255), np.clip(g, 0, 255), np.clip(b_, 0, 255)], -1)
     img = Image.fromarray(rgb.astype("uint8"))
     # upscale with a WRAPPED pad so LANCZOS can't clamp at the torus seam
@@ -406,46 +407,6 @@ def gen_fish_scales(path):
     print(f"  {path.name}")
 
 
-def gen_weave(path):
-    """Plain weave — rounded warp/weft threads alternating over and under."""
-    from PIL import ImageDraw
-
-    def shade(c, f):
-        return (clamp(c[0] * f), clamp(c[1] * f), clamp(c[2] * f))
-
-    S = 32
-    N = SIZE // S   # even — the over/under checkerboard wraps the seam
-    img = Image.new("RGB", (SIZE, SIZE), (14, 14, 18))
-    draw = ImageDraw.Draw(img)
-    rng = random.Random(63)
-    # muted, close-in-value palettes (slate-blue warp, soft copper weft) so
-    # the fabric reads calm instead of confetti-busy
-    warp_c = [(rng.randint(60, 82), rng.randint(78, 100), rng.randint(104, 128))
-              for _ in range(N)]
-    weft_c = [(rng.randint(140, 162), rng.randint(104, 124), rng.randint(78, 96))
-              for _ in range(N)]
-
-    def thread_v(x, y0, y1, c):
-        draw.rectangle([x - S // 2 + 2, y0, x + S // 2 - 2, y1], fill=shade(c, 0.72))
-        draw.line([x - 2, y0, x - 2, y1], fill=shade(c, 0.55), width=1)
-        draw.line([x, y0, x, y1], fill=shade(c, 1.35), width=2)
-
-    def thread_h(x0, x1, y, c):
-        draw.rectangle([x0, y - S // 2 + 2, x1, y + S // 2 - 2], fill=shade(c, 0.72))
-        draw.line([x0, y - 2, x1, y - 2], fill=shade(c, 0.55), width=1)
-        draw.line([x0, y, x1, y], fill=shade(c, 1.35), width=2)
-
-    # plain weave: at cell (r, c) the weft is over iff (r + c) is even
-    for c in range(-1, N + 1):
-        thread_v(c * S + S // 2, 0, SIZE, warp_c[c % N])
-    for r in range(-1, N + 1):
-        for c in range(-1, N + 1):
-            if (r + c) % 2 == 0:
-                thread_h(c * S, (c + 1) * S, r * S + S // 2, weft_c[r % N])
-    img.save(path)
-    print(f"  {path.name}")
-
-
 def gen_halftone(path):
     """Halftone print — ink dots on paper, radius driven by tiling fBm."""
     from PIL import ImageDraw
@@ -498,7 +459,6 @@ if __name__ == "__main__":
     gen_voronoi(OUT / "voronoi.png")
     gen_reaction_diffusion(OUT / "reaction-diffusion.png")
     gen_fish_scales(OUT / "fish-scales.png")
-    gen_weave(OUT / "weave.png")
     gen_halftone(OUT / "halftone.png")
     gen_waves(OUT / "waves.png")
     print("Done. Set one with:")
