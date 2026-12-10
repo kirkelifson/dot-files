@@ -120,8 +120,8 @@ bindsym $mod+d exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" foot --app-id=laun
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
 # cava visualizer: focus the open one instead of stacking a second
 bindsym $mod+c exec sh -c 'swaymsg "[app_id=cava] focus" >/dev/null 2>&1 || exec foot --app-id=cava -e cava'
-# screensaver toggle: randomized fish, ignores the gate; mod+a again dismisses
-# it (never locks); the 600s chain locks after 10 idle min (keepawake-gated)
+# screensaver toggle: randomized fish; keepawake ⚡ blocks starts, mod+a again
+# dismisses (never locks); the 600s chain locks after 10 idle min
 bindsym $mod+a exec ~/.config/sway/scripts/screensaver toggle
 # spectrogram (the heat-map one): same spawn-or-focus; absolute paths because
 # sway exec does not carry fish's PATH

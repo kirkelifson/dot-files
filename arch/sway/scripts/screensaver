@@ -12,10 +12,12 @@
 #                 desktop (registry below). Input dismisses it (fish-wrapper
 #                 reader) — locking is only the 600s idle chain's job. This
 #                 is where the fish live.
-#   manual        keybinding start: fish NOW, bypassing idle-gate (deliberate
-#                 keypress); input just dismisses it (never locks); the 600s
-#                 chain still locks after 10 idle minutes (keepawake-gated)
-#                 and the lock screen replaces the fish.
+#   manual        keybinding start: fish NOW, bypassing the fullscreen/mic
+#                 gates (deliberate keypress) but NOT keepawake ⚡ — no
+#                 screensavers while keep-awake is on. Input just dismisses
+#                 it (never locks); the 600s chain still locks after 10 idle
+#                 minutes (keepawake-gated) and the lock screen replaces the
+#                 fish.
 #   toggle        what Mod+a actually runs: fish dies if one is up, else
 #                 manual. The key is the reliable off switch — the dismiss
 #                 watcher only fires after 2s of TRUE idle, so an actively
@@ -155,11 +157,13 @@ start)
     launch "$saver"                          # fish-wrapper wires dismissal
     ;;
 manual)
-    # Keybinding start: deliberate, so the idle-gate does not veto it (a
-    # fullscreen game or live call does not matter — the user asked). It never
-    # auto-locks: the fish-wrapper dismisses on any input, and the machine
-    # locks only via the 600s idle chain (keepawake-gated). A crashed fish
-    # still locks (wrapper -> idle-resume, never a free unlock).
+    # Keybinding start: deliberate, so the fullscreen/mic gates do not veto it
+    # — but keepawake ⚡ does: no screensavers while keep-awake is on (user,
+    # 2026-12-10). It never auto-locks: the fish-wrapper dismisses on any
+    # input, and the machine locks only via the 600s idle chain (which is
+    # keepawake-gated through should-lock). A crashed fish still locks
+    # (wrapper -> idle-resume, never a free unlock).
+    [ -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/keepawake.inhibit" ] && exit 0
     pgrep -x swaylock >/dev/null && exit 0   # locked already — no fish under it
     # the same keypress that dismissed a fish <2s ago must not restart one
     if [ -f "$RUNTIME/screensaver.dismissed" ]; then
@@ -207,6 +211,7 @@ stop)
         printf '%s\n' "$(date +%s)" >"$RUNTIME/screensaver.dismissed" 2>/dev/null || true
     fi
     stop_units
+    pkill -f fish-input-reader 2>/dev/null || true   # orphaned readers linger
     rm -f "$FLAG"
     rmdir "$CLAIM" 2>/dev/null
     ;;

@@ -18,6 +18,16 @@ import termios
 tty = os.open("/dev/tty", os.O_RDWR)
 os.write(tty, b"\x1b[?1003h")  # any-motion mouse reporting -> motion bytes flow
 
+DEBUG = os.environ.get("FISH_READER_DEBUG")
+if DEBUG:
+    import time as _t
+    def dbg(msg):
+        with open(DEBUG, "a") as fh:
+            fh.write(f"{_t.monotonic():.3f} {msg}\n")
+else:
+    def dbg(msg):
+        pass
+
 # raw: bytes unbuffered, no echo, no signals (Ctrl+C arrives as a byte and
 # dismisses like any other input)
 attrs = termios.tcgetattr(tty)
@@ -35,10 +45,14 @@ termios.tcsetattr(tty, termios.TCSANOW, attrs)
 REPLY_FINALS = b"cRu"
 
 buf = b""
+dbg("start")
 while True:
     d = os.read(tty, 4096)
     if not d:
+        dbg("EOF")
         sys.exit(1)  # pty closed — not user input
+    if DEBUG:
+        dbg("read " + d.hex())
     buf += d
     while buf:
         b0 = buf[0:1]
