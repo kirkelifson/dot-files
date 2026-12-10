@@ -135,6 +135,7 @@ post-install.
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire; resume covers return-to-desk lock-on-input |
 | `autotile` | workspace re-arranging on demand only (no daemon): `retile` = Mod+Shift+t applies the row grid / master-stack now, Mod+Shift+e swaps halves. Spawns place themselves via `smart-term` (long-axis pre-split) instead |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus; Picture-in-Picture overlays stay opaque |
+| `pip-toggle` | Mod+Ctrl+p: flips the Picture-in-Picture window between tiled-in-the-grid and floating+sticky overlay (all workspaces); remembers the overlay frame |
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |
 | `rec-region` | Mod+Ctrl+s region screen recording (wf-recorder → ~/shots/rec-<ts>.mp4); toggle — same key stops and finalizes the file |
 | `generate-wallpapers` | Regenerates the wallpaper tiles in `~/.config/sway/wallpapers/` |

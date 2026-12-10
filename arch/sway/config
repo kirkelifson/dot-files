@@ -219,6 +219,12 @@ bindsym $mod+minus scratchpad show
 # Press again to unpin without closing it. Mod+Space returns it to tiling.
 bindsym $mod+Shift+p exec env PATH="$HOME/bin/arch:$PATH" ~/bin/arch/sway-pin --border-width $float_border
 
+# Picture-in-Picture toggle: grid <-> sticky overlay (no focus needed — the
+# PiP window is found by title). Tiled = snaps into the grid, movable with
+# the normal tiling keys; overlay = floats + sticks on every workspace at
+# its last size, docked bottom-right.
+bindsym $mod+Ctrl+p exec /usr/bin/python3 ~/.config/sway/scripts/pip-toggle --float-border $float_border --tile-border $tile_border
+
 ######## Mouse: move/resize floating views ########
 # Left-drag a border, or Mod+right-drag anywhere inside to resize.
 # Mod+left-drag moves the window.

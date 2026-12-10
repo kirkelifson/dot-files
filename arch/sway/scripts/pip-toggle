@@ -1,0 +1,192 @@
+#!/usr/bin/python3
+"""pip-toggle: flip the Picture-in-Picture window between overlay and grid.
+
+Sway cannot do both at once — sticky (follow every workspace) requires
+floating, and a tiled window snaps into the grid but lives on one workspace.
+This toggle picks a mode for the PiP window no matter where focus is:
+
+  floating (overlay or just unpinned) -> tile it: snaps into the grid at the
+      focused window's spot and can be resized/moved with the normal tiling
+      keys (and autotile retile). The overlay frame is remembered in
+      $XDG_RUNTIME_DIR/pip-toggle.json.
+  tiled -> float it again: sticky overlay on every workspace, back at the
+      remembered size, docked bottom-right of its output.
+
+New PiP windows always spawn as the sticky overlay (the sway config's
+for_window rule), so the toggle only ever needs to move between the two.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+PIP_TITLE = "picture-in-picture"
+STATE_FILE = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "pip-toggle.json"
+)
+DEFAULT_W, DEFAULT_H = 640, 360
+MARGIN = 20
+BOTTOM_MARGIN = 60  # waybar (36 px) + breathing room
+
+
+def swaymsg(*args):
+    result = subprocess.run(
+        ["swaymsg", "-r", *args], capture_output=True, text=True, timeout=5
+    )
+    if result.returncode:
+        raise RuntimeError(
+            (result.stdout or result.stderr).strip() or "swaymsg failed"
+        )
+    return result.stdout
+
+
+def get_json(*args):
+    return json.loads(swaymsg(*args))
+
+
+def pip_windows(tree):
+    """(node, is_floating) for leaf containers whose title matches PiP.
+
+    Floating-ness comes from WHICH list holds the node, not the `floating`
+    key: sway also sets it to "auto_off"/"auto_on" on windows that are
+    currently tiled/floated automatically, so truthiness misreads a tiled
+    window as floating and the toggle ping-pongs.
+    """
+    found = []
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        children = node.get("nodes", []) + node.get("floating_nodes", [])
+        if not children and PIP_TITLE in (node.get("name") or "").lower():
+            found.append(node)
+        stack.extend(children)
+    return found
+
+
+def is_floating(tree, con_id):
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if any(w.get("id") == con_id for w in node.get("floating_nodes", [])):
+            return True
+        stack.extend(node.get("nodes", []) + node.get("floating_nodes", []))
+    return False
+
+
+def workspace_rect(tree, con_id):
+    """Rect of the workspace holding con_id (output area minus the bar)."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        children = node.get("nodes", []) + node.get("floating_nodes", [])
+        if node.get("type") == "workspace" and any(
+            w.get("id") == con_id
+            for w in walk_leaves(node)
+        ):
+            return node.get("rect", {})
+        stack.extend(children)
+    return {}
+
+
+def walk_leaves(node):
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        children = n.get("nodes", []) + n.get("floating_nodes", [])
+        if not children:
+            yield n
+        stack.extend(children)
+
+
+def run_each(commands):
+    """Run sway commands one process at a time: a comma-chained list after
+    `floating enable` proved unreliable live (sticky/resize/border were
+    silently skipped when floating hadn't settled)."""
+    for command in commands:
+        swaymsg(command)
+
+
+def tile(con_id, rect, tile_border):
+    """Overlay -> grid: remember the frame, then float-toggle into the tree."""
+    if rect.get("width"):
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"rect": rect}, fh)
+        os.replace(tmp, STATE_FILE)
+    run_each([
+        f"[con_id={con_id}] sticky disable",
+        f"[con_id={con_id}] floating toggle",
+    ] + ([f"[con_id={con_id}] border pixel {tile_border}"]
+         if tile_border is not None else []))
+
+
+def overlay(con_id, tree, float_border):
+    """Grid -> overlay: float, stick, restore size, dock bottom-right."""
+    try:
+        with open(STATE_FILE) as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        state = {}
+    rect = state.get("rect") or {}
+    width = rect.get("width") or DEFAULT_W
+    height = rect.get("height") or DEFAULT_H
+    ws = workspace_rect(tree, con_id)
+    x = ws.get("x", 0) + ws.get("width", 1920) - width - MARGIN
+    y = ws.get("y", 0) + ws.get("height", 1080) - height - BOTTOM_MARGIN
+    commands = [
+        f"[con_id={con_id}] floating enable",
+        f"[con_id={con_id}] sticky enable",
+    ]
+    if float_border is not None:
+        commands.append(f"[con_id={con_id}] border pixel {float_border}")
+    commands.extend([
+        f"[con_id={con_id}] resize set width {width} px height {height} px",
+        f"[con_id={con_id}] move absolute position {x} px {y} px",
+    ])
+    run_each(commands)
+
+
+def toggle(float_border, tile_border):
+    tree = get_json("-t", "get_tree", "--raw")
+    pips = pip_windows(tree)
+    if not pips:
+        raise RuntimeError("No Picture-in-Picture window open")
+    tiled_ids = []
+    for pip in pips:
+        if is_floating(tree, pip["id"]):  # overlay (or unpinned float) -> grid
+            tile(pip["id"], pip.get("rect", {}), tile_border)
+        else:  # tiled -> overlay
+            tiled_ids.append(pip["id"])
+    for con_id in tiled_ids:
+        overlay(con_id, tree, float_border)
+    return len(tiled_ids)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--float-border", type=int, help="border width in overlay mode")
+    parser.add_argument("--tile-border", type=int, help="border width in grid mode")
+    args = parser.parse_args()
+    try:
+        n = toggle(args.float_border, args.tile_border)
+        if n:
+            print(f"pip-toggle: {n} window(s) back to overlay")
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        msg = str(exc)
+        print(f"pip-toggle: {msg}", file=sys.stderr)
+        try:
+            subprocess.Popen(
+                ["notify-send", "-a", "pip-toggle", "Picture-in-Picture", msg],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
