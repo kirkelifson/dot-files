@@ -74,9 +74,9 @@ PATTERN='app-id=screensaver'
 # candidates, so machines without the AUR extras degrade gracefully.
 SCREENSAVERS=(
     "aquarium|asciiquarium"
-    "matrix|cmatrix"
+    "matrix|cmatrix -u 7"
     "bonsai|cbonsai -i"
-    "pipes|pipes.sh"
+    "pipes|pipes.sh -f 40"
 )
 
 running() { [[ -n $(pgrep -f "$PATTERN") ]]; }
