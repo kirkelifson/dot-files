@@ -34,7 +34,7 @@ smart_borders on
 # Focused window border colour: accent matching the bar. waylust rewrites the
 # $accent line (persisted) and applies the same colour live; the other slots
 # stay hand-set.
-set $accent #00B4B4
+set $accent #3CF6FF
 # class                 border  bg      text    indicator child_border
 client.focused          $accent #1a1a1e #ffffff $accent   $accent
 client.focused_inactive #333338 #1a1a1e #888888 #333338   #333338
@@ -292,7 +292,7 @@ bindsym $mod+n exec ~/.config/sway/scripts/toggle-nightlight
 # Generated tiles live in ~/.config/sway/wallpapers/; regenerate with
 # ~/.config/sway/scripts/generate-wallpapers and pick interactively with
 # $mod+w or:  set-wallpaper <name>
-output * bg ~/.config/sway/wallpapers/truchet.png tile
+output * bg /home/xtc/.config/sway/wallpapers/fish-scales.png tile
 bindsym $mod+w exec env PATH="$HOME/bin/arch:$PATH" ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
