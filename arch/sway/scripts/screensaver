@@ -12,8 +12,9 @@
 #                 desktop (registry below); first input still locks
 #                 (idle-resume). This is where the fish live.
 #   manual        keybinding start: fish NOW, bypassing idle-gate (deliberate
-#                 keypress); input brings the sign-in view and the 600s
-#                 auto-lock still lands later (that part stays keepawake-gated).
+#                 keypress); input just dismisses it (never locks); the 600s
+#                 chain still locks after 10 idle minutes (keepawake-gated)
+#                 and the lock screen replaces the fish.
 #   lock          swayidle 600s auto-lock + idle-resume: guarded real lock,
 #                 also arms the follower (screen off 10 min into the lock).
 #   blank         follower fired: DPMS off while swaylock still holds the
@@ -88,12 +89,12 @@ launch() {  # $1 = "name|command"
     printf '%s\n' "$name" >"$FLAG"
 }
 
-arm_watch() {  # input -> idle-resume -> sign-in view; survives the caller
+arm_watch() {  # input -> $1 (default: idle-resume = lock); survives the caller
+    local resume="${1:-$BASE/idle-resume}"
     systemctl --user stop "$WATCH_UNIT" 2>/dev/null
     systemd-run --user --collect --unit="$WATCH_UNIT" \
         --property=Restart=on-failure \
-        swayidle -w timeout 2 true resume "$BASE/screensaver resume-watcher" \
-        >/dev/null 2>&1
+        swayidle -w timeout 2 true resume "$resume" >/dev/null 2>&1
 }
 
 arm_follower() {  # 10 min of locked-idle -> blank: screen off, sign-in on wake.
@@ -128,6 +129,10 @@ lock_now() {  # every real-lock path funnels here: guarded + env-proof
             swaylock >/dev/null 2>&1; then
         swaylock -f 2>>"$RUNTIME/screensaver-lock.err"
     fi
+    # the lock screen REPLACES the fish — no screensaver under the lock
+    pkill -f "$PATTERN" 2>/dev/null || true
+    rm -f "$FLAG"
+    systemctl --user stop "$WATCH_UNIT" 2>/dev/null
     sleep 0.3
     pgrep -x swaylock >/dev/null || notify-send -u critical "lock failed" \
         "swaylock did not start — session is NOT locked (journalctl --user -u screensaver-lock)"
@@ -135,24 +140,25 @@ lock_now() {  # every real-lock path funnels here: guarded + env-proof
 
 case ${1:-} in
 start)
-    if running; then touch "$FLAG"; arm_watch; exit 0; fi
-    "$BASE/idle-gate" || exit 0           # fullscreen app or call in progress
-    saver=$(pick_screensaver) || exit 0   # nothing installed — no-op
-    launch "$saver"
+    if running; then touch "$FLAG"; exit 0; fi   # re-fire on an existing fish:
+    "$BASE/idle-gate" || exit 0                  # do NOT re-arm a lock watcher
+    saver=$(pick_screensaver) || exit 0          # over a manual one (input there
+    launch "$saver"                              # must dismiss, not lock)
     arm_watch
     ;;
 manual)
     # Keybinding start: deliberate, so the idle-gate does not veto it (a
-    # fullscreen game or live call does not matter — the user asked). The
-    # lock process continues on its own afterwards: first input brings the
-    # sign-in view (watcher), and the 600s auto-lock still fires while idle
-    # unless keepawake is on (should-lock consults the gate).
+    # fullscreen game or live call does not matter — the user asked). It never
+    # auto-locks: any input dismisses the fish (dismiss watcher -> stop), and
+    # the machine locks only via the 600s idle chain (keepawake-gated). A
+    # crashed fish still locks (wrapper -> idle-resume, never a free unlock).
+    pgrep -x swaylock >/dev/null && exit 0   # locked already — no fish under it
     if ! running; then
         saver=$(pick_screensaver) || exit 0
         launch "$saver"
     fi
     touch "$FLAG"
-    arm_watch
+    arm_watch "$BASE/screensaver stop"
     ;;
 start-force)
     # Deliberate lock: sign-in view FIRST; screen blanks via the 10 min follower.
@@ -182,7 +188,10 @@ lock)
     lock_now
     ;;
 should-lock)
-    [[ -f $FLAG ]] && exit 0
+    # The gate decides: keepawake inhibits, fullscreen non-fish windows and
+    # real mic captures defer. The fish itself is gate-exempt, so the 600s
+    # safety net still locks while it shows (no FLAG short-circuit — a manual
+    # fish must respect keepawake too).
     exec "$BASE/idle-gate"
     ;;
 list)
