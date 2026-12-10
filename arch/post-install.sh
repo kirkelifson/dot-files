@@ -310,6 +310,8 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
+X11Forwarding no
+MaxAuthTries 3
 AllowUsers ${TARGET_USER}
 EOF
 fi
