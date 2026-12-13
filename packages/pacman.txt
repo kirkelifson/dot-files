@@ -194,6 +194,9 @@ weechat
 cmatrix
 ast-grep
 ollama
+# ROCm backend for the RX 7900 XT (post-install.sh's Local LLM step installs
+# this too with --needed; listed here so pkg-drift sees it as kit-intended)
+ollama-rocm
 qemu-desktop
 # fuse2 — runs AppImages (Plexamp, installed pinned by post-install)
 # fuse3 is the newer generation and installs alongside; Plexamp's AppImage
@@ -265,3 +268,7 @@ ttf-dejavu
 # (｡･っロヽヾ) and Indic/Thai (ಠ๑) — FiraCode has none of these
 noto-fonts
 noto-fonts-cjk
+# kept installed by choice (2026-12-12) — unused by foot/waybar configs but
+# available for manual font cycling
+otf-commit-mono-nerd
+otf-monaspace-nerd

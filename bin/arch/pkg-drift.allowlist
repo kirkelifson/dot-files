@@ -27,8 +27,12 @@ vulkan-tools
 libva-utils
 appstream
 
-# --- chatgpt-bin (machine-specific AUR app): promoted build/runtime deps ---
-# Revisit these if chatgpt-bin is removed.
+# --- chatgpt-bin: installed by post-install.sh from OpenAI's official
+#     signed pacman repo (openai-chatgpt) — deliberately NOT in packages/*.txt:
+#     the vendor repo isn't enabled yet when the batch install runs, and CI's
+#     package-resolution job has no such repo.
+chatgpt-bin
+#     Promoted build/runtime deps (revisit if chatgpt-bin is removed):
 meson
 pyside6
 qt6-tools
