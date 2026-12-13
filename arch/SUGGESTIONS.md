@@ -117,9 +117,10 @@ into the register at the bottom instead of being renumbered.
     dummies for user_credentials/authorized_keys), boots it headless in QEMU
     under TCG and asserts — via the shared `arch/test/qmp.py` + `waitfor.py`
     OCR helpers — that the kernel reaches autostart's first prompt. Triggers:
-    push to `arch/iso/**`, weekly, manual dispatch. First run pending —
-    dispatch it once, then collapse into the Done register. The full
-    VM-test suite stays local by design.
+    push to `arch/iso/**` or `arch/build-iso.sh` (never the workflow file
+    itself, and no cron — a ~40 min run only when the ISO's inputs change),
+    or manual dispatch. First run pending — dispatch it once, then collapse
+    into the Done register. The full VM-test suite stays local by design.
 
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once

@@ -22,9 +22,9 @@ on:
     paths:
       - "arch/iso/**"
       - "arch/build-iso.sh"
-      - ".github/workflows/iso-smoke.yml"
-  schedule:
-    - cron: "0 7 * * 1" # weekly, after arch-kit's 06:00 package/CVE pass
+      # NOTE: the workflow file itself is deliberately NOT a trigger —
+      # editing this file would burn a ~40 min build every time. Verify
+      # workflow edits with: gh workflow run iso-smoke
   workflow_dispatch:
 
 jobs:
