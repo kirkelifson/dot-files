@@ -111,19 +111,6 @@ into the register at the bottom instead of being renumbered.
 
 ## Install kit / image generation
 
-20. **CI smoke-boot for the ISO — SHIPPED 2026-12-12.**
-    `.github/workflows/iso-smoke.yml` builds the ISO in docker (the same
-    `arch/build-iso.sh` path used locally, with a throwaway keypair + dummy
-    credentials for the gitignored preflight files), boots it headless in
-    QEMU under TCG and asserts deterministically over SSH that the live env
-    is up and `autostart.sh` is running. The assert is OCR-free on purpose:
-    the first two runs proved tesseract output differs per engine build
-    (Arch: 'Hostname'->'Hostnane'; Ubuntu fast model: 'new'->'neu').
-    Triggers: push to `arch/iso/**` or `arch/build-iso.sh` (never the
-    workflow file itself, and no cron — a ~40 min run only when the ISO's
-    inputs change), or manual dispatch. First green run pending — then
-    collapse into the Done register. The full VM-test suite stays local.
-
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once
     sbctl keys exist). Setting `SOURCE_DATE_EPOCH` / normalizing mtimes
@@ -156,6 +143,17 @@ into the register at the bottom instead of being renumbered.
 ## Done register (numbers kept for cross-references)
 
 All shipped 2026-12-09 unless noted:
+
+- **#20** (2026-12-13) CI smoke-boot for the ISO —
+  `.github/workflows/iso-smoke.yml`: builds the ISO in docker (same
+  `build-iso.sh` path, throwaway keypair + dummy credentials for the
+  gitignored preflight files), boots headless in QEMU/TCG and asserts over
+  SSH that the live env is up and `autostart.sh` is running. Triggered only
+  by `arch/iso/**` / `build-iso.sh` pushes or manual dispatch. The assert
+  is OCR-free: two failed runs proved tesseract output differs per engine
+  build (Arch merges 'rm'->'n', Ubuntu's fast model renders 'new'->'neu');
+  build-iso.sh now bakes the user pubkey into the live env for SSH rescue
+  + this assert. First green run: 49117519695 (2026-12-13).
 
 - **#16** (2026-12-10) waylust — `set-wallpaper` runs wallust (`arch/wallust/`
   config, template dumps the palette as JSON) and repaints the sway
