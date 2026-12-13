@@ -111,12 +111,15 @@ into the register at the bottom instead of being renumbered.
 
 ## Install kit / image generation
 
-20. **CI smoke-boot for the ISO.** `arch/test/` is local-only by design,
-    but a *separate*, minimal public CI job could boot the built ISO
-    headless in QEMU and assert the kernel reaches the archinstall
-    environment — catching ISO breakage (e.g. a bad package list) before
-    you flash a USB stick. Keep the full VM-test suite local; this is just
-    "does it boot".
+20. **CI smoke-boot for the ISO — SHIPPED 2026-12-12.**
+    `.github/workflows/iso-smoke.yml` builds the ISO in docker (the same
+    `arch/build-iso.sh` path used locally, with throwaway gitignored-preflight
+    dummies for user_credentials/authorized_keys), boots it headless in QEMU
+    under TCG and asserts — via the shared `arch/test/qmp.py` + `waitfor.py`
+    OCR helpers — that the kernel reaches autostart's first prompt. Triggers:
+    push to `arch/iso/**`, weekly, manual dispatch. First run pending —
+    dispatch it once, then collapse into the Done register. The full
+    VM-test suite stays local by design.
 
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once

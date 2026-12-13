@@ -9,6 +9,11 @@ download gigabytes. Every script checks `$CI` and refuses; CI (see
 `check-configs.py` (schema sanity), bash syntax, package availability, and a
 CVE report against the security-tracker feed.
 
+The one CI exception is `.github/workflows/iso-smoke.yml`: it builds the ISO
+in docker and smoke-boots it headless in QEMU, asserting (via the same
+`qmp.py` screendump + `waitfor.py` OCR helpers this directory ships) that the
+kernel reaches autostart's first prompt. It never drives an install.
+
 ## Desktop smoke tests (no VM)
 
 On the Arch desktop, run `python3 arch/test/test_sway_pin.py` to check pinning

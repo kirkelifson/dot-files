@@ -1,0 +1,90 @@
+# iso-smoke — public CI smoke-boot of the built ISO.
+# Boot the REAL build (arch/build-iso.sh, the same docker path used locally)
+# headless in QEMU and assert the kernel reaches the archinstall environment:
+# autostart.sh's first interactive prompt ("Hostname for the new system"),
+# which proves OVMF boot -> syslinux/systemd-boot -> kernel + live env ->
+# autologin -> the /root/.zprofile installer driver all came up.
+#
+# Deliberately SEPARATE from arch-kit.yml (which stays fast and read-only).
+# The full install + post-install validation remains LOCAL by design:
+#   arch/test/run-vm-test.sh (refuses to run when $CI is set).
+# This job reuses the local harness's host-portable helpers: qmp.py (QMP
+# screendump) and waitfor.py (screendump + tesseract OCR), both driven over
+# a unix socket — no display, no window manager needed.
+name: iso-smoke
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    paths:
+      - "arch/iso/**"
+      - "arch/build-iso.sh"
+      - ".github/workflows/iso-smoke.yml"
+  schedule:
+    - cron: "0 7 * * 1" # weekly, after arch-kit's 06:00 package/CVE pass
+  workflow_dispatch:
+
+jobs:
+  smoke-boot:
+    name: build + boot ISO, assert archinstall prompt
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Provision gitignored build-preflight files (throwaway dummies)
+        run: |
+          # The real files are gitignored (a real LUKS password / real pubkey
+          # must never be committed). A smoke boot never gets past autostart's
+          # hostname prompt — archinstall never runs — so placeholders are safe.
+          python3 -c "import json; json.dump({'encryption_password': 'SMOKE-TEST-PLACEHOLDER'}, open('arch/archinstall/user_credentials.json', 'w'))"
+          printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGsmoketestplaceholder0000000000AAA smoke-test-throwaway\n' > arch/ssh/authorized_keys
+
+      - name: Build the ISO (same docker path as ./arch/build-iso.sh)
+        run: ./arch/build-iso.sh
+
+      - name: Assert an ISO was produced
+        run: |
+          ISO=$(ls arch/iso/out/*.iso)
+          echo "built: $ISO"
+          test -s "$ISO"
+
+      - name: Install QEMU + OVMF + tesseract
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr
+
+      - name: Boot the ISO headless and wait for the archinstall prompt
+        working-directory: arch/test
+        run: |
+          set -euo pipefail
+          rm -f /tmp/arch-vm-qmp.sock
+          mkdir -p shots
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd OVMF_VARS.fd
+          qemu-system-x86_64 \
+            -accel tcg,thread=multi -cpu max -smp 2 -m 4096 -machine q35 \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file=OVMF_VARS.fd \
+            -cdrom "$(ls ../iso/out/*.iso)" -boot d \
+            -display none \
+            -qmp unix:/tmp/arch-vm-qmp.sock,server,nowait &
+          echo $! > qemu.pid
+          # TCG in CI is slow; the local harness budgets 600 s for a boot
+          # prompt — double it here. Autostart's HOSTNAME prompt is the first
+          # thing it shows (before the drive inventory and device prompt).
+          python3 waitfor.py "Hostname for the new system" 1200 20
+          python3 qmp.py shot shots/smoke-ok.png
+          echo "== final screen (OCR) =="
+          tesseract shots/smoke-ok.png stdout --psm 6
+          kill "$(cat qemu.pid)" || true
+
+      - name: Upload boot screenshots (proof on success, diagnosis on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iso-smoke-shots
+          path: arch/test/shots/
+          if-no-files-found: ignore
