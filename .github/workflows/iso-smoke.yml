@@ -75,7 +75,9 @@ jobs:
           # TCG in CI is slow; the local harness budgets 600 s for a boot
           # prompt — double it here. Autostart's HOSTNAME prompt is the first
           # thing it shows (before the drive inventory and device prompt).
-          python3 waitfor.py "Hostname for the new system" 1200 20
+          # Match the prompt's tail: tesseract merges the 'rm' in 'Hostname'
+          # into 'n' ('Hostnane'), verified on the real first-run screenshot.
+          python3 waitfor.py "for the new system" 1200 20
           python3 qmp.py shot shots/smoke-ok.png
           echo "== final screen (OCR) =="
           tesseract shots/smoke-ok.png stdout --psm 6
