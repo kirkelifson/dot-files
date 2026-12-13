@@ -10,9 +10,12 @@ download gigabytes. Every script checks `$CI` and refuses; CI (see
 CVE report against the security-tracker feed.
 
 The one CI exception is `.github/workflows/iso-smoke.yml`: it builds the ISO
-in docker and smoke-boots it headless in QEMU, asserting (via the same
-`qmp.py` screendump + `waitfor.py` OCR helpers this directory ships) that the
-kernel reaches autostart's first prompt. It never drives an install.
+in docker and smoke-boots it headless in QEMU, then asserts deterministically
+over SSH (a throwaway keypair; build-iso.sh bakes the pubkey into the live
+env) that `autostart.sh` — the installer driver — is running. An earlier
+version OCR'd screendumps via `waitfor.py`, but tesseract output varies too
+much between engine builds (Arch merges `rm`->`n`, Ubuntu's fast model
+renders `new`->`neu`); the screenshot artifact is kept for diagnosis only.
 
 ## Desktop smoke tests (no VM)
 

@@ -102,6 +102,13 @@ if [[ -f "$SCRIPT_DIR/archinstall/user_credentials.json" ]]; then
   cp "$SCRIPT_DIR/archinstall/user_credentials.json" "$ISO_DIR/airootfs/root/archinstall-config/"
 fi
 
+# Install the user pubkey into the LIVE environment too: sshd is enabled on
+# the live ISO but upstream ships no authorized_keys, so until now there was
+# no way in over the network to a booted stick. This gives SSH rescue access
+# to a live ISO and lets CI's iso-smoke assert deterministically over SSH.
+mkdir -p "$ISO_DIR/airootfs/root/.ssh"
+cp "$SCRIPT_DIR/ssh/authorized_keys" "$ISO_DIR/airootfs/root/.ssh/authorized_keys"
+
 # /etc/localtime is gitignored (chroot leakage) but MUST exist in the live
 # environment, or systemd-firstboot hijacks tty1 with its interactive
 # timezone wizard before the autologin can launch the installer.

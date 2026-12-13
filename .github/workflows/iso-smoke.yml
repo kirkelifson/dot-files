@@ -8,9 +8,11 @@
 # Deliberately SEPARATE from arch-kit.yml (which stays fast and read-only).
 # The full install + post-install validation remains LOCAL by design:
 #   arch/test/run-vm-test.sh (refuses to run when $CI is set).
-# This job reuses the local harness's host-portable helpers: qmp.py (QMP
-# screendump) and waitfor.py (screendump + tesseract OCR), both driven over
-# a unix socket — no display, no window manager needed.
+# The assert is deterministic — SSH into the live env (sshd is enabled on
+# the ISO; build-iso.sh bakes in the throwaway pubkey this job generates)
+# and check that autostart.sh, the installer driver, is running. OCR over
+# screendumps was tried first and is too tesseract-engine-dependent.
+# qmp.py is kept only for the proof/diagnosis screenshot artifact.
 name: iso-smoke
 
 concurrency:
@@ -39,9 +41,13 @@ jobs:
         run: |
           # The real files are gitignored (a real LUKS password / real pubkey
           # must never be committed). A smoke boot never gets past autostart's
-          # hostname prompt — archinstall never runs — so placeholders are safe.
+          # hostname prompt — archinstall never runs — so the credentials
+          # placeholder is safe. The keypair is REAL: the ISO's live sshd
+          # trusts the pubkey (baked in by build-iso.sh) and this step's
+          # private key drives the deterministic SSH assert below.
           python3 -c "import json; json.dump({'encryption_password': 'SMOKE-TEST-PLACEHOLDER'}, open('arch/archinstall/user_credentials.json', 'w'))"
-          printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGsmoketestplaceholder0000000000AAA smoke-test-throwaway\n' > arch/ssh/authorized_keys
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/smoke_key -C 'iso-smoke throwaway'
+          cp /tmp/smoke_key.pub arch/ssh/authorized_keys
 
       - name: Build the ISO (same docker path as ./arch/build-iso.sh)
         run: ./arch/build-iso.sh
@@ -52,12 +58,12 @@ jobs:
           echo "built: $ISO"
           test -s "$ISO"
 
-      - name: Install QEMU + OVMF + tesseract
+      - name: Install QEMU + OVMF
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
 
-      - name: Boot the ISO headless and wait for the archinstall prompt
+      - name: Boot the ISO headless and assert over SSH (no OCR)
         working-directory: arch/test
         run: |
           set -euo pipefail
@@ -69,18 +75,32 @@ jobs:
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
             -drive if=pflash,format=raw,file=OVMF_VARS.fd \
             -cdrom "$(ls ../iso/out/*.iso)" -boot d \
+            -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 \
             -display none \
             -qmp unix:/tmp/arch-vm-qmp.sock,server,nowait &
           echo $! > qemu.pid
-          # TCG in CI is slow; the local harness budgets 600 s for a boot
-          # prompt — double it here. Autostart's HOSTNAME prompt is the first
-          # thing it shows (before the drive inventory and device prompt).
-          # Match the prompt's tail: tesseract merges the 'rm' in 'Hostname'
-          # into 'n' ('Hostnane'), verified on the real first-run screenshot.
-          python3 waitfor.py "for the new system" 1200 20
-          python3 qmp.py shot shots/smoke-ok.png
-          echo "== final screen (OCR) =="
-          tesseract shots/smoke-ok.png stdout --psm 6
+          # Deterministic assert: the live env's sshd (enabled on the ISO,
+          # trusting the baked-in pubkey) must come up and autostart.sh —
+          # the installer driver that autologin launches on tty1 — must be
+          # running, blocked at its first prompt. OCR was tried and is too
+          # engine-dependent (Arch tesseract merges 'rm'->'n' in 'Hostname',
+          # Ubuntu's fast model renders 'new'->'neu').
+          SSH_ARGS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+                    -o ConnectTimeout=10 -o BatchMode=yes
+                    -i /tmp/smoke_key -p 2222 root@127.0.0.1)
+          deadline=$((SECONDS + 1200))
+          until ssh "${SSH_ARGS[@]}" true 2>/dev/null; do
+            if (( SECONDS > deadline )); then
+              echo "TIMEOUT: live-env sshd never accepted the throwaway key after 1200s"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "live env is up — asserting the installer driver is running"
+          ssh "${SSH_ARGS[@]}" 'pgrep -af autostart.sh' | tee autostart-procs.txt
+          grep -q autostart.sh autostart-procs.txt
+          echo "SMOKE OK: kernel booted, live env reachable over SSH, autostart.sh running"
+          python3 qmp.py shot shots/smoke-ok.png || true
           kill "$(cat qemu.pid)" || true
 
       - name: Upload boot screenshots (proof on success, diagnosis on failure)

@@ -113,14 +113,16 @@ into the register at the bottom instead of being renumbered.
 
 20. **CI smoke-boot for the ISO — SHIPPED 2026-12-12.**
     `.github/workflows/iso-smoke.yml` builds the ISO in docker (the same
-    `arch/build-iso.sh` path used locally, with throwaway gitignored-preflight
-    dummies for user_credentials/authorized_keys), boots it headless in QEMU
-    under TCG and asserts — via the shared `arch/test/qmp.py` + `waitfor.py`
-    OCR helpers — that the kernel reaches autostart's first prompt. Triggers:
-    push to `arch/iso/**` or `arch/build-iso.sh` (never the workflow file
-    itself, and no cron — a ~40 min run only when the ISO's inputs change),
-    or manual dispatch. First run pending — dispatch it once, then collapse
-    into the Done register. The full VM-test suite stays local by design.
+    `arch/build-iso.sh` path used locally, with a throwaway keypair + dummy
+    credentials for the gitignored preflight files), boots it headless in
+    QEMU under TCG and asserts deterministically over SSH that the live env
+    is up and `autostart.sh` is running. The assert is OCR-free on purpose:
+    the first two runs proved tesseract output differs per engine build
+    (Arch: 'Hostname'->'Hostnane'; Ubuntu fast model: 'new'->'neu').
+    Triggers: push to `arch/iso/**` or `arch/build-iso.sh` (never the
+    workflow file itself, and no cron — a ~40 min run only when the ISO's
+    inputs change), or manual dispatch. First green run pending — then
+    collapse into the Done register. The full VM-test suite stays local.
 
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once

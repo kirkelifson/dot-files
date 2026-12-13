@@ -36,6 +36,9 @@ packages="$(dirname "${BASH_SOURCE[0]}")/packages.x86_64"
 file_permissions=(
   ["/root/autostart.sh"]="0:0:755"
   ["/root/.zprofile"]="0:0:644"
+  # StrictModes: sshd refuses authorized_keys in loose dirs/files
+  ["/root/.ssh"]="0:0:700"
+  ["/root/.ssh/authorized_keys"]="0:0:600"
 )
 
 # NOTE: archinstall JSON configs are bundled as plain airootfs files in
