@@ -92,6 +92,42 @@ install_system_packages() {
   fi
 }
 
+# The shared .gitconfig sets core.pager=delta; a machine whose bulk package
+# step was skipped or failed partway would break EVERY paging git command
+# ("cannot run delta: No such file or directory"). Verify the configured
+# pager exists and install its package if the bulk step missed it.
+ensure_git_pager() {
+  is_ci && return 0
+  local pager
+  pager="$(git config --file "$dir/.gitconfig" --get core.pager 2>/dev/null || true)"
+  pager="${pager%% *}"
+  [ -n "$pager" ] || return 0
+  command -v "$pager" > /dev/null 2>&1 && return 0
+  # delta is the only pager the repo config references; its package name is
+  # identical in Homebrew, pacman, apt, and FreeBSD pkg.
+  printf '[+] core.pager "%s" not found — installing git-delta.\n' "$pager"
+  case "$os" in
+    Darwin)
+      # brew may be installed but absent from this script's PATH.
+      [ -x /opt/homebrew/bin/brew ] && export PATH="/opt/homebrew/bin:$PATH"
+      brew install git-delta
+      ;;
+    FreeBSD)
+      run_as_root pkg install -y git-delta
+      ;;
+    *)
+      if command -v apt-get > /dev/null 2>&1; then
+        run_as_root apt-get install -y git-delta
+      elif command -v pacman > /dev/null 2>&1; then
+        sudo pacman -S --needed --noconfirm git-delta
+      else
+        printf '[!] No known package manager; install git-delta manually.\n' >&2
+        return 1
+      fi
+      ;;
+  esac
+}
+
 # apt: one unknown name aborts the whole xargs batch with no report, so check
 # each entry with apt-cache first (same treatment as the FreeBSD pkg branch),
 # install the resolvable ones, and report the missing by name. dpkg -s works
@@ -558,6 +594,7 @@ fi
 check_uncommitted_changes
 printf 'Installing dot-files:\n'
 install_system_packages
+ensure_git_pager
 link_dotfiles
 link_config_dirs
 link_agent_configs
