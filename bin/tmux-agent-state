@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""tmux-agent-state — highlight agent panes (hermes/codex) by their state.
+
+Per-pane user option @agent-state (working | waiting | idle) and @agent-app
+(codex | hermes) drive tmux formats: pane border badges, border colours and
+window-entry colours. "waiting" means the agent finished a turn or is blocked
+on the user (approval/clarify) and the user has not looked at the pane yet —
+it persists until focus enters the pane, so a finished result is never missed.
+
+State sources (verified live on codex 0.175 TUI + hermes TUI):
+- codex: the TUI terminal title contains " | codex | " and a run-state field
+  (Ready / Working / Thinking); the first field holds the spinner + current
+  action while working and KEEPS the last action name after the turn, with an
+  action-required message while blocked. Title-driven, so no scraping.
+- hermes: content-driven via capture-pane (same markers as bin/hermes-follow):
+  the "❯" input row is idle; approval/confirm/clarify cards are blocked;
+  anything else is working.
+
+Transitions: raw "ready after working" becomes waiting (badge + desktop
+notification for codex, whose tmux notifications otherwise don't surface);
+hermes blocking cards go straight to waiting. Focusing the pane (pane-focus-in
+hook) demotes waiting -> idle. Not-agent panes have no option set, so they
+fall back to the plain index/path border.
+
+Modes: sweep (status bar, every status-interval: classify all panes + per-
+window @agent-worst), classify <pane> (one pane), visit <pane> (focus hook),
+debug (human-readable table). All tmux writes are pane/window user options
+only; capture-pane/list-panes are read-only.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+# Hermes TUI markers (kept in sync with bin/hermes-follow).
+HERMES_TITLE_RE = re.compile(r"^hermes\b", re.IGNORECASE)
+HERMES_PROMPT_RE = re.compile(r"^❯\s*$|^❯\s+\S")
+HERMES_BLOCKING_RE = re.compile(
+    r"⚠ approval required|Enter confirm · Y/N quick"
+    r"|Tab/Shift\+Tab switch question|type what Hermes should do instead"
+)
+PROMPT_WINDOW = 12  # blocking-card footers sit just above the bottom metrics line
+
+# Codex title vocabulary (codex-rs: "run-state text (Ready, Working, Thinking)").
+CODEX_BUSY_STATES = {"working", "thinking"}
+CODEX_TITLE_APP_RE = re.compile(r"(^|\s\|\s)codex(\s\|\s|$)", re.IGNORECASE)
+# "Spinner while working, action-required message while blocked" (activity field).
+CODEX_BLOCKED_RE = re.compile(
+    r"approval|action required|waiting for|needs your|input required|review", re.I
+)
+
+STATE_PRIO = {"waiting": 2, "working": 1, "idle": 0}
+
+_tmux_cmd = None
+_notify_cmd = None
+
+
+def tmux(*args):
+    global _tmux_cmd
+    if _tmux_cmd is None:
+        import shutil
+        _tmux_cmd = shutil.which("tmux") or "/usr/bin/tmux"
+    return subprocess.run([_tmux_cmd, *args], capture_output=True, text=True, timeout=10)
+
+
+def list_panes():
+    """Take one snapshot, deduplicating panes in linked windows."""
+    out = tmux("list-panes", "-a", "-F",
+               "#{pane_id}\t#{window_id}\t#{session_name}:#{window_index}.#{pane_index}"
+               "\t#{pane_current_command}\t#{@agent-state}\t#{@agent-app}\t#{@agent-worst}"
+               "\t#{session_attached}\t#{window_active}\t#{pane_active}\t#{pane_title}").stdout
+    panes = {}
+    for line in out.splitlines():
+        fields = line.split("\t", 10)
+        if len(fields) != 11:
+            continue
+        pane, win, label, command, state, app, worst, attached, active_win, active_pane, title = fields
+        focused = attached != "0" and active_win == active_pane == "1"
+        if pane not in panes or focused:
+            panes[pane] = {"pane": pane, "win": win, "label": label, "title": title,
+                           "cmd": command, "state": state, "app": app, "worst": worst,
+                           "focused": focused}
+    return list(panes.values())
+
+
+def update_option(scope, target, option, previous, value):
+    if previous == value:
+        return
+    if value:
+        tmux("set-option", scope, "-t", target, option, value)
+    else:
+        tmux("set-option", scope + "u", "-t", target, option)
+
+
+def capture_tail(pane):
+    cap = tmux("capture-pane", "-p", "-t", pane)
+    if cap.returncode != 0:
+        return []
+    return (cap.stdout or "").splitlines()[-PROMPT_WINDOW:]
+
+
+def notify(app, pane, title):
+    """Desktop notification when codex needs attention (missing in tmux:
+    codex's OSC-9 desktop notifications don't reach Wayland compositors)."""
+    global _notify_cmd
+    if _notify_cmd is None:
+        _notify_cmd = "/usr/bin/notify-send"
+        if not os.path.exists(_notify_cmd):
+            return
+    try:
+        subprocess.run(
+            [_notify_cmd, "-u", "low", "-t", "8000", "-a", "tmux-agent-state",
+             f"{app} ▸ needs you", f"{pane} — {title}"],
+            timeout=5, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def classify_codex(pane_info, prev):
+    """(state, app) from the codex TUI title, or None if not a codex pane."""
+    title = pane_info["title"]
+    if not (CODEX_TITLE_APP_RE.search(title) or pane_info["cmd"] == "codex"):
+        return None
+    fields = [f.strip() for f in title.split("|")]
+    run_state = next((f.lower() for f in fields if f.lower() in CODEX_BUSY_STATES
+                      or f.lower() == "ready"), "")
+    if run_state in CODEX_BUSY_STATES:
+        if any(CODEX_BLOCKED_RE.search(f) for f in fields):
+            return "waiting", "codex"
+        return "working", "codex"
+    # Ready: field 0 keeps the last action after a turn — a finished result.
+    if run_state == "ready" and (prev == "waiting" or (prev == "working" and fields[0])):
+        return "waiting", "codex"
+    return "idle", "codex"
+
+
+def classify_hermes(pane_info, prev):
+    """(state, app) from hermes TUI content, or None if not a hermes pane."""
+    title = pane_info["title"]
+    if not HERMES_TITLE_RE.match(title):
+        return None
+    tail = capture_tail(pane_info["pane"])
+    if any(HERMES_BLOCKING_RE.search(ln) for ln in tail):
+        return "waiting", "hermes"
+    if any(HERMES_PROMPT_RE.match(ln) for ln in tail):
+        # Finished turn just now -> waiting; long-idle prompt stays idle.
+        return ("waiting", "hermes") if prev in {"working", "waiting"} else ("idle", "hermes")
+    return "working", "hermes"
+
+
+def classify_one(pane_info, notify_ok=True):
+    pane = pane_info["pane"]
+    prev, prev_app = pane_info["state"], pane_info["app"]
+    state, app = (
+        classify_codex(pane_info, prev if prev_app == "codex" else "")
+        or classify_hermes(pane_info, prev if prev_app == "hermes" else "")
+        or ("", "")
+    )
+    update_option("-p", pane, "@agent-state", prev, state)
+    update_option("-p", pane, "@agent-app", prev_app, app)
+    if (state == "waiting" and (prev, prev_app) != (state, app)
+            and notify_ok and not pane_info["focused"]):
+        notify(app, pane_info["label"], pane_info["title"])
+    return state or None
+
+
+def sweep():
+    panes = list_panes()
+    current = {}
+    worst = {}
+    for info in panes:
+        win = info["win"]
+        current[win] = info["worst"]
+        state = classify_one(info)
+        if STATE_PRIO.get(state, 0) > STATE_PRIO.get(worst.get(win), 0):
+            worst[win] = state
+    # Window aggregate drives the status-bar window-entry colour.
+    for win, previous in current.items():
+        update_option("-w", win, "@agent-worst", previous, worst.get(win, ""))
+
+
+def visit(pane):
+    """pane-focus-in: the user looked at the pane; a waiting result is seen."""
+    state = tmux("show-options", "-pv", "-t", pane, "@agent-state").stdout.strip()
+    if state == "waiting":
+        update_option("-p", pane, "@agent-state", state, "idle")
+
+
+def debug():
+    panes = list_panes()
+    rows = []
+    for info in panes:
+        state = info["state"]
+        if state:
+            rows.append(f"{info['pane']:>8}  {state:<8} {info['title'][:70]}")
+    print("\n".join(rows) or "no agent panes")
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "sweep"
+    if cmd == "sweep":
+        sweep()
+    elif cmd == "classify" and len(sys.argv) > 2:
+        info = next((p for p in list_panes() if p["pane"] == sys.argv[2]), None)
+        print(classify_one(info, notify_ok=False) if info else "no such pane")
+    elif cmd == "visit" and len(sys.argv) > 2:
+        visit(sys.argv[2])
+    elif cmd == "debug":
+        debug()
+    else:
+        sys.exit("usage: tmux-agent-state [sweep|classify <pane>|visit <pane>|debug]")
+
+
+if __name__ == "__main__":
+    main()
