@@ -111,6 +111,12 @@ into the register at the bottom instead of being renumbered.
 
 ## Install kit / image generation
 
+35. **Keep credentials out of the ISO.** `build-iso.sh` currently copies
+    `user_credentials.json` into the source profile and the finished image.
+    Prompt at boot and pass archinstall a private temporary credentials file,
+    or use archinstall's encrypted credentials file with a separately supplied
+    decryption key. Keep real passwords off reusable boot media.
+
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once
     sbctl keys exist). Setting `SOURCE_DATE_EPOCH` / normalizing mtimes
