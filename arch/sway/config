@@ -120,6 +120,8 @@ bindsym $mod+i exec $browser
 # launcher: fzf in a floating foot window — apps, home files, shell commands
 bindsym $mod+d exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" foot --app-id=launcher ~/.config/sway/scripts/launcher
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
+# notes scratchpad: floating quick-capture window; press again to focus the open one
+bindsym $mod+Shift+n exec sh -c 'swaymsg "[app_id=notepad] focus" >/dev/null 2>&1 || exec foot --app-id=notepad -e note'
 # cava visualizer: focus the open one instead of stacking a second
 bindsym $mod+c exec sh -c 'swaymsg "[app_id=cava] focus" >/dev/null 2>&1 || exec foot --app-id=cava -e cava'
 # screensaver toggle: randomized fish; keepawake ⚡ blocks starts, mod+a again
@@ -309,6 +311,8 @@ for_window [window_role="dialog"] floating enable, border pixel $float_border
 for_window [window_type="dialog"] floating enable, border pixel $float_border
 # launcher: centered floating picker window
 for_window [app_id="launcher"] floating enable, border pixel $float_border, resize set width 1200 px height 700 px, move position center
+# notes scratchpad: centered floating window
+for_window [app_id="notepad"] floating enable, border pixel $float_border, resize set width 1000 px height 700 px, move position center
 # Steam Big Picture (Moonlight "Steam" tile): open on its own workspace so it
 # never buries the desktop — BPM maps as a fullscreen view on the CURRENT
 # workspace and reads as "the desktop closed", though it never actually exits.

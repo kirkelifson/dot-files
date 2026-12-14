@@ -126,6 +126,7 @@ if os.path.exists(sway_cfg):
     check("adaptive_sync on" in sc, "sway config enables VRR (adaptive_sync)")
     check("shot-region" in sc, "sway config binds screenshot scripts")
     check("rec-region" in sc, "sway config binds the rec-region script")
+    check("$mod+Shift+n" in sc, "sway config binds the note scratchpad")
 
 # autostart.sh size query must be disk-only (-d): without it, lsblk lists
 # partitions too and int() chokes on multi-line output (real bug, fixed 2026-11)

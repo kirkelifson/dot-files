@@ -31,6 +31,7 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 | `$mod+i` | Firefox (`$mod+b` is taken by i3-standard `splith`) |
 | `$mod+d` | launcher — fzf app/file/command picker (floating foot) |
 | `$mod+p` | clipboard picker (cliphist → wofi → paste) |
+| `$mod+Shift+n` | notes scratchpad — floating foot window running `note` (`~/notes/scratch.md` in `$EDITOR`); press again to focus the open one |
 | `$mod+c` | cava audio visualizer in a foot window; pressing it again focuses the open one |
 | `$mod+a` | screensaver toggle — randomized fish fullscreen (bypasses the fullscreen/mic gate; keepawake ⚡ blocks starts); press again to dismiss it, no locking; the machine locks after 10 idle minutes as usual |
 | `$mod+x` | spectrogram — the scrolling heat-map visualizer (`cava -p config-raw \| cava-spectrogram`) in a foot window; pressing it again focuses the open one |

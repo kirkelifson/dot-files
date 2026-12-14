@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Personal scratchpad: one always-there notes file that opens in your editor,
+# keeps everything you wrote across close/reopen, and can be archived and
+# reopened later.
+#
+# Notes live in ~/notes — deliberately OUTSIDE the dot-files repo, so they can
+# never be committed.
+#
+# Usage:
+#   note            open the current scratchpad (in $VISUAL/$EDITOR, default nvim)
+#   note -a [tag]   archive the scratchpad to ~/notes/archive/ and start fresh
+#   note -o [name]  open an archived pad in place (fzf picker when no name given)
+#   note -l         list archives
+#   note -r [name]  restore an archive as the current scratchpad (the current
+#                   pad is archived first, so nothing is ever lost)
+
+set -euo pipefail
+
+NOTES_DIR="${NOTES_DIR:-$HOME/notes}"
+CURRENT="$NOTES_DIR/scratch.md"
+ARCHIVE_DIR="$NOTES_DIR/archive"
+EDITOR_CMD="${VISUAL:-${EDITOR:-nvim}}"
+
+usage() {
+	sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+	exit "${1:-0}"
+}
+
+die() {
+	printf 'note: %s\n' "$1" >&2
+	exit 1
+}
+
+ensure_current() {
+	mkdir -p "$NOTES_DIR"
+	if [ ! -e "$CURRENT" ]; then
+		printf '# Scratchpad\n' >"$CURRENT"
+	fi
+	# A per-day divider so reopened sessions stay readable; appended only once
+	# per day, at the end of the file.
+	local divider
+	divider="# ---- $(date +%F) ----"
+	if ! grep -qxF "$divider" "$CURRENT"; then
+		printf '\n%s\n\n' "$divider" >>"$CURRENT"
+	fi
+}
+
+archive_current() {
+	local tag="$1" stem dest index=0
+	mkdir -p "$ARCHIVE_DIR"
+	stem="$ARCHIVE_DIR/$(date +%Y-%m-%d_%H%M%S)"
+	if [ -n "$tag" ]; then
+		# Keep archive names filesystem-safe.
+		tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '-')"
+		stem="$stem-$tag"
+	fi
+	if [ ! -s "$CURRENT" ]; then
+		printf 'scratchpad empty — nothing to archive\n'
+		return
+	fi
+	# Reserve the filename atomically so same-second archives cannot collide.
+	dest="$stem.md"
+	while :; do
+		if [[ ! -e $dest && ! -L $dest ]] && (set -C; : >"$dest") 2>/dev/null; then
+			break
+		fi
+		[[ -e $dest || -L $dest ]] || die "could not reserve archive '$dest'"
+		index=$((index + 1))
+		dest="$stem.$index.md"
+	done
+	if ! mv -f "$CURRENT" "$dest"; then
+		rm -f -- "$dest"
+		die "could not archive '$CURRENT'"
+	fi
+	printf 'archived: %s\n' "$dest"
+	if ! (set -C; printf '# Scratchpad\n' >"$CURRENT") 2>/dev/null; then
+		[[ -f $CURRENT ]] || die "could not create '$CURRENT'"
+	fi
+}
+
+pick_archive() {
+	# Match by substring when a name is given; fzf picker otherwise.
+	if [ -n "$1" ]; then
+		local match
+		match="$(find "$ARCHIVE_DIR" -maxdepth 1 -name '*.md' -printf '%f\n' 2>/dev/null |
+			grep -F -- "$1" | head -n 1)" || true
+		[ -n "$match" ] || die "no archive matching '$1' (try: note -l)"
+		printf '%s/%s' "$ARCHIVE_DIR" "$match"
+	else
+		command -v fzf >/dev/null 2>&1 || die "install fzf for the picker, or: note -o <name>"
+		local match
+		match="$(find "$ARCHIVE_DIR" -maxdepth 1 -name '*.md' -printf '%f\n' 2>/dev/null |
+			fzf --prompt='reopen archive> ')" || die 'nothing selected'
+		printf '%s/%s' "$ARCHIVE_DIR" "$match"
+	fi
+}
+
+case "${1:-}" in
+-h | --help) usage 0 ;;
+-l | --list)
+	ls -1t "$ARCHIVE_DIR"/*.md 2>/dev/null || echo 'no archives yet'
+	;;
+-a | --archive)
+	archive_current "${2:-}"
+	;;
+-o | --open)
+	[ -d "$ARCHIVE_DIR" ] || die 'no archives yet'
+	file="$(pick_archive "${2:-}")"
+	exec "$EDITOR_CMD" "$file"
+	;;
+-r | --restore)
+	[ -d "$ARCHIVE_DIR" ] || die 'no archives yet'
+	file="$(pick_archive "${2:-}")"
+	archive_current "before-restore"
+	cp "$file" "$CURRENT"
+	echo "restored $file into the scratchpad"
+	;;
+"")
+	ensure_current
+	exec "$EDITOR_CMD" "$CURRENT"
+	;;
+*)
+	usage 1
+	;;
+esac

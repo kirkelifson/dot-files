@@ -283,5 +283,6 @@ sourced in the interactive block.
 | `osx-restart-dock/finder/menubar` | macOS UI restarts |
 | `password` | Random password generator (Ruby) |
 | `plan` / `weekly-plan` | Open today's / this week's `~/plan/MM-DD-YY.plan` note |
+| `note` | Persistent scratchpad: `note` opens `~/notes/scratch.md` in `$EDITOR` (content survives close/reopen; a dated divider is added once per day); `-a [tag]` archives it to `~/notes/archive/` and starts fresh, `-o [tag]` / `-l` / `-r [tag]` reopen / list / restore archives. Notes live outside the repo on purpose |
 | `sentry-user-ids` | Flatten a CSV id column to a comma-joined list |
 | `load-ocaml` | macOS opam init helper |
