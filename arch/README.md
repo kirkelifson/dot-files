@@ -345,9 +345,10 @@ arch/
 ./arch/flash-usb.sh /dev/sdb      # Linux — you supply the device
 ```
 
-The device argument is required (no prompts) — `find-usb.sh` exists
-specifically so you can look it up first. The whole disk is overwritten
-and the stick is ejected when done. Boot via F12 on the Gigabyte board.
+Use `find-usb.sh` to look up the device before flashing. The script requires a
+whole device and overwrites it without prompting. On macOS it ejects the stick
+after writing. On Linux it flushes the write before reporting completion.
+Boot via F12 on the Gigabyte board.
 
 ### Install flow (dedicated-drive dual boot: Arch on the Crucial P3, Windows untouched on its own 980 Pro)
 

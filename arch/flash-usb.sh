@@ -32,24 +32,50 @@ echo "Target: $DEV  (entire disk will be overwritten)"
 case "$OS" in
   Darwin)
     # Accept both /dev/diskN and /dev/rdiskN; normalize to rdisk for dd.
+    if [[ ! $DEV =~ ^/dev/r?disk[0-9]+$ ]]; then
+      echo "error: $DEV is not a whole disk — run ./arch/find-usb.sh" >&2
+      exit 1
+    fi
     [[ "$DEV" == /dev/disk* ]] && DEV="${DEV/disk/rdisk}"
     DISK="${DEV/rdisk/disk}"   # unmount/eject need the block device
-    if ! diskutil info "$DISK" >/dev/null 2>&1; then
-      echo "error: $DISK does not exist — run ./arch/find-usb.sh" >&2
+    if [[ $(diskutil info -plist "$DISK" | plutil -extract Internal raw -o - -) != false ]]; then
+      echo "error: $DISK is not an external disk — run ./arch/find-usb.sh" >&2
       exit 1
     fi
     diskutil unmountDisk "$DISK"
     sudo dd "if=$ISO" "of=$DEV" bs=4m status=progress
     diskutil eject "$DISK"
+    echo "Done. $DEV written with $(basename "$ISO") and ejected."
     ;;
   Linux)
-    if [[ ! -b "$DEV" ]]; then
-      echo "error: $DEV is not a block device — run ./arch/find-usb.sh" >&2
+    if ! device=$(readlink -f -- "$DEV") \
+      || ! details=$(lsblk -dnro TYPE,TRAN -- "$device") \
+      || [[ $details != 'disk usb' ]]; then
+      echo "error: $DEV is not a whole USB disk — run ./arch/find-usb.sh" >&2
       exit 1
     fi
-    sudo umount "${DEV}?"* 2>/dev/null || true
-    sudo dd "if=$ISO" "of=$DEV" bs=4M status=progress oflag=direct sync
-    sync
+    DEV=$device
+    # Raw output escapes whitespace in MOUNTPOINTS. Refuse active mapped
+    # devices and swap, and use lsblk's device tree instead of a name glob.
+    inventory=$(lsblk -rno PATH,TYPE,MOUNTPOINTS -- "$DEV")
+    while read -r device type mounts; do
+      if [[ $type != disk && $type != part ]]; then
+        echo "error: $device is an active $type device; disconnect it before flashing" >&2
+        exit 1
+      fi
+      case "\x0a${mounts}\x0a" in
+        *'\x0a/\x0a'*|*'\x0a[SWAP]\x0a'*)
+          echo "error: $device is in use by the running system" >&2
+          exit 1 ;;
+      esac
+    done <<< "$inventory"
+    while read -r device _ mounts; do
+      if [[ -n $mounts ]]; then
+        sudo umount --all-targets -- "$device"
+      fi
+    done <<< "$inventory"
+    sudo dd "if=$ISO" "of=$DEV" bs=4M status=progress conv=fsync
+    echo "Done. $DEV written with $(basename "$ISO"). You can remove it now."
     ;;
   *)
     echo "error: unsupported OS $OS" >&2
@@ -57,5 +83,4 @@ case "$OS" in
     ;;
 esac
 
-echo ""
-echo "Done. $DEV written with $(basename "$ISO") and ejected — boot it via F12 on the Gigabyte board."
+echo "Boot it via F12 on the Gigabyte board."
