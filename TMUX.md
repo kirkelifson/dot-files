@@ -114,8 +114,11 @@ Useful but easy to miss:
 - `C-a` `[` then `/` — search scrollback; `n`/`N` repeat forward/backward
 - The status bar tells you state: `^A` prefix held, `COPY` in copy mode,
   `ZOOM` pane zoomed, left side shows session + host + the focused pane's
-  directory; red window = bell (an agent rang for you), health segment
-  appears only on dead panes or failed units
+  directory; a red window entry = an agent in that window needs you (or rang
+  the bell), health segment appears only on dead panes or failed units. Pane
+  borders show agent state (bin/tmux-agent-state): red `● <app> needs you`
+  stays on the pane until you look at it, accent `●` = working, dim `○` =
+  idle at its prompt
 - `C-a` `r` after editing `.tmux.conf` — no need to re-attach
 
 ---
