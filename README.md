@@ -19,7 +19,7 @@ The install script is idempotent — safe to run multiple times. It will:
 - Install language runtimes via mise (Ruby, Node, Python, Go, Elixir, Rust; automatic runtime installation is skipped on FreeBSD)
 - Install vim packages
 
-`DOTFILES_CI=1 ./install` skips the slow, network-heavy steps (system package installation, `mise install`) — useful for a quick local relink. CI runs skip them automatically, since `install` also honors the standard `$CI` variable.
+Use `./install --link-only` for an offline relink without package, plugin, font, or shell setup. `CI` and `DOTFILES_CI` select the CI path, which skips bulk system packages, `mise install`, and `chsh` while still exercising the rest of the installer.
 
 ### What's Included
 

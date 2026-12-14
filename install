@@ -7,7 +7,7 @@ os="$(uname -s)"
 # A CI run skips the slow/heavy steps below: bulk Homebrew/apt package
 # installs and mise's language-runtime compilation. Auto-detected via the
 # standard $CI variable (set by GitHub Actions and most other CI systems);
-# set DOTFILES_CI=1 to force it elsewhere (e.g. a fast local relink).
+# set DOTFILES_CI=1 to force it elsewhere. --link-only is the offline mode.
 is_ci() {
   [ -n "${CI:-}" ] || [ -n "${DOTFILES_CI:-}" ]
 }
@@ -231,7 +231,8 @@ link_dotfiles() {
   if [ -d "$dir/.vim" ]; then
     printf '\t[>] Setting up ~/.vim\n'
     mkdir -p ~/.vim
-    cp -r "$dir/.vim/syntax" ~/.vim/ 2>/dev/null || true
+    cp -R "$dir/.vim/syntax" ~/.vim/ 2>/dev/null || true
+    mkdir -p ~/.vim/tmp ~/.vim/undo
   fi
 
   # ~/bin: same guard as the top-level dotfiles — back up a pre-existing REAL
@@ -351,22 +352,23 @@ setup_omarchy_tmux() {
 }
 
 setup_vim_packages() {
-  mkdir -p ~/.vim/tmp ~/.vim/undo
-
-  if [ ! -d ~/.vim/pack/bundle/start ]; then
-    printf '[+] Adding vim packages.\n'
-    mkdir -p ~/.vim/pack/bundle/start
-    git clone https://github.com/AlessandroYorba/Sierra ~/.vim/pack/bundle/start/Sierra &> /dev/null
-    git clone https://github.com/itchyny/lightline.vim ~/.vim/pack/bundle/start/lightline.vim &> /dev/null
-    git clone https://github.com/ervandew/supertab.git ~/.vim/pack/bundle/start/supertab &> /dev/null
-    git clone https://github.com/airblade/vim-gitgutter ~/.vim/pack/bundle/start/vim-gitgutter &> /dev/null
-  else
-    printf '[+] Updating vim packages.\n'
-    local package
-    for package in ~/.vim/pack/bundle/start/*/; do
-      git -C "$package" pull &> /dev/null
-    done
-  fi
+  local start="$HOME/.vim/pack/bundle/start" package url failures=0
+  mkdir -p "$start"
+  for package in "$start"/*/; do
+    if [ -e "$package/.git" ]; then
+      git -C "$package" pull --ff-only || failures=1
+    fi
+  done
+  for url in https://github.com/AlessandroYorba/Sierra \
+    https://github.com/itchyny/lightline.vim \
+    https://github.com/ervandew/supertab \
+    https://github.com/airblade/vim-gitgutter; do
+    package="$start/${url##*/}"
+    if [ ! -e "$package/.git" ]; then
+      git clone "$url" "$package" || failures=1
+    fi
+  done
+  return "$failures"
 }
 
 install_fonts() {
@@ -579,7 +581,7 @@ install_bun_globals() {
     pkg="${pkg%%#*}"
     pkg="$(echo "$pkg" | tr -d '[:space:]')"
     [ -n "$pkg" ] || continue
-    if bun pm ls -g 2> /dev/null | grep -qF "$pkg"; then
+    if bun pm ls -g 2> /dev/null | grep -F "$pkg" > /dev/null; then
       printf '\t[>] %s already installed\n' "$pkg"
     else
       bun add -g "$pkg"
@@ -588,16 +590,28 @@ install_bun_globals() {
 }
 
 # --- Main ---
+case "$#:${1:-}" in
+  0:) link_only=0 ;;
+  1:--link-only) link_only=1 ;;
+  1:-h|1:--help) printf 'Usage: %s [--link-only]\n' "$0"; exit 0 ;;
+  *) printf 'Usage: %s [--link-only]\n' "$0" >&2; exit 2 ;;
+esac
 if [ "$os" = "FreeBSD" ]; then
   export PATH="/usr/local/bin:/usr/local/sbin:$PATH"
 fi
 check_uncommitted_changes
 printf 'Installing dot-files:\n'
-install_system_packages
-ensure_git_pager
+if [ "$link_only" -eq 0 ]; then
+  install_system_packages
+  ensure_git_pager
+fi
 link_dotfiles
 link_config_dirs
 link_agent_configs
+if [ "$link_only" -eq 1 ]; then
+  printf '[+] Dotfiles linked.\n'
+  exit 0
+fi
 setup_vim_packages
 install_fonts
 install_ghostty_terminfo

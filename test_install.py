@@ -72,6 +72,51 @@ class InstallTests(unittest.TestCase):
             grep -qx local "$HOME/bin-backup/my-local-script"
         ''')
 
+    def test_link_only_skips_network_and_system_setup(self):
+        self.run_shell('''
+            mkdir "$HOME/stubs"
+            for cmd in git curl sudo fish vim mise bun brew apt-get pkg pacman launchctl; do
+                printf '#!/bin/sh\nprintf "%%s\\n" "$0" >> "$HOME/unexpected"\nexit 1\n' > "$HOME/stubs/$cmd"
+                chmod +x "$HOME/stubs/$cmd"
+            done
+            cp -R "$dir/.vim" "$HOME/vim-fixture"
+            mkdir "$HOME/checkout"
+            cp "$dir/install" "$HOME/checkout/install"
+            mv "$HOME/vim-fixture" "$HOME/checkout/.vim"
+            ln -s "$dir/.config" "$HOME/checkout/.config"
+            ln -s "$dir/bin" "$HOME/checkout/bin"
+            ln -s "$dir/.vimrc" "$HOME/checkout/.vimrc"
+            PATH="$HOME/stubs:$PATH" bash "$HOME/checkout/install" --link-only
+            test ! -e "$HOME/unexpected"
+            test -L "$HOME/.vimrc"
+            test -L "$HOME/.config/fish"
+            test -d "$HOME/.vim/undo"
+        ''')
+
+    def test_vim_packages_retry_only_missing_clone(self):
+        self.run_shell('''
+            git() {
+                if [ "$1" = clone ]; then
+                    echo "${3##*/}" >> "$HOME/clones"
+                    if [ "${3##*/}" = Sierra ] && [ ! -f "$HOME/retry" ]; then
+                        touch "$HOME/retry"
+                        return 1
+                    fi
+                    mkdir -p "$3/.git"
+                else
+                    test "$3 $4" = "pull --ff-only"
+                fi
+            }
+            if setup_vim_packages; then exit 1; fi
+            start="$HOME/.vim/pack/bundle/start"
+            test ! -e "$start/Sierra"
+            test -d "$start/vim-gitgutter/.git"
+            : > "$HOME/clones"
+            setup_vim_packages
+            test -d "$start/Sierra/.git"
+            test "$(cat "$HOME/clones")" = Sierra
+        ''')
+
     @unittest.skipUnless(shutil.which('fish'), 'fish is not installed')
     def test_arch_bin_path_in_noninteractive_fish(self):
         self.run_shell('''

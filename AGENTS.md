@@ -13,8 +13,8 @@ the home directory; it is idempotent and safe to re-run at any time.
 - `install` — organized as linear stage functions (`install_system_packages`,
   `link_dotfiles`, `setup_fish_shell`, …) called in order at the bottom of the
   file; skim that final block to see the whole flow. Heavy steps (bulk
-  packages, runtime compilation, `chsh`) are skipped when `$CI` is set, or
-  forced locally with `DOTFILES_CI=1 ./install` (e.g. a fast relink).
+  packages, runtime compilation, `chsh`) are skipped when `$CI` or
+  `$DOTFILES_CI` is set. Use `./install --link-only` for a fast offline relink.
 - `.config/` — fish, nvim, ghostty, waybar, fastfetch, cava, mpv, opencode, mise,
   mako, gtk-3.0, gtk-4.0. `install`
   links fish/waybar/fastfetch/cava/mpv, nvim, ghostty, the mise fragment, and the
