@@ -58,7 +58,7 @@ esac
 need_root=1
 if [[ $cmd == list ]]; then
   need_root=0
-elif [[ $cmd == template ]] && printf '%s\n' "$@" | grep -q '^/'; then
+elif [[ $cmd == template ]] && grep -q '^/' <<< "$(printf '%s\n' "$@")"; then
   need_root=0
 fi
 if [[ $need_root == 1 && $EUID -ne 0 && ${ALLOW_NON_ROOT:-0} != 1 ]]; then
@@ -71,13 +71,13 @@ fi
 load_rows() { # <file> -> ROWS (newline-joined rows, no trailing newline)
   local file=$1 line spec mp type opts extra
   ROWS=""
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n $line ]]; do
     [[ -z ${line//[[:space:]]/} ]] && continue
     case "$line" in "$REVIEW_TAG"*) : ;; *) continue ;; esac
     die "$file still carries the REVIEW marker — confirm the list, delete that line, then: sudo local-drives apply"
   done < "$file"
   ROWS=""
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n $line ]]; do
     if [[ -z ${line//[[:space:]]/} ]]; then continue; fi
     case "$line" in '#'*) continue ;; esac
     # TSV file rows are authored TAB-separated; re-split on \x1f (US)
@@ -90,6 +90,9 @@ load_rows() { # <file> -> ROWS (newline-joined rows, no trailing newline)
     fi
     if [[ -z $spec || -z $mp || -z $type || -z $opts ]]; then
       die "malformed row (empty field): $line"
+    fi
+    if [[ ! $type =~ ^[[:alnum:]_.+-]+$ ]]; then
+      die "invalid filesystem type: $type"
     fi
     if [[ $spec =~ ^(UUID|PARTUUID|PARTLABEL|LABEL)=.+ ]]; then
       :
@@ -185,7 +188,7 @@ cmd_template() {
 }
 
 # ---- apply -------------------------------------------------------------
-cmd_apply() {
+cmd_apply() (
   local file="${1:-$DRIVES_FILE}"
   if [[ ! -r $file ]]; then
     die "$file not found — generate one first: sudo local-drives template"
@@ -200,7 +203,7 @@ cmd_apply() {
   local rows="" line spec mp type opts uuid
   while IFS= read -r line; do
     IFS=$'\x1f' read -r spec mp type opts <<<"$line"
-    rows+="$spec $mp $type $opts 0 0"$'\n'
+    rows+="${spec// /\\040} ${mp// /\\040} $type ${opts// /\\040} 0 0"$'\n'
     if [[ $spec == UUID=* ]]; then
       uuid=${spec#UUID=}
       if ! blkid -U "$uuid" > /dev/null 2>&1; then
@@ -210,32 +213,37 @@ cmd_apply() {
   done < <(printf '%s' "$ROWS")
   local block="$BLOCK_BEGIN"$'\n'"$rows"$BLOCK_END
 
-  local tmp
-  if ! grep -qxF "$BLOCK_END" "$FSTAB_FILE"; then
-    cp -- "$FSTAB_FILE" "$FSTAB_FILE.pre-local-drives"
-  fi
+  local tmp diagnostics
   tmp=$(mktemp "$(dirname -- "$FSTAB_FILE")/.fstab.XXXXXX")
-  awk -v begin="$BLOCK_BEGIN" -v end="$BLOCK_END" -v blk="$block" '
+  trap 'rm -f -- "$tmp"' EXIT
+  # Pass the block outside awk's -v escape processing to preserve fstab escapes.
+  LOCAL_DRIVES_BLOCK="$block" awk -v begin="$BLOCK_BEGIN" -v end="$BLOCK_END" '
+    BEGIN                 { blk=ENVIRON["LOCAL_DRIVES_BLOCK"] }
     index($0, end) == 1   { inblk=0; replaced=1; next }
     index($0, begin) == 1 { inblk=1; if (!replaced) printf "%s\n", blk; replaced=1; next }
     inblk                 { next }
     { print }
     END { if (!replaced) printf "\n%s\n", blk }
   ' "$FSTAB_FILE" > "$tmp"
-  if [[ $EUID -eq 0 ]]; then
-    install -o root -g root -m 644 "$tmp" "$FSTAB_FILE"
-  else
-    cp -- "$tmp" "$FSTAB_FILE"
-    chmod 644 "$FSTAB_FILE"
+  # Check the parser diagnostics as well as the exit code: findmnt can ignore
+  # a broken row and still list the others. This also works for unplugged disks.
+  if ! diagnostics=$(findmnt --fstab --tab-file "$tmp" 2>&1 >/dev/null) || [[ -n $diagnostics ]]; then
+    die "generated fstab failed validation${diagnostics:+: $diagnostics}"
   fi
-  rm -f -- "$tmp"
+  if ! grep -qxF "$BLOCK_END" "$FSTAB_FILE" && [[ ! -e $FSTAB_FILE.pre-local-drives ]]; then
+    cp -- "$FSTAB_FILE" "$FSTAB_FILE.pre-local-drives"
+  fi
+  if [[ $EUID -eq 0 ]]; then
+    chown root:root "$tmp"
+  fi
+  chmod 644 "$tmp"
+  mv -fT -- "$tmp" "$FSTAB_FILE"
 
   # Mountpoints, then activation. daemon-reload regenerates the systemd
   # mount/automount units from fstab; automount units give on-access
   # mounting with idle unmount — platters stay spun down between uses.
-  local mp
   while IFS=$'\x1f' read -r _ mp _; do
-    mkdir -p -- "$mp"
+    mkdir -p -- "$(decode_mountpoint "$mp")"
   done < <(printf '%s' "$ROWS")
   systemctl daemon-reload
   # Drive EVERYTHING through systemd units: a plain `mount -a` mounts the
@@ -243,8 +251,9 @@ cmd_apply() {
   # .automount units dead (start fails "already mounted") and loses the
   # idle unmount until the next reboot. Starting the .mount unit handles
   # plain rows just as well as mount -a.
-  local mp unit
+  local unit
   while IFS=$'\x1f' read -r _ mp _ opts; do
+    mp=$(decode_mountpoint "$mp")
     if grep -q x-systemd.automount <<<"$opts"; then
       # A direct mount (earlier mount -a, manual mount, previous state)
       # blocks the automount wrapper — stop it, then arm the automount.
@@ -261,6 +270,13 @@ cmd_apply() {
   done < <(printf '%s' "$ROWS")
   printf '[+] fstab updated with %s drive(s) from %s — state: local-drives list\n' \
     "$(printf '%s' "$ROWS" | grep -c .)" "$file"
+)
+
+decode_mountpoint() {
+  local path=$1
+  path=${path//\\040/ }
+  path=${path//\\011/$'\t'}
+  printf '%s' "${path//\\134/\\}"
 }
 
 # ---- list (lenient: works on a file still under REVIEW) -----------------
@@ -280,7 +296,7 @@ cmd_list() {
     IFS=$'\t' read -r spec mp _ <<<"$line"
     if [[ $mp == /* ]]; then
       printf '%-45s %-28s %s\n' "$spec" "$mp" \
-        "$(findmnt -nro FSTYPE --target "$mp" 2> /dev/null || echo 'not mounted')"
+        "$(findmnt -nro FSTYPE --target "$(decode_mountpoint "$mp")" 2> /dev/null || echo 'not mounted')"
     else
       echo "malformed row: $line"
     fi

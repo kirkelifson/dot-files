@@ -74,7 +74,8 @@ esc=$(printf '%s' "$pfx" | sed 's|^/||; s|/|-|g')
 printf '%s.%s\n' "$esc" "$sfx"
 SC
   elif [[ $s == findmnt ]]; then
-    printf '#!/usr/bin/env bash\necho ntfs3\nexit 0\n' > "$STUB/findmnt"
+    printf '#!/usr/bin/env bash\nif [[ $1 == --fstab ]]; then exec %q "$@"; fi\necho ntfs3\n' \
+      "$(command -v findmnt)" > "$STUB/findmnt"
   else
     printf '#!/usr/bin/env bash\necho "%s $*" > /dev/null\nexit 0\n' "$s" > "$STUB/$s"
   fi
@@ -175,4 +176,22 @@ if [[ -z $stop_line || -z $start_line || $stop_line -ge $start_line ]]; then
 fi
 if grep -qF 'mount -a' "$T/calls.log"; then fail "apply must not call mount -a"; fi
 
-echo "PASS: local-drives template/apply/list + opt-in, replace, remove, add, idempotency"
+# Preserve fstab escaping on write, and pass the decoded path to systemd.
+printf '%s\t%s\t%s\t%s' 'UUID=BAD0-0001' '/mnt/Media\040Library' 'vfat' 'nofail' >> "$T/tsv"
+env_run "$T/err" apply || { cat "$T/err" >&2; fail "apply refused a detached drive"; }
+grep -Fx 'UUID=BAD0-0001 /mnt/Media\040Library vfat nofail 0 0' "$T/fstab" > /dev/null \
+  || fail "escaped mountpoint missing from fstab"
+grep -Fx 'start mnt-Media Library.mount' "$T/calls.log" > /dev/null \
+  || fail "mountpoint was not decoded for activation"
+
+# findmnt may return success while reporting a parse error on stderr.
+printf 'malformed row\n' >> "$T/fstab"
+cp "$T/fstab" "$T/fstab.invalid"
+: > "$T/calls.log"
+if env_run "$T/err" apply; then fail "apply accepted a malformed fstab"; fi
+grep -F 'generated fstab failed validation' "$T/err" > /dev/null \
+  || fail "fstab validation failure wasn't reported"
+cmp "$T/fstab" "$T/fstab.invalid" || fail "failed validation replaced the fstab"
+[[ ! -s "$T/calls.log" ]] || fail "a mount was activated after failed validation"
+
+echo "PASS: local-drives template/apply/list + opt-in, replace, remove, add, idempotency, escaped paths, validation"
