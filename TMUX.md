@@ -29,6 +29,8 @@ terminal, look there.
 | `C-a` `c` | New window, opening in the current pane's directory |
 | `C-a` `B` | Break the focused pane out into its own window but stay where you are (`!` jumps there; the shell keeps its cwd either way) |
 | `C-a` `f` | tmux-sessionizer — fuzzy-pick a project session in a new window |
+| `C-a` `s` | Browse other sessions by recency. Up and Down preview the active pane, Enter switches, Esc cancels. |
+| `C-a` `Backspace` | Switch straight back to the last session |
 | `C-a` `C-f` | Fuzzy-search pane titles and visible screen text across sessions. Enter jumps to the selected pane. |
 | `C-a` `A` | Launch the tai multi-agent layout (agent / grid / git / monitor / debug) for the current pane's directory |
 | `C-a` `e` | Switch Agent menu: respawn the focused pane as Claude, OpenCode, Gemini, Grok, Hermes, monitor, or ops |
@@ -56,7 +58,7 @@ overrides.
 | `C-a` `x` | Kill pane (confirm) |
 | `C-a` `&` | Kill window |
 | `C-a` `,` / `$` | Rename window / session |
-| `C-a` `s` / `w` | Session list / window-and-pane tree |
+| `C-a` `w` | Window-and-pane tree |
 | `C-a` `d` | Detach (session keeps running) |
 | `C-a` `[` | Enter copy mode (scrollback; vi keys) |
 | `C-a` `]` | Paste buffer |

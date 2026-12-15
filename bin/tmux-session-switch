@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Browse tmux sessions without attaching to them for the preview.
+set -euo pipefail
+
+if [[ ${1:-} == --preview ]]; then
+  previous=''
+  while screen=$(tmux capture-pane -pe -t "$2:" 2>/dev/null); do
+    if [[ $screen != "$previous" ]]; then
+      printf '\033[2J%s\n' "$screen"
+      previous=$screen
+    fi
+    sleep 1
+  done
+  exit 0
+fi
+
+client=${1:?usage: tmux-session-switch <client-name> <session-id>}
+current=${2:?usage: tmux-session-switch <client-name> <session-id>}
+if ! command -v fzf >/dev/null; then
+  echo 'tmux-session-switch: fzf is required' >&2
+  exit 1
+fi
+
+filter="#{!=:#{session_id},$current}"
+format=$'#{session_id}\t#{session_name}'
+# Older tmux versions expose activity in formats but lack list-sessions -O.
+sessions=$(tmux list-sessions -O activity -f "$filter" -F "$format" 2>/dev/null ||
+  tmux list-sessions -f "$filter" -F $'#{session_activity}\t#{session_created}\t'"$format" |
+    LC_ALL=C sort -t $'\t' -k1,1nr -k2,2nr -k3.2,3nr | cut -f3-)
+
+if [[ -z $sessions ]]; then
+  echo 'No other tmux sessions' >&2
+  exit 1
+fi
+
+if selection=$(PATH="$HOME/bin:$PATH" FZF_DEFAULT_OPTS='' FZF_DEFAULT_OPTS_FILE='' fzf \
+  --prompt='Session> ' --layout=reverse --no-sort --delimiter=$'\t' --with-nth=2.. \
+  --preview='tmux-session-switch --preview {1}' \
+  --preview-window=down,65%,wrap,follow,noinfo --preview-label=' Active pane ' \
+  <<< "$sessions"); then
+  tmux switch-client -c "$client" -t "${selection%%$'\t'*}"
+else
+  case $? in
+    1|130) exit 0 ;; # No match or cancelled.
+    *) exit 1 ;;
+  esac
+fi

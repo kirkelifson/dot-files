@@ -144,6 +144,8 @@ the prefix through to a nested tmux (or a CLI like Claude Code).
 | `C-a h j k l` | move focus left / down / up / right |
 | `C-a H J K L` | resize pane 5 cells (repeatable) |
 | `C-a f` | tmux-sessionizer — pick/attach a project session |
+| `C-a s` | browse recent sessions with a live pane preview. Enter switches. |
+| `C-a Backspace` | switch straight back to the last session |
 | `C-a C-f` | fuzzy-search pane titles and visible text across tmux sessions, then jump to the selected pane |
 | `C-a A` | tmux-agents — multi-agent layout for current directory |
 | `C-a e` | switch the focused pane's program (menu: claude/opencode/gemini/grok/hermes, plus monitor/ops — also respawns a dead pane) |
