@@ -29,6 +29,7 @@ terminal, look there.
 | `C-a` `c` | New window, opening in the current pane's directory |
 | `C-a` `B` | Break the focused pane out into its own window but stay where you are (`!` jumps there; the shell keeps its cwd either way) |
 | `C-a` `f` | tmux-sessionizer — fuzzy-pick a project session in a new window |
+| `C-a` `C-f` | Fuzzy-search pane titles and visible screen text across sessions. Enter jumps to the selected pane. |
 | `C-a` `A` | Launch the tai multi-agent layout (agent / grid / git / monitor / debug) for the current pane's directory |
 | `C-a` `e` | Switch Agent menu: respawn the focused pane as Claude, OpenCode, Gemini, Grok, Hermes, monitor, or ops |
 | `C-a` `G` / `M` / `D` | Jump to the git / monitor / debug window by name, regardless of index |

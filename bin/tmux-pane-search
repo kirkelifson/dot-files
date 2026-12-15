@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Search the current screen of every pane on this tmux server.
+set -euo pipefail
+
+client=${1:?usage: tmux-pane-search <client-name>}
+if ! command -v fzf >/dev/null; then
+  echo 'tmux-pane-search: fzf is required' >&2
+  exit 1
+fi
+
+panes=$(tmux list-panes -a -F '#{session_id}:#{window_id}.#{pane_id} #{pane_id} #{session_name}:#{window_index}.#{pane_index} #{window_name} — #{pane_title}')
+
+rows=$(
+  while IFS=' ' read -r target pane label; do
+    # A pane can close while the picker is gathering screens.
+    if screen=$(tmux capture-pane -p -J -t "$pane" 2>/dev/null); then
+      screen=${screen//$'\n'/ }
+      printf '%s\t%s\t%s  %s\n' "$target" "$pane" "${label//$'\t'/ }" "${screen//$'\t'/ }"
+    fi
+  done <<< "$panes"
+)
+
+if [[ -z $rows ]]; then
+  echo 'tmux-pane-search: no panes to search' >&2
+  exit 1
+fi
+
+if selected=$(FZF_DEFAULT_OPTS='' FZF_DEFAULT_OPTS_FILE='' fzf \
+  --prompt='Pane search> ' --layout=reverse --no-hscroll \
+  --delimiter=$'\t' --with-nth=3.. \
+  --preview='tmux capture-pane -p -e -t {2}' --preview-window=down,60%,wrap \
+  <<< "$rows"); then
+  tmux switch-client -Z -c "$client" -t "${selected%%$'\t'*}"
+else
+  case $? in
+    1|130) exit 0 ;; # No match or cancelled.
+    *) exit 1 ;;
+  esac
+fi
