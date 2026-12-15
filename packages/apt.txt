@@ -50,7 +50,6 @@ gh
 lazygit
 git-delta
 git-absorb
-glab
 
 # CI / Linters
 shellcheck

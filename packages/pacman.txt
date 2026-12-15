@@ -49,7 +49,6 @@ github-cli
 lazygit
 git-delta
 git-absorb
-glab
 
 # CI / Linters
 shellcheck

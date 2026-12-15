@@ -47,7 +47,6 @@ brew "gh"               # GitHub CLI
 brew "lazygit"          # Terminal UI for git
 brew "git-delta"        # Syntax-highlighting pager for diffs (core.pager)
 brew "git-absorb"       # Auto-fixup commits onto the right parent
-brew "glab"             # GitLab CLI
 
 # --- CI / Linters ---
 brew "shellcheck"       # Bash linter, used by .github/workflows/lint.yml
