@@ -463,30 +463,29 @@ setup_vim_packages() {
   # vim-gitgutter were dropped — nvim covers completion natively and git
   # signs via gitsigns.nvim. Failures degrade to a warning: a plugin
   # update must never abort the whole install.
-  local start="$HOME/.vim/pack/bundle/start" url package branch
+  local start="$HOME/.vim/pack/bundle/start" url pin
   mkdir -p "$start"
-  for url in https://github.com/AlessandroYorba/Sierra \
-    https://github.com/itchyny/lightline.vim; do
+  # Plugins are pinned to audited commits; bump the SHAs deliberately,
+  # never follow a moving HEAD. Updates are `fetch origin <sha>` +
+  # `checkout <sha>`, so the deliberate detached-HEAD-at-pin state never
+  # breaks updates (no pull --ff-only, no detached-HEAD recovery dance).
+  while read -r url pin; do
+    [ -n "$url" ] || continue
     package="$start/${url##*/}"
     if [ ! -e "$package/.git" ]; then
       printf '\t[>] Cloning %s\n' "${url##*/}"
-      git clone "$url" "$package" || printf '\t[!] Could not clone %s\n' "$url"
-      continue
+      git clone --quiet "$url" "$package" \
+        && git -C "$package" checkout --quiet "$pin" \
+        || printf '\t[!] %s: clone or pin checkout failed\n' "${url##*/}"
+    else
+      git -C "$package" fetch --quiet origin "$pin" \
+        && git -C "$package" checkout --quiet "$pin" \
+        || printf '\t[!] %s: update skipped (fetch/checkout of pin failed)\n' "${url##*/}"
     fi
-    # A clone on a detached HEAD (checked out by sha) fails every
-    # `git pull --ff-only` and used to abort the whole install; recover
-    # onto the remote's default branch first.
-    if [ -z "$(git -C "$package" branch --show-current)" ]; then
-      branch=$(git -C "$package" ls-remote --symref origin HEAD 2>/dev/null |
-        awk '/^ref:/{sub("refs/heads/","",$2); print $2}') || true
-      if [ -n "$branch" ]; then
-        printf '\t[>] %s is on a detached HEAD — checking out %s\n' "${url##*/}" "$branch"
-        git -C "$package" checkout -q "$branch" || true
-      fi
-    fi
-    git -C "$package" pull --ff-only -q \
-      || printf '\t[!] %s: update skipped (git pull failed)\n' "${url##*/}"
-  done
+  done <<'PINLIST'
+https://github.com/AlessandroYorba/Sierra 2ec52616385b50f9580176d83209810549128402
+https://github.com/itchyny/lightline.vim 255f61db1a4cc36ee11eb479261d6bc471ed0819
+PINLIST
 }
 
 install_fonts() {

@@ -140,42 +140,38 @@ class InstallTests(unittest.TestCase):
             grep -Fq '.vimrc' "$HOME/err"
         ''')
 
-    def test_vim_packages_never_abort_and_recover_detached_head(self):
-        # Sierra's first clone fails (transient network error) and lightline
-        # sits on a detached HEAD (checked out by sha): setup must warn and
-        # keep going — a plugin problem must never abort the whole install —
-        # and the detached clone must be recovered onto the remote's default
-        # branch so later `git pull --ff-only` runs work.
+    def test_vim_packages_pinned_warn_and_never_abort(self):
+        # Plugins are pinned to SHAs: a fresh clone checks out the pin, an
+        # existing clone fetches the pin and re-checkouts it. Sierra's first
+        # clone fails (transient network error): setup must warn and keep
+        # going — a plugin problem must never abort the whole install — and
+        # a re-run pins the missing one. Both plugins end up at the exact
+        # commit pinned in install's heredoc.
         self.run_shell('''
             git() {
                 case "$1" in
                     clone)
-                        echo "${3##*/}" >> "$HOME/clones"
-                        if [ "${3##*/}" = Sierra ] && [ ! -f "$HOME/retry" ]; then
-                            touch "$HOME/retry"
-                            return 1
+                        url="$3"; dest="$4"
+                        echo "${url##*/}" >> "$HOME/clones"
+                        if [ "${url##*/}" = Sierra ] && [ ! -f "$HOME/retry" ]; then
+                            touch "$HOME/retry"; return 1
                         fi
-                        mkdir -p "$3/.git" ;;
+                        mkdir -p "$dest/.git" ;;
                     -C)
                         case "$3" in
-                            branch) [ -f "$2/detached" ] || echo master ;;
-                            ls-remote) printf 'ref: refs/heads/main\\tHEAD\\n' ;;
-                            checkout)
-                                rm -f "$2/detached"
-                                echo "checkout ${@: -1}" >> "$HOME/log" ;;
-                            pull) test "$4" = "--ff-only" ;;
+                            fetch) test "$5" = origin && test -n "$6"
+                                echo "fetch $6" >> "$HOME/log" ;;
+                            checkout) echo "checkout ${@: -1}" >> "$HOME/log" ;;
                         esac ;;
                 esac
             }
-            mkdir -p "$HOME/.vim/pack/bundle/start/lightline.vim/.git"
-            touch "$HOME/.vim/pack/bundle/start/lightline.vim/detached"
             setup_vim_packages || exit 1
-            start="$HOME/.vim/pack/bundle/start"
-            test ! -e "$start/Sierra/.git"       # first clone failed, warned
-            grep -qx 'checkout main' "$HOME/log" # detached HEAD recovered
-            setup_vim_packages || exit 1         # retry clones only the miss
-            test -d "$start/Sierra/.git"
-            test -d "$start/lightline.vim/.git"
+            test ! -e "$HOME/.vim/pack/bundle/start/Sierra/.git"  # warned, kept going
+            setup_vim_packages || exit 1          # retry clones only the miss
+            test -d "$HOME/.vim/pack/bundle/start/Sierra/.git"
+            test -d "$HOME/.vim/pack/bundle/start/lightline.vim/.git"
+            grep -Fx 'checkout 2ec52616385b50f9580176d83209810549128402' "$HOME/log" >/dev/null
+            grep -Fx 'checkout 255f61db1a4cc36ee11eb479261d6bc471ed0819' "$HOME/log" >/dev/null
         ''')
 
     def test_tmux_plugins_clone_idempotent_and_never_abort(self):
