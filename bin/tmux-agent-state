@@ -4,8 +4,10 @@
 Per-pane user option @agent-state (working | waiting | idle) and @agent-app
 (codex | hermes) drive tmux formats: pane border badges, border colours and
 window-entry colours. "waiting" means the agent finished a turn or is blocked
-on the user (approval/clarify) and the user has not looked at the pane yet —
-it persists until focus enters the pane, so a finished result is never missed.
+on the user (approval/clarify) — it is STICKY: it persists even while the
+pane is focused, and only a state change clears it (the agent starts a new
+turn -> working, or the agent closes -> option unset), so a finished result
+is never lost in the noise.
 
 State sources (verified live on codex 0.175 TUI + hermes TUI):
 - codex: the TUI terminal title contains " | codex | " and a run-state field
@@ -18,14 +20,13 @@ State sources (verified live on codex 0.175 TUI + hermes TUI):
 
 Transitions: raw "ready after working" becomes waiting (badge + desktop
 notification for codex, whose tmux notifications otherwise don't surface);
-hermes blocking cards go straight to waiting. Focusing the pane (pane-focus-in
-hook) demotes waiting -> idle. Not-agent panes have no option set, so they
-fall back to the plain index/path border.
+hermes blocking cards go straight to waiting. Not-agent panes have no option
+set, so they fall back to the plain index/path border.
 
 Modes: sweep (status bar, every status-interval: classify all panes + per-
-window @agent-worst), classify <pane> (one pane), visit <pane> (focus hook),
-debug (human-readable table). All tmux writes are pane/window user options
-only; capture-pane/list-panes are read-only.
+window @agent-worst), classify <pane> (one pane), debug (human-readable
+table). All tmux writes are pane/window user options only; capture-pane/
+list-panes are read-only.
 """
 
 import os
@@ -131,7 +132,8 @@ def classify_codex(pane_info, prev):
             return "waiting", "codex"
         return "working", "codex"
     # Ready: field 0 keeps the last action after a turn — a finished result.
-    if run_state == "ready" and (prev == "waiting" or (prev == "working" and fields[0])):
+    # Sticky like hermes: stays waiting until the agent works again or exits.
+    if prev in ("working", "waiting") and len(fields) > 1 and fields[0]:
         return "waiting", "codex"
     return "idle", "codex"
 
@@ -145,8 +147,10 @@ def classify_hermes(pane_info, prev):
     if any(HERMES_BLOCKING_RE.search(ln) for ln in tail):
         return "waiting", "hermes"
     if any(HERMES_PROMPT_RE.match(ln) for ln in tail):
-        # Finished turn just now -> waiting; long-idle prompt stays idle.
-        return ("waiting", "hermes") if prev in {"working", "waiting"} else ("idle", "hermes")
+        # Sticky waiting: finished/blocking stays until a new turn (working)
+        # replaces it; a long-idle prompt the agent never left working from
+        # is just idle.
+        return ("waiting", "hermes") if prev in ("working", "waiting") else ("idle", "hermes")
     return "working", "hermes"
 
 
@@ -181,13 +185,6 @@ def sweep():
         update_option("-w", win, "@agent-worst", previous, worst.get(win, ""))
 
 
-def visit(pane):
-    """pane-focus-in: the user looked at the pane; a waiting result is seen."""
-    state = tmux("show-options", "-pv", "-t", pane, "@agent-state").stdout.strip()
-    if state == "waiting":
-        update_option("-p", pane, "@agent-state", state, "idle")
-
-
 def debug():
     panes = list_panes()
     rows = []
@@ -205,12 +202,10 @@ def main():
     elif cmd == "classify" and len(sys.argv) > 2:
         info = next((p for p in list_panes() if p["pane"] == sys.argv[2]), None)
         print(classify_one(info, notify_ok=False) if info else "no such pane")
-    elif cmd == "visit" and len(sys.argv) > 2:
-        visit(sys.argv[2])
     elif cmd == "debug":
         debug()
     else:
-        sys.exit("usage: tmux-agent-state [sweep|classify <pane>|visit <pane>|debug]")
+        sys.exit("usage: tmux-agent-state [sweep|classify <pane>|debug]")
 
 
 if __name__ == "__main__":

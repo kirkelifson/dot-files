@@ -120,8 +120,8 @@ Useful but easy to miss:
   directory; a red window entry = an agent in that window needs you (or rang
   the bell), health segment appears only on dead panes or failed units. Pane
   borders show agent state (bin/tmux-agent-state): red `● <app> needs you`
-  stays on the pane until you look at it, accent `●` = working, dim `○` =
-  idle at its prompt
+  is sticky — it stays until the agent starts a new turn or closes — accent
+  `●` = working, dim `○` = idle at its prompt
 - `C-a` `r` after editing `.tmux.conf` — no need to re-attach
 
 ---
