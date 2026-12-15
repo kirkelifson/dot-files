@@ -86,6 +86,39 @@ if type -q mise; and not set -q DEVENV_PROFILE; and not set -q DEVENV_ROOT
     fish_add_path -g $HOME/.local/share/mise/shims
 end
 
+# --- macOS GUI env sync (parsed by macos/gui-env.sh — edit both or neither) ---
+# gui-env.sh diffs the marker lines below against its own lists on every run
+# and warns when they disagree, so keep them identical. `gui-env:` lines are
+# the PATH entries macOS GUI apps get (same tokens/order as the PATH section
+# above; `?` = gui-env.sh includes it only if the dir exists). `gui-env-var:`
+# lines mirror the `set -gx` values set in this file.
+# gui-env: $HOME/bin
+# gui-env: $HOME/.local/bin
+# gui-env: $HOME/.cargo/bin
+# gui-env: $HOME/.bun/bin
+# gui-env: $HOME/.docker/bin
+# gui-env: /opt/homebrew/bin?
+# gui-env: /opt/homebrew/sbin?
+# gui-env: /opt/homebrew/opt/openjdk/bin?
+# gui-env: /Applications/Visual Studio Code.app/Contents/Resources/app/bin?
+# gui-env: $HOME/.opencode/bin
+# gui-env: $HOME/.grok/bin?
+# gui-env: $HOME/.lmstudio/bin?
+# gui-env: $HOME/.local/share/mise/shims?
+# gui-env: /usr/local/bin
+# gui-env: /System/Cryptexes/App/usr/bin
+# gui-env: /usr/bin
+# gui-env: /bin
+# gui-env: /usr/sbin
+# gui-env: /sbin
+# gui-env-var: EDITOR nvim
+# gui-env-var: VISUAL nvim
+# gui-env-var: BUNDLER_EDITOR nvim
+# gui-env-var: LANG en_US.UTF-8
+# gui-env-var: LC_ALL en_US.UTF-8
+# gui-env-var: LANGUAGE en_US.UTF-8
+# gui-env-var: FZF_DEFAULT_COMMAND 'fd --type f'
+
 # --- Command aliases (available in scripts and interactive shells) ---
 
 alias be='bundle exec'

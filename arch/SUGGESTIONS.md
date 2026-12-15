@@ -108,8 +108,11 @@ current behavior.
 37. **Intel Mac portability (deferred).** The current policy deliberately
     targets Apple Silicon. Only if support expands, derive the Homebrew
     prefix consistently in `install` and `macos/gui-env.sh`.
-38. **Check PATH and environment drift.** Compare the shared requirements
-    of Fish, `gui-env.sh` and `install` without erasing platform differences.
+38. **Check PATH and environment drift vs `install`.** The Fish
+    config ↔ `gui-env.sh` half is done: `gui-env:` / `gui-env-var:` marker
+    lines in config.fish are diffed by gui-env.sh on every run. Still open:
+    comparing what `install` writes against the same sources without
+    erasing platform differences.
 39. **Consider Dependabot for GitHub Actions updates.** The workflows now
     pin actions by commit SHA and note each release tag alongside it.
 40. **SSH config template.** Consider an optional base include for keepalives,
