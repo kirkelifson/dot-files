@@ -464,17 +464,19 @@ setup_fish_shell() {
     return
   fi
 
-  local fish_path
+  local fish_bin fish_path
+  fish_bin=$(command -v fish)
   # Canonicalize: command -v may resolve through /usr/sbin → /usr/bin, and the
   # /etc/shells + chsh comparisons below must match the registered path.
-  fish_path=$(readlink -f "$(command -v fish)")
+  fish_path=$(readlink -f "$fish_bin")
+  # brew's bin/fish is a symlink into the versioned Cellar. Registering that
+  # path re-prompts for /etc/shells + chsh after every `brew upgrade fish`
+  # (the version in the path changes) and leaves the login shell pointing at
+  # a path the upgrade deletes. Use the stable prefix-symlink path instead.
+  case "$fish_path" in
+    /opt/homebrew/Cellar/*|/usr/local/Cellar/*) fish_path=$fish_bin ;;
+  esac
   printf '[+] Setting up fish shell (%s).\n' "$fish_path"
-
-  # Add fish to /etc/shells if not present
-  if ! grep -q "^${fish_path}$" /etc/shells 2>/dev/null; then
-    printf '\t[>] Adding fish to /etc/shells (requires sudo)\n'
-    echo "$fish_path" | sudo tee -a /etc/shells > /dev/null
-  fi
 
   # Detect current shell (macOS uses dscl, Linux uses getent)
   local user="${USER:-$(id -un)}"
@@ -485,6 +487,31 @@ setup_fish_shell() {
     current_shell=$(getent passwd "$user" 2>/dev/null | cut -d: -f7)
   fi
   current_shell="${current_shell:-${SHELL:-}}"
+
+  # Already on fish? Then /etc/shells and chsh are both done — comparing
+  # exact paths would re-prompt forever across brew upgrades (and chsh only
+  # accepts shells already in /etc/shells, so it must be registered). Sole
+  # exception: a Cellar-registered path, which the next upgrade deletes.
+  case "$current_shell" in
+    */fish)
+      case "$current_shell" in
+        */Cellar/fish/*)
+          printf '[!] Default shell points at a brew Cellar path (%s);\n' "$current_shell"
+          printf '    migrating to the stable path %s (one last password prompt)\n' "$fish_path"
+          ;;
+        *)
+          printf '[+] Fish is already the default shell (%s)\n' "$current_shell"
+          return
+          ;;
+      esac
+      ;;
+  esac
+
+  # Add fish to /etc/shells if not present
+  if ! grep -q "^${fish_path}$" /etc/shells 2>/dev/null; then
+    printf '\t[>] Adding fish to /etc/shells (requires sudo)\n'
+    echo "$fish_path" | sudo tee -a /etc/shells > /dev/null
+  fi
 
   if [ "$current_shell" != "$fish_path" ]; then
     if is_ci; then
@@ -575,6 +602,10 @@ install_bun_globals() {
     echo "[!] bun not found; skipping global JS packages (bun-globals.txt)."
     return 0
   fi
+  # bun's global bin dir: fish adds it (config.fish), but this bash process
+  # doesn't inherit that PATH — without it bun warns on every install and
+  # freshly installed binaries don't resolve for the "already installed" probe.
+  [ -d "$HOME/.bun/bin" ] && export PATH="$HOME/.bun/bin:$PATH"
   echo "[+] Installing global JS packages with bun (bun-globals.txt)."
   local pkg
   while IFS= read -r pkg; do
