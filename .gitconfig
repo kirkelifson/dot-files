@@ -14,7 +14,7 @@
   rom = rebase origin/master
   romain = rebase origin/main
   st = status
-  change-commits = "!f() { VAR=$1; OLD=$2; NEW=$3; shift 3; git filter-branch --env-filter \"if [[ \\\"$`echo $VAR`\\\" = '$OLD' ]]; then export $VAR='$NEW'; fi\" $@; }; f "
+  change-commits = "!f() { if [ \"$#\" -lt 3 ]; then echo 'usage: git change-commits <VAR> <OLD> <NEW> <ref>...' >&2; return 1; fi; VAR=$1; OLD=$2; NEW=$3; shift 3; printf 'History-rewrites %s: sets %s=%s where it was %s. Type %s to confirm: ' \"$@\" \"$VAR\" \"$NEW\" \"$OLD\" \"$OLD\"; read -r confirm; if [ \"$confirm\" != \"$OLD\" ]; then echo 'aborted' >&2; return 1; fi; git filter-branch --env-filter \"if [[ \\\"$`echo $VAR`\\\" = '$OLD' ]]; then export $VAR='$NEW'; fi\" \"$@\"; }; f"
   recent = branch --sort=-committerdate --format=\"%(committerdate:relative)%09%(refname:short)\"
   set-upstream = !git branch --set-upstream-to=origin/$(git symbolic-ref --short HEAD)
 [color]
