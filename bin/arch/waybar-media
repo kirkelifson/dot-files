@@ -11,12 +11,23 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
 
 FMT = "{{playerInstance}}\t{{status}}\t{{artist}}\t{{title}}"
 POLL = 1.0
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) if os.environ.get("XDG_RUNTIME_DIR") else None
 STATE = RUNTIME / "waybar-media.player" if RUNTIME else None
+RINSE_STATE = RUNTIME / "waybar-media.rinse" if RUNTIME else None
 NOISE_RE = re.compile(r"contact us via livechat|release notes for dsm", re.I)
+# rinse.fm's player sets the media-session title once at page load —
+# "Show - DD/MM/YYYY - HH:MM" — and never refreshes it when the DJ changes.
+RINSE_TITLE_RE = re.compile(r"^.+ - \d{2}/\d{2}/\d{4} - \d{2}:\d{2}$")
+RINSE_STREAM_RE = re.compile(r"\| Rinse FM$")
+RINSE_API = "https://www.rinse.fm/api/query/v1/schedule/?date=%s"
+RINSE_TTL = 300.0        # schedule refetch interval
+RINSE_STICKY = 3600.0    # how long a dead stream stays resumable in the menu
+_rinse_cache = {}
 
 _loader = importlib.machinery.SourceFileLoader(
     "somafm", str(Path(__file__).resolve().with_name("somafm")))
@@ -112,13 +123,25 @@ def mpris_players(playlists):
             continue
         app = name.split(".")[0].lower()
         title = clean_title(title, app)
+        rinse = None
+        if app == "firefox" and RINSE_TITLE_RE.match(title):
+            # rinse.fm's media-session title is set once at page load and goes
+            # stale on DJ changes — replace it with the show airing now
+            info = rinse_resolve(hint_title=title)
+            rinse_remember(info)
+            if info:
+                title = f"{info[1]}: {info[2]}"
+                rinse = info[0]
         if NOISE_RE.search(title) or (app == "mpv" and title.startswith("SomaFM:")):
             continue
         if app == "mpv" and any(p["track"] == title for p in playlists):
             continue  # optional mpv-mpris may also export the playlist
         if artist and not title.casefold().startswith(artist.casefold() + " - "):
             title = f"{artist} - {title}"
-        players.append(source(name, status, title, f"mpris:{name}"))
+        row = source(name, status, title, f"mpris:{name}")
+        if rinse:
+            row["rinse"] = rinse
+        players.append(row)
     return players
 
 
@@ -152,7 +175,7 @@ def app_has_playing_mpris(app, players):
                for p in players if p["name"].split(".")[0].lower() == app)
 
 
-def stream_rows(playlists, players):
+def stream_rows(playlists, players, hide_rinse_stream=False):
     """STREAM tier: PipeWire/PulseAudio rows for audio flowing without a
     trustworthy MPRIS owner. Remaining rows are split so standalone mpv
     instances rank above MPRIS, other apps below the radio row."""
@@ -163,6 +186,8 @@ def stream_rows(playlists, players):
         title = clean_title(props.get("media.name", ""), app)
         if not app or not title or NOISE_RE.search(title):
             continue
+        if hide_rinse_stream and app == "firefox" and RINSE_STREAM_RE.search(title):
+            continue  # the rinse tier owns the player tab's stream row
         if stream_owned_by_better_tier(app, title, playlists):
             continue
         if stream_matches_paused_mpris(app, title, players):
@@ -172,6 +197,131 @@ def stream_rows(playlists, players):
         row = source(f"{app}.stream-{stream['index']}", "Playing", title, None)
         (mpv_streams if app == "mpv" else other_streams).append(row)
     return mpv_streams, other_streams
+
+
+def rinse_channels(episode):
+    chans = episode.get("channel") or []
+    if isinstance(chans, dict):
+        chans = [chans]
+    return [(c.get("slug"), c.get("title")) for c in chans
+            if isinstance(c, dict) and c.get("slug")]
+
+
+def rinse_episodes(date):
+    """Episodes scheduled on one UTC date, cached RINSE_TTL; [] when offline."""
+    hit = _rinse_cache.get(date)
+    if hit and time.time() - hit[0] < RINSE_TTL:
+        return hit[1]
+    episodes = []
+    try:
+        with urllib.request.urlopen(RINSE_API % date, timeout=3) as resp:
+            episodes = json.load(resp).get("episodes", [])
+    except (OSError, ValueError):
+        pass  # offline or API changed — fall back to remembered state
+    if episodes:
+        _rinse_cache[date] = (time.time(), episodes)
+    return episodes
+
+
+def rinse_airing(episodes, slug, now):
+    """The episode on `slug` airing at `now`: the latest slot that covers it,
+    preferring (like the site's own 'Live on air' card) the entry whose title
+    carries the slot's date among a channel's same-slot replays."""
+    slots = [e for e in episodes if slug in dict(rinse_channels(e))
+             and (lambda t: t and t <= now < t + timedelta(
+                 minutes=e.get("episodeLength") or 60))(
+                 _rinse_start(e.get("episodeTime")))]
+    if not slots:
+        return None
+    start = max(_rinse_start(e["episodeTime"]) for e in slots)
+    day = f" - {start.strftime('%d/%m/%Y')} - "
+    for e in slots:
+        if _rinse_start(e["episodeTime"]) == start and day in (e.get("title") or ""):
+            return e
+    return next(e for e in slots if _rinse_start(e["episodeTime"]) == start)
+
+
+def _rinse_start(iso):
+    try:
+        return datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+
+
+def rinse_resolve(hint_title=None, slug=None):
+    """(slug, label, show) for the show airing NOW on the user's rinse.fm
+    channel. hint_title is Firefox's possibly-stale media-session title; it
+    identifies the channel until the player switches channels."""
+    now = datetime.now(timezone.utc)
+    episodes = rinse_episodes(now.strftime("%Y-%m-%d"))
+    if hint_title:
+        for e in episodes:
+            if e.get("title") == hint_title:
+                slug = rinse_channels(e)[0][0]
+                break
+    if not slug:
+        return None
+    episode = rinse_airing(episodes, slug, now)
+    if episode is None:  # just past midnight UTC: the slot lives on yesterday's page
+        episodes += rinse_episodes((now - timedelta(days=1)).strftime("%Y-%m-%d"))
+        episode = rinse_airing(episodes, slug, now)
+    if episode is None:
+        return None
+    label = dict(rinse_channels(episode)).get(slug, slug)
+    show = re.sub(r" - \d{2}/\d{2}/\d{4} - \d{2}:\d{2}$", "",
+                  episode.get("title") or "")
+    return slug, label, show
+
+
+def rinse_remember(info):
+    """Persist the last resolved channel/show so a stopped stream stays
+    resumable (and stays labeled) after its media session dies."""
+    if not (RINSE_STATE and info):
+        return
+    slug, label, show = info
+    try:
+        tmp = RINSE_STATE.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(
+            {"slug": slug, "label": label, "show": show, "seen": time.time()}))
+        tmp.replace(RINSE_STATE)
+    except OSError:
+        pass
+
+
+def rinse_remembered():
+    if not RINSE_STATE:
+        return None
+    try:
+        data = json.loads(RINSE_STATE.read_text())
+    except (OSError, ValueError):
+        return None
+    if time.time() - data.get("seen", 0) > RINSE_STICKY:
+        return None
+    return data
+
+
+def rinse_fallback_row(players):
+    """RADIO tier: rinse.fm as a synthetic row. While the page's media session
+    lives, its own MPRIS row already carries the resolved title (exact
+    play/pause). Otherwise — audio flowing without a session, or within an
+    hour after the stream stopped — offer a play action that reopens the
+    channel page: a stopped web stream has no session left to toggle."""
+    if any(p.get("rinse") for p in players):
+        return None
+    remembered = rinse_remembered()
+    if not remembered:
+        return None
+    playing = any(RINSE_STREAM_RE.search(s.get("properties", {}).get("media.name", ""))
+                  for s in audio_streams())
+    if not playing and time.time() - remembered.get("seen", 0) > RINSE_STICKY:
+        return None
+    info = rinse_resolve(slug=remembered.get("slug"))
+    if info:
+        rinse_remember(info)
+        remembered = dict(remembered, label=info[1], show=info[2], seen=time.time())
+    return source("rinse", "Playing" if playing else "Paused",
+                  f"{remembered['label']}: {remembered['show']}",
+                  f"rinse:{remembered['slug']}")
 
 
 def somafm_row():
@@ -198,14 +348,17 @@ def snapshot():
     """One source list for the bar and menu, with exact control targets.
 
     Tiers, best first: playlist IPC (exact target) > standalone mpv streams
-    (the pre-IPC playlist case) > MPRIS players > SomaFM radio > other apps'
-    stream-title guesses.
+    (the pre-IPC playlist case) > MPRIS players > rinse.fm radio > SomaFM
+    radio > other apps' stream-title guesses.
     """
     playlists = playlist_sources()
     players = mpris_players(playlists)
-    mpv_streams, other_streams = stream_rows(playlists, players)
+    rinse = [row for row in [rinse_fallback_row(players)] if row]
+    mpv_streams, other_streams = stream_rows(
+        playlists, players + rinse,
+        hide_rinse_stream=bool(rinse) or any(p.get("rinse") for p in players))
     radio = [row for row in [somafm_row()] if row]
-    return playlists + mpv_streams + players + radio + other_streams
+    return playlists + mpv_streams + players + rinse + radio + other_streams
 
 
 def render(players):
@@ -217,7 +370,12 @@ def render(players):
         return {"text": "", "class": "none", "tooltip": ""}, None
     track, target = player["track"], player["target"]
     glyph = "\uf04b" if playing else "\uf04c"
-    hint = "click: play/pause · " if target else ""
+    if target and target.startswith("rinse:"):
+        hint = "click: reopen player · "
+    elif target:
+        hint = "click: play/pause · "
+    else:
+        hint = ""
     return {"text": f"{glyph} {track}", "class": "playing" if playing else "paused",
             "tooltip": f"{track}\n{hint}right-click: audio sources"}, target
 
@@ -229,6 +387,10 @@ def click_toggle(target):
         command_output(["playerctl", "-p", target[6:], "play-pause"])
     elif RUNTIME and re.fullmatch(r"ipc:yt-menu\.[A-Za-z0-9]+", target):
         mpv_request(RUNTIME / target[4:] / "mpv.sock", ["cycle", "pause"])
+    elif re.fullmatch(r"rinse:[a-z0-9-]+", target):
+        # no media session left to toggle: relaunch the channel page, which
+        # starts playing again in the browser
+        command_output(["xdg-open", "https://www.rinse.fm/channels/" + target[6:]])
 
 
 def toggle():

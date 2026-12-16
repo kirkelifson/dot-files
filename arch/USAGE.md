@@ -161,8 +161,8 @@ are the `exec` targets in `bin/arch/`.
 | `waybar-net-rate` | `custom/net-rate` | Fixed-width live throughput |
 | `waybar-net-health` | `custom/net-health` | Gateway latency + packet loss quality check |
 | `waybar-bluetooth` + `waybar-bluetooth-menu` | `custom/bluetooth` | Device icons; click = connect/disconnect/scan/pair menu |
-| `waybar-media` | `custom/media` | Now-playing prefers the active `yt-menu` playlist, then other players via MPRIS or PipeWire. SomaFM supplies its own track metadata. Left-click pauses or resumes the displayed player when controllable; right-click lists sources. |
-| `waybar-media-menu` | (media module right-click) | Lists the same sources, including paused players and resumable SomaFM. Rows without a control connection are display-only. |
+| `waybar-media` | `custom/media` | Now-playing prefers the active `yt-menu` playlist, then other players via MPRIS or PipeWire. rinse.fm streams are resolved against the station's schedule API so the bar tracks DJ changes (the player tab's media-session title goes stale). SomaFM supplies its own track metadata. Left-click pauses or resumes the displayed player when controllable; right-click lists sources. |
+| `waybar-media-menu` | (media module right-click) | Lists the same sources, including paused players and resumable SomaFM and rinse.fm (a stopped rinse stream stays playable ~1 h — its play action reopens the channel page). Rows without a control connection are display-only. |
 | `somafm` + `waybar-somafm-menu` | `custom/somafm` | SomaFM radio control, always on the bar: `▶ <station>` playing, `‖ <station>` paused, bare ♪ stopped (click play/pause; the now-playing module carries the artist - song). Right-click = channel picker popup, a resident daemon (first open ~0.2 s, later opens ~instant; lives ≤10 min hidden). Channel list cached durably in ~/.cache; listeners/lastPlaying refresh ~1 min from the stations API, the current song comes live off the stream |
 | `waybar-calendar` | `clock` click | Month-calendar popup |
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |

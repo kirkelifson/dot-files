@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 import wave
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 
@@ -91,6 +92,7 @@ class MediaTests(unittest.TestCase):
         streams = [stream(1, "Firefox", "Release Notes for DSM| Synology Inc.")]
         mpris = [("firefox.instance_1", "Playing", "", "Release Notes for DSM", "")]
         with (patch.object(media.subprocess, "run", fake_probes(streams, mpris)),
+              patch.object(media, "rinse_remembered", return_value=None),
               patch.object(media.somafm, "player_state", return_value=(False, False, 85, "")),
               patch.object(media.somafm, "read_current", return_value=("", 85))):
             self.assertEqual(media.snapshot(), [])
@@ -144,6 +146,74 @@ class MediaTests(unittest.TestCase):
         payload, target = media.render(rows)
         self.assertEqual(payload["class"], "playing")
         self.assertIsNone(target)
+
+    @staticmethod
+    def rinse_episodes(now):
+        def slot(title, minutes_ago, length, slug, label):
+            start = now - timedelta(minutes=minutes_ago)
+            return {"title": title, "episodeTime": start.isoformat(),
+                    "episodeLength": length,
+                    "channel": [{"slug": slug, "title": label}]}
+        return [
+            slot("Nonstop - 16/12/2026 - 01:00", 67, 60, "kool", "Kool FM"),
+            slot("Future Flavas with Profile - 16/12/2026 - 02:00", 7, 60,
+                 "kool", "Kool FM"),
+            slot("TRUTH - 16/12/2026 - 01:00", 67, 120, "swu", "SWU FM"),
+        ]
+
+    def test_rinse_title_tracks_the_schedule_change(self):
+        # rinse.fm publishes the show title once at page load ("Nonstop …")
+        # and never refreshes it; the bar must show the show airing NOW
+        now = datetime.now(timezone.utc)
+        streams = [stream(1, "Firefox", "SWU FM | Rinse FM")]
+        mpris = [("firefox.instance_1", "Playing", "",
+                  "Nonstop - 16/12/2026 - 01:00", "")]
+        with (patch.object(media.subprocess, "run", fake_probes(streams, mpris)),
+              patch.object(media, "rinse_episodes",
+                           lambda date: self.rinse_episodes(now)),
+              patch.object(media, "rinse_remember"),
+              patch.object(media, "rinse_remembered", return_value=None),
+              patch.object(media.somafm, "player_state",
+                           return_value=(False, False, 85, "")),
+              patch.object(media.somafm, "read_current", return_value=("", 85))):
+            rows = media.snapshot()
+        self.assertEqual(rows[0]["track"], "Kool FM: Future Flavas with Profile")
+        self.assertTrue(rows[0]["target"].startswith("mpris:firefox"),
+                        "the live session keeps its exact play/pause target")
+        self.assertFalse(any(r["name"].startswith("firefox.stream") for r in rows),
+                         "the player tab's stream row must not double the rinse row")
+
+    def test_rinse_stream_without_media_session_is_resumable(self):
+        # audio flowing but Firefox's media session is gone (stream stopped /
+        # errored): the sticky rinse row stays and its play action reopens the
+        # channel page instead of toggling nothing
+        now = datetime.now(timezone.utc)
+        streams = [stream(1, "Firefox", "SWU FM | Rinse FM")]
+        with (patch.object(media.subprocess, "run", fake_probes(streams, [])),
+              patch.object(media, "rinse_episodes",
+                           lambda date: self.rinse_episodes(now)),
+              patch.object(media, "rinse_remember"),
+              patch.object(media, "rinse_remembered",
+                           return_value={"slug": "kool", "label": "Kool FM",
+                                         "show": "Future Flavas with Profile",
+                                         "seen": time.time()}),
+              patch.object(media.somafm, "player_state",
+                           return_value=(False, False, 85, "")),
+              patch.object(media.somafm, "read_current", return_value=("", 85))):
+            rows = media.snapshot()
+        rinse = [r for r in rows if r["name"] == "rinse"]
+        self.assertEqual(len(rinse), 1)
+        self.assertEqual(rinse[0]["status"], "Playing")
+        self.assertEqual(rinse[0]["track"], "Kool FM: Future Flavas with Profile")
+        self.assertEqual(rinse[0]["target"], "rinse:kool")
+        self.assertFalse(any(r["name"].startswith("firefox.stream") for r in rows))
+
+    def test_rinse_reopen_target_opens_the_channel_page(self):
+        calls = []
+        with patch.object(media, "command_output",
+                          lambda args, **_kw: calls.append(args) or ""):
+            media.click_toggle("rinse:kool")
+        self.assertEqual(calls, [["xdg-open", "https://www.rinse.fm/channels/kool"]])
 
     @unittest.skipUnless(shutil.which("mpv"), "mpv not installed")
     def test_real_mpv_reports_track_changes_and_pauses_the_matching_player(self):
