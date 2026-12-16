@@ -156,6 +156,10 @@ wf-recorder
 wev
 # sway init helpers (spawned by arch/sway/config) — wl-clipboard already in core
 polkit-gnome
+# Secret Service provider (org.freedesktop.secrets) — Discord phoenix + libsecret
+# apps; sddm's stock pam_gnome_keyring lines unlock the login keyring at login
+gnome-keyring
+seahorse
 gammastep
 cliphist
 dex
