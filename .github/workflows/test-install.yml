@@ -107,10 +107,17 @@ jobs:
           # fish + tmux bottles are small; this shaves the download, not the
           # install. actions/cache is free (10 GB/repo) and does NOT count
           # against the billed Packages/Artifacts storage.
-          path: ~/Library/Caches/Homebrew
-          key: brew-bottles-${{ steps.stamp.outputs.week }}
+          #
+          # Cache ONLY the downloads dir: Homebrew's formula API JSON lives in
+          # ~/Library/Caches/Homebrew/api/, and caching it makes brew resolve
+          # older versions than the image has installed — installing tmux then
+          # tries to DOWNGRADE openssl@4 and fails on
+          # "Could not symlink bin/openssl". Key prefix v2 keeps restore-keys
+          # from pulling in the old whole-directory archives.
+          path: ~/Library/Caches/Homebrew/downloads
+          key: brew-bottles-v2-${{ steps.stamp.outputs.week }}
           restore-keys: |
-            brew-bottles-
+            brew-bottles-v2-
       - name: Install test prerequisites
         run: brew install fish tmux
 
