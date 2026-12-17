@@ -251,6 +251,27 @@ class InstallTests(unittest.TestCase):
             test ! -e "$HOME/calls"
         ''')
 
+    def test_pacman_install_answers_conflict_removal_prompts(self):
+        # --ask 4 lets a machine with pulseaudio preinstalled migrate to the
+        # pipewire stack: --noconfirm alone answers the default N to
+        # "Remove pulseaudio?" and the whole transaction aborts.
+        self.run_shell('''
+            os=Linux
+            mkdir -p "$HOME/repo/packages"
+            printf 'fish\\npipewire-pulse\\n' > "$HOME/repo/packages/pacman.txt"
+            dir="$HOME/repo"
+            sudo() { "$@"; }
+            pacman() {
+                case "$1" in
+                    -Qq) printf 'bash\\n' ;;
+                    -S) printf '%s\\n' "$*" > "$HOME/installed" ;;
+                esac
+            }
+            git() { :; }
+            install_system_packages
+            grep -qx -e '-S --needed --noconfirm --ask 4 -' "$HOME/installed"
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()

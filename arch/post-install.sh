@@ -168,13 +168,13 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-pacman -S --needed --noconfirm - < <(grep -v '^#' packages/pacman.txt | grep -v '^$')
+pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman.txt | grep -v '^$')
 
 step "Gaming packages"
 if [[ -f packages/pacman-gaming.txt ]]; then
-  pacman -S --needed --noconfirm - < <(grep -v '^#' packages/pacman-gaming.txt | grep -v '^$')
+  pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman-gaming.txt | grep -v '^$')
 else
-  curl -fsSL "$GAMING_LIST_URL" | pacman -S --needed --noconfirm -
+  curl -fsSL "$GAMING_LIST_URL" | pacman -S --needed --noconfirm --ask 4 -
 fi
 
 step "zram (zram-generator, zstd, 32 GB)"

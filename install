@@ -84,7 +84,11 @@ install_system_packages() {
         <(grep -v '^#' "$dir/packages/pacman.txt" | grep -v '^$' | sort))
       if [ -n "$missing" ]; then
         printf '[+] Installing pacman packages from packages/pacman.txt.\n'
-        printf '%s\n' "$missing" | sudo pacman -S --needed --noconfirm -
+        # --ask 4 pre-answers the "X and Y are in conflict. Remove X?" prompt
+        # with yes (--noconfirm alone answers the default N there, so a
+        # machine with pulseaudio preinstalled aborted on the pipewire-pulse
+        # conflict instead of migrating to the kit's audio stack).
+        printf '%s\n' "$missing" | sudo pacman -S --needed --noconfirm --ask 4 -
       else
         printf '[+] pacman packages already installed — nothing to do.\n'
       fi
@@ -119,7 +123,7 @@ ensure_git_pager() {
       if command -v apt-get > /dev/null 2>&1; then
         run_as_root apt-get install -y git-delta
       elif command -v pacman > /dev/null 2>&1; then
-        sudo pacman -S --needed --noconfirm git-delta
+        sudo pacman -S --needed --noconfirm --ask 4 git-delta
       else
         printf '[!] No known package manager; install git-delta manually.\n' >&2
         return 1
@@ -454,7 +458,7 @@ setup_fish_shell() {
     elif command -v apt-get > /dev/null 2>&1; then
       sudo apt-get install -y fish
     elif command -v pacman > /dev/null 2>&1; then
-      sudo pacman -S --needed --noconfirm fish
+      sudo pacman -S --needed --noconfirm --ask 4 fish
     else
       printf '[!] Could not install fish. Install it manually and re-run.\n'
     fi
