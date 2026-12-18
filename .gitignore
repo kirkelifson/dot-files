@@ -1,5 +1,7 @@
 .DS_Store
 bin/subl
+# throwaway git worktrees (chunked commits / topic branches) — local only
+.worktrees/
 .config/fish/fish_variables
 .config/fish/local.fish
 .config/fish/config.fish.bak.*
