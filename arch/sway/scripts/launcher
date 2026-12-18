@@ -116,6 +116,15 @@ desktop_dirs() {
         | tr ':' '\n' | awk '!seen[$0]++'
 }
 
+desktop_ids() {  # every .desktop basename in the applications dirs — all of
+    # them, not just the displayable ones the apps list carries
+    local d
+    while IFS= read -r d; do
+        [ -d "$d/applications" ] || continue
+        find "$d/applications" -maxdepth 1 -name '*.desktop' -printf '%f\n' 2>/dev/null
+    done < <(desktop_dirs)
+}
+
 build_apps() {  # ONE awk pass over every .desktop file (the old per-file
     # awk spawn cost ~300 ms for ~130 files); emits "disp\texec:...\tid",
     # then the history-order pass (recently launched first, rest sorted)
@@ -182,6 +191,10 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             }
         }' - <(tac "$APP_HIST" 2>/dev/null) >"$tmp"
     mv "$tmp" "$CACHE/apps.f"
+    # id snapshot for the staleness probe (the cache itself omits
+    # non-displayable entries, so the probe diffs disk vs THIS snapshot)
+    desktop_ids | sort -u >"$tmp.ids"
+    mv "$tmp.ids" "$CACHE/apps.ids"
 }
 
 build_files() {  # cached home-file list. fd scans 21k+ entries in ~15 ms;
@@ -217,14 +230,21 @@ build_cmds() {  # fish history + this launcher's own history, deduped, capped
 }
 
 # ---- staleness probes (fast; a stale-but-present cache is served as-is) ----
-apps_stale() {  # any .desktop file newer than the cached list
+apps_stale() {  # any .desktop file newer than the cached list, or the set of
+    # desktop ids changed — the mtime probe can't see deletions, so an
+    # uninstalled app would linger in the launcher forever; the diff is
+    # against the id snapshot taken by the last build (the cache itself
+    # omits non-displayable entries, so diffing against it is wrong)
     [ -s "$CACHE/apps.f" ] || return 0
+    [ -s "$CACHE/apps.ids" ] || return 0   # first launch after this change
     local d
     while IFS= read -r d; do
         [ -d "$d/applications" ] || continue
         find "$d/applications" -maxdepth 1 -name '*.desktop' \
             -newer "$CACHE/apps.f" -print -quit 2>/dev/null | grep -q . && return 0
     done < <(desktop_dirs)
+    { desktop_ids | sort -u; sort -u "$CACHE/apps.ids"; } \
+        | sort | uniq -u | grep -q . && return 0
     return 1
 }
 files_stale() {  # home contents churn constantly — background refresh, throttled
