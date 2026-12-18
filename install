@@ -356,23 +356,36 @@ setup_omarchy_tmux() {
 }
 
 setup_vim_packages() {
-  local start="$HOME/.vim/pack/bundle/start" package url failures=0
+  # Plain-vim fallback plugins. The neovim config (.config/nvim, vim.pack)
+  # is the daily driver; only what .vimrc actually uses is maintained here:
+  # the Sierra colorscheme and the lightline statusline. supertab and
+  # vim-gitgutter were dropped — nvim covers completion natively and git
+  # signs via gitsigns.nvim. Failures degrade to a warning: a plugin
+  # update must never abort the whole install.
+  local start="$HOME/.vim/pack/bundle/start" url package branch
   mkdir -p "$start"
-  for package in "$start"/*/; do
-    if [ -e "$package/.git" ]; then
-      git -C "$package" pull --ff-only || failures=1
-    fi
-  done
   for url in https://github.com/AlessandroYorba/Sierra \
-    https://github.com/itchyny/lightline.vim \
-    https://github.com/ervandew/supertab \
-    https://github.com/airblade/vim-gitgutter; do
+    https://github.com/itchyny/lightline.vim; do
     package="$start/${url##*/}"
     if [ ! -e "$package/.git" ]; then
-      git clone "$url" "$package" || failures=1
+      printf '\t[>] Cloning %s\n' "${url##*/}"
+      git clone "$url" "$package" || printf '\t[!] Could not clone %s\n' "$url"
+      continue
     fi
+    # A clone on a detached HEAD (checked out by sha) fails every
+    # `git pull --ff-only` and used to abort the whole install; recover
+    # onto the remote's default branch first.
+    if [ -z "$(git -C "$package" branch --show-current)" ]; then
+      branch=$(git -C "$package" ls-remote --symref origin HEAD 2>/dev/null |
+        awk '/^ref:/{sub("refs/heads/","",$2); print $2}') || true
+      if [ -n "$branch" ]; then
+        printf '\t[>] %s is on a detached HEAD — checking out %s\n' "${url##*/}" "$branch"
+        git -C "$package" checkout -q "$branch" || true
+      fi
+    fi
+    git -C "$package" pull --ff-only -q \
+      || printf '\t[!] %s: update skipped (git pull failed)\n' "${url##*/}"
   done
-  return "$failures"
 }
 
 install_fonts() {

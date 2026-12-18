@@ -17,8 +17,6 @@ done on the machine.
 
 - [ ] **Pin the curl-piped installers** — Homebrew bootstrap and `mise.run` in `install`, plus the OpenAI/grok/agy installers in `arch/post-install.sh`, all run whatever the URL serves today. Give at least `mise.run` the Sunshine/Plexamp treatment (pinned version/hash via `fetch_pinned_asset`), or record the trust decision next to each.
 
-- [ ] **Pin vim plugin commits** — `setup_vim_packages` clones Sierra/lightline/supertab/vim-gitgutter at HEAD and updates with `git pull &> /dev/null` (update failures silently vanish). Pin commits and stop discarding update output.
-
 ## macOS
 
 - [ ] **`gui-env.sh` hardcodes `/opt/homebrew`** — breaks on Intel Macs; derive the prefix (`brew --prefix` with a fallback) instead.
