@@ -25,12 +25,14 @@ SUNSHINE_SHA256="17eb8c4d823a2693038f40aeeab56943ef0d5d6ace8ac90b3693905b0acbba8
 SUNSHINE_URL="https://github.com/SunshineStream/Sunshine/releases/download/v${SUNSHINE_VER}/sunshine-${SUNSHINE_VER}-1-x86_64.pkg.tar.zst"
 # Plexamp (Plex music client): Arch repos/AUR wraps are stale (4.13.x vs the
 # current stable), so the pin + SHA256 release-asset pattern from Sunshine
-# applies — bump BOTH values together when upgrading (recompute the hash
+# applies — bump BOTH values together when re-seeding (recompute the hash
 # from the downloaded AppImage, never from the URL alone). Switch to an AUR
-# wrapper if one ever tracks upstream again (arch/SUGGESTIONS.md item 19);
-# 4.50.20 is the STABLE channel release — re-pin from stable, not beta.
-PLEXAMP_VER="4.50.20"
-PLEXAMP_SHA256="d7eb1bdf923b2f3b56d37e03a027d5af9a8ba81881c70a4e819ca77ab7865d1c"
+# wrapper if one ever tracks upstream again (arch/SUGGESTIONS.md item 19).
+# 4.75.0 is the STABLE channel release — re-pin from stable, not beta.
+# This pin seeds FIRST INSTALLS only: Plexamp installs user-space and
+# self-updates via its own in-app updater afterward.
+PLEXAMP_VER="4.75.0"
+PLEXAMP_SHA256="52feabe82942fbd3a27e77906f5cc5885ff194ed784be39efed43c2512922a9d"
 PLEXAMP_URL="https://plexamp.plex.tv/desktop/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
 
 step() { printf '\n\033[1;34m[+]\033[0m %s\n' "$*"; }
@@ -99,8 +101,15 @@ trap post_install_summary EXIT
 # already go through warn()/die().
 trap 'FAILS=$((FAILS+1))' ERR
 
-# Target user: auto-detect the primary /home user, overridable with
+# Target user: SUDO_USER (whoever invoked sudo — the right answer under the
+# documented `sudo ... bash post-install.sh` run), falling back to the first
+# real /home user only for root-login contexts; overridable with
 # TARGET_USER=<name> (e.g. sudo TARGET_USER=xtc bash post-install.sh).
+# SUDO_USER=root (sudo typed from a root shell) is NOT a provisioning
+# target — this kit provisions the desktop user, never root.
+if [[ -z ${TARGET_USER:-} ]]; then
+  [[ ${SUDO_USER:-} != root ]] && TARGET_USER="${SUDO_USER:-}"
+fi
 if [[ -z ${TARGET_USER:-} ]]; then
   for d in /home/*; do
     u="${d##*/}"
@@ -573,26 +582,26 @@ else
     || warn "agy installer failed — run as user: curl -fsSL https://antigravity.google/cli/install.sh | bash"
 fi
 
-step "Plexamp (Plex music client, pinned ${PLEXAMP_VER}) — x64 AppImage"
-# Same version-aware pattern as Sunshine: the pin stamp (/opt/plexamp/VERSION)
-# is the installed version — exact match = no-op; any other = warn (never
-# downgrade over a manual release-asset upgrade; bump PLEXAMP_VER +
-# PLEXAMP_SHA256 to re-pin). pacman doesn't track this install.
-PLEXAMP_DIR=/opt/plexamp
-if [[ -f $PLEXAMP_DIR/VERSION ]]; then
-  pinned_ver="$(<"$PLEXAMP_DIR/VERSION")"
-  if [[ $pinned_ver == "$PLEXAMP_VER" ]]; then
-    echo "  Plexamp ${PLEXAMP_VER} already installed."
-  else
-    warn "Plexamp $pinned_ver is installed, but this kit pins ${PLEXAMP_VER} — not touching it."
-    warn "If $pinned_ver is an intentional upgrade, bump PLEXAMP_VER and PLEXAMP_SHA256 in arch/post-install.sh (recompute the hash from the downloaded AppImage, never the URL)."
-  fi
-else
+step "Plexamp (Plex music client) — x64 AppImage, user-space (self-updating)"
+# Installed USER-SPACE (~/.local/plexamp) on purpose: the Tauri in-app
+# updater updates by replacing the AppImage file in place, which needs
+# write access — the old root-owned /opt/plexamp made the app's own
+# "Update now" button a silent no-op. The PLEXAMP_VER/SHA256 constants
+# are the FIRST-INSTALL SEED only (hash-verified download so fresh
+# installs are reproducible); after seeding, the app owns its updates
+# and may run ahead of the pin by design. bin/arch/pinned-update does
+# NOT cover Plexamp — it is Sunshine-only.
+plexamp_home="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+plexamp_dir="$plexamp_home/.local/plexamp"
+plexamp_grp="$(id -gn "$TARGET_USER")"
+if [[ ! -f $plexamp_dir/Plexamp.AppImage ]]; then
   fetch_pinned_asset Plexamp "$PLEXAMP_VER" "$PLEXAMP_SHA256" "$PLEXAMP_URL"
   chmod +x "$PINNED_ASSET"
-  mkdir -p "$PLEXAMP_DIR"
-  install -m 755 "$PINNED_ASSET" "$PLEXAMP_DIR/Plexamp.AppImage"
-  printf '%s\n' "$PLEXAMP_VER" > "$PLEXAMP_DIR/VERSION"
+  sudo -u "$TARGET_USER" mkdir -p "$plexamp_dir" \
+    "$plexamp_home/.local/share/applications" \
+    "$plexamp_home/.local/share/icons/hicolor"
+  install -m 755 -o "$TARGET_USER" -g "$plexamp_grp" \
+    "$PINNED_ASSET" "$plexamp_dir/Plexamp.AppImage"
   # Desktop entry + icons live inside the image; --appimage-extract needs no
   # fuse2 (it extracts to ./squashfs-root in the CWD — anchored in the
   # private temp dir, never a predictable /tmp path).
@@ -600,14 +609,15 @@ else
   # sandbox flag: the FUSE mount location breaks Electron's seccomp filter.
   (cd "$PINNED_ASSET_DIR" && "./$(basename "$PINNED_ASSET")" --appimage-extract >/dev/null)
   for res in 32x32 128x128 256x256@2; do
-    install -D -m 644 "$PINNED_ASSET_DIR/squashfs-root/usr/share/icons/hicolor/$res/apps/Plexamp.png" \
-      "/usr/share/icons/hicolor/$res/apps/Plexamp.png"
+    install -D -m 644 -o "$TARGET_USER" -g "$plexamp_grp" \
+      "$PINNED_ASSET_DIR/squashfs-root/usr/share/icons/hicolor/$res/apps/Plexamp.png" \
+      "$plexamp_home/.local/share/icons/hicolor/$res/apps/Plexamp.png"
   done
-  cat > /usr/share/applications/Plexamp.desktop <<EOF
+  cat > "$PINNED_ASSET_DIR/Plexamp.desktop" <<EOF
 [Desktop Entry]
 Categories=AudioVideo;Audio;Music;
 Comment=Beautiful music player for Plex
-Exec=env APPIMAGELAUNCHER_DISABLE=1 DESKTOPINTEGRATION=0 LD_PRELOAD=/usr/lib/libwayland-client.so ${PLEXAMP_DIR}/Plexamp.AppImage --disable-seccomp-filter-sandbox
+Exec=env APPIMAGELAUNCHER_DISABLE=1 DESKTOPINTEGRATION=0 LD_PRELOAD=/usr/lib/libwayland-client.so ${plexamp_dir}/Plexamp.AppImage --disable-seccomp-filter-sandbox
 StartupWMClass=tv.plex.plexamp
 Icon=Plexamp
 Name=Plexamp
@@ -615,13 +625,26 @@ Terminal=false
 Type=Application
 MimeType=x-scheme-handler/plex
 EOF
+  install -m 644 -o "$TARGET_USER" -g "$plexamp_grp" \
+    "$PINNED_ASSET_DIR/Plexamp.desktop" \
+    "$plexamp_home/.local/share/applications/Plexamp.desktop"
   rm -rf "$PINNED_ASSET_DIR"
-  command -v update-desktop-database >/dev/null \
-    && update-desktop-database /usr/share/applications || true
-  command -v gtk-update-icon-cache >/dev/null \
-    && gtk-update-icon-cache -qf /usr/share/icons/hicolor || true
-  echo "  Installed Plexamp ${PLEXAMP_VER} to ${PLEXAMP_DIR}."
+  echo "  Seeded Plexamp ${PLEXAMP_VER} to ${plexamp_dir} — updates via the app's own 'Update now'."
+else
+  echo "  Plexamp already installed at ${plexamp_dir} — updates are the app's own."
 fi
+# 2026-12 migration: the pre-user-space kit install lived root-owned in
+# /opt/plexamp (plus a system desktop entry + icons) that the in-app
+# updater could never replace. Clean the legacy copies up unconditionally —
+# rm -f on the entry/icons is a no-op on machines that never had them.
+if [[ -d /opt/plexamp ]]; then
+  rm -rf /opt/plexamp
+  echo "  Removed legacy root-owned /opt/plexamp install."
+fi
+rm -f /usr/share/applications/Plexamp.desktop
+rm -f /usr/share/icons/hicolor/{32x32,128x128,256x256@2}/apps/Plexamp.png
+command -v update-desktop-database >/dev/null \
+  && update-desktop-database /usr/share/applications || true
 pacman -Q fuse2 >/dev/null 2>&1 \
   || warn "fuse2 not installed — Plexamp won't launch (it is in packages/pacman.txt)"
 
