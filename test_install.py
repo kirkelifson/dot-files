@@ -268,6 +268,10 @@ class InstallTests(unittest.TestCase):
                 esac
             }
             git() { :; }
+            # a host with apt-get on PATH (ubuntu CI) otherwise wins the
+            # elif chain before pacman is ever consulted — hide it so the
+            # pacman branch is the one under test
+            command() { [ "$2" != apt-get ]; }
             install_system_packages
             grep -qx -e '-S --needed --noconfirm --ask 4 -' "$HOME/installed"
         ''')
