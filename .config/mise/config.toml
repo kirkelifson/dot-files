@@ -1,3 +1,8 @@
+# Deliberate updates: sys-update runs `mise self-update` + `mise up`; nothing
+# updates itself in the background (matches check-updates: notify, never apply).
+[settings]
+self_update.auto = false
+
 [tools]
 ruby = "4.0"
 node = "26"
