@@ -266,7 +266,8 @@ sourced in the interactive block.
 | `mem-watch` + `.service`/`.timer` | Every 2 min: swap ≥ 60% → one mako warning with the top 3 consumers; click opens `mem-purge` in foot. Re-arms below 30% (`MEM_WATCH_WARN`/`MEM_WATCH_REARM` override; oomd is the backstop) |
 | `mem-purge` | Interactive killer for memory hogs: fzf multi-select by RSS/swap → TERM, 3s, KILL; reports memory freed. Session-critical processes are protected. `--list` for a read-only top-15, `--btop` opens btop pre-filtered on the top offender |
 | `check-updates-notify` | The notification half (mako click target) |
-| `sys-update` | System update terminal — `paru -Syu` covers repos + AUR (sudo password prompt inside); also the notification's click action |
+| `sys-update` | One-stop update terminal — `paru -Syu` (repos + AUR), `mise up` toolchains, then `pinned-update` covers the pinned apps (Sunshine; sudo prompts inside); also the notification's click action |
+| `pinned-update` | Pinned release-asset apps (Sunshine pkg): `check` (exit 1 = stale), `verify` (installed artifacts vs the post-install.sh pins), `apply` (root: download from the vendor channel, sha-verify what it downloaded, install, bump the pins in post-install.sh — `git diff` is the audit trail). Plexamp is NOT covered — it lives in `~/.local/plexamp` and self-updates in-app |
 | `update-server` | Purge packages marked for uninstall. ⚠️ Uninstalls packages — check `packages/` before running |
 | `ssh-hosts` | List hosts from `~/.ssh/config` |
 | `pacman.conf` tuning | `ParallelDownloads=10` (set by post-install) |

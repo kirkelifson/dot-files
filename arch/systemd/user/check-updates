@@ -4,13 +4,15 @@
 # this only makes pending upgrades visible. Every pacman transaction is
 # snapshotted by snapper (snap-pac), so applying the listed updates is low-drama.
 #
-# Three signals, gathered independently so one failing source cannot hide the
+# Four signals, gathered independently so one failing source cannot hide the
 # others (each query exits non-zero on "nothing" and on errors such as the
 # pacman db lock during a transaction):
 #   1. pacman repos + AUR          (checkupdates / paru -Qua)
 #   2. device firmware             (fwupdmgr refresh + get-updates --json)
 #   3. Arch news since the last run (archlinux.org RSS; manual-intervention
 #      posts land here — state file in ~/.cache/check-updates)
+#   4. pinned release-asset apps   (pinned-update check: Sunshine;
+#      exit 0 = current, 1 = stale, 2 = manifest unreachable → never nags)
 #
 # --dry-run prints the summary/body instead of sending the notification.
 #
@@ -74,6 +76,25 @@ if [[ -n $feed ]]; then
   fi
 fi
 
+# --- 4. pinned release-asset apps (Sunshine) ---
+# bin/arch/pinned-update check: exit 0 = current, 1 = stale (detail lines on
+# stdout), 2 = could not reach a manifest (offline — stay quiet).
+PK="$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/../../../bin/arch/pinned-update"
+[[ -x $PK ]] || PK="$HOME/dot-files/bin/arch/pinned-update"
+pinned_count=0
+pinned_body=""
+if pinned_out=$("$PK" check 2>/dev/null); then
+  :  # all current
+else
+  rc=$?
+  if (( rc == 1 )); then
+    while IFS=$'\t' read -r name old new; do
+      pinned_body+="$name $old → $new"$'\n'
+      pinned_count=$((pinned_count + 1))
+    done < <(sed -n 's/^\([^:]*\): \([^ ]*\) installed, latest stable is \([^ ]*\) — UPDATE AVAILABLE$/\1\t\2\t\3/p' <<<"$pinned_out")
+  fi
+fi
+
 # --- assemble ---
 summary_parts=()
 body=""
@@ -97,6 +118,13 @@ if (( news_count > 0 )); then
   more=""
   if (( news_count > 3 )); then more=" — and $((news_count - 3)) more"; fi
   body+=$'\nArch news:\n'"$shown"$'\n'"${more}details: https://archlinux.org/news/"
+fi
+if (( pinned_count > 0 )); then
+  summary_parts+=("$pinned_count pinned app update(s)")
+  shown=$(head -n 3 <<<"$pinned_body")
+  more=""
+  if (( pinned_count > 3 )); then more=" — and $((pinned_count - 3)) more"; fi
+  body+=$'\n'"pinned apps: $shown"$'\n'"${more}click to open the updater (password prompt inside)"
 fi
 if (( ${#summary_parts[@]} == 0 )); then
   exit 0

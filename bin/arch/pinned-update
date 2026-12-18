@@ -1,0 +1,164 @@
+#!/bin/bash
+# pinned-update — check/update/verify the kit's PINNED release-asset apps
+# (Sunshine pkg.tar.zst) against the vendor's official update channel.
+# (Plexamp used to be pinned here too; it now installs user-space in
+# ~/.local/plexamp and self-updates via its own in-app "Update now" button —
+# no root, no pin. post-install.sh only seeds the first install.)
+#
+# Usage:
+#   pinned-update            check mode: report installed vs latest stable
+#                            (exit 1 = updates available, 0 = current)
+#   pinned-update verify     verify installed artifacts against the pins in
+#                            post-install.sh (version for Sunshine; exit 1
+#                            on mismatch)
+#   pinned-update apply      update everything stale (NEEDS ROOT; asks y/N
+#                            unless --yes). Downloads into a private temp
+#                            dir, computes the SHA256 FROM THE DOWNLOADED
+#                            ASSET (never the URL), installs, and bumps the
+#                            pin constants in arch/post-install.sh so fresh
+#                            installs match. The pin change shows in
+#                            `git diff` — that diff is the audit trail;
+#                            commit it deliberately.
+#
+# Integrity model: the vendor's official channel over HTTPS is the trust
+# anchor; the recorded pin hash makes every shipped artifact byte-auditable
+# against the repo afterwards. The script never installs a file whose sha it
+# did not just compute, and never downgrades (an installed version newer
+# than latest stable — e.g. a manual beta — is reported and left alone).
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+POSTINSTALL="$REPO/arch/post-install.sh"
+MODE="${1:-check}"
+YES=0
+[[ $# -ge 2 && $2 == --yes ]] && YES=1
+
+die() { printf 'pinned-update: %s\n' "$1" >&2; exit 2; }
+warn() { printf '  WARN: %s\n' "$1" >&2; }
+[[ -f $POSTINSTALL ]] || die "post-install.sh not found at $POSTINSTALL"
+
+# The pin constants live in post-install.sh — single source of truth.
+pin() { sed -n "s/^${1}=\"\([^\"]*\)\".*/\1/p" "$POSTINSTALL" | head -n 1; }
+
+# latest <json-url> <py-expr> — fetch JSON and evaluate a python expression
+# over it (expr sees the parsed document as `d`). Prints TWO lines:
+# version, then the asset URL — callers must read both.
+latest() {
+  local url=$1 expr=$2 body
+  body="$(curl -fsSL --max-time 30 "$url")" || return 1
+  python3 -c "import json,sys; d=json.loads(sys.stdin.read()); $expr" <<<"$body"
+}
+
+case $MODE in
+check|verify|apply) ;;
+*) die "usage: pinned-update [check | verify | apply [--yes]]" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Sunshine — pkg.tar.zst release asset; API URL derived from the pinned URL
+# so the script always polls the same repo the kit installs from.
+# ---------------------------------------------------------------------------
+sunshine_installed() { pacman -Q sunshine 2>/dev/null | awk '{print $2}'; }
+sunshine_latest() {
+  local url repo_api
+  url="$(pin SUNSHINE_URL)"
+  repo_api="https://api.github.com/repos/$(echo "$url" | sed -n 's|.*github.com/\([^/]*\)/\([^/]*\)/.*|\1/\2|p')/releases/latest"
+  # tag v<ver> → <ver>; asset name is derived from SUNSHINE_URL's template.
+  latest "$repo_api" \
+    "print(d['tag_name'].lstrip('v')); print(d['html_url'].split('/tag/')[0])"
+}
+
+sunshine_apply() { # $1=new version
+  local ver=$1 url tmp asset sha
+  # Rebuild the asset URL from the pinned template with the new version.
+  url="$(pin SUNSHINE_URL)"
+  url="${url//\$\{SUNSHINE_VER\}/$ver}"
+  tmp=$(mktemp -d)
+  asset="$tmp/$(basename "$url")"
+  curl -fsSL --max-time 600 -o "$asset" "$url" \
+    || { rm -rf "$tmp"; die "sunshine: download failed — nothing installed"; }
+  sha="$(sha256sum "$asset" | awk '{print $1}')"
+  pacman -U --noconfirm "$asset"
+  rm -rf "$tmp"
+  # The sunshine-caps pacman hook re-applies file caps on upgrade.
+  sed -i \
+    -e "s|^SUNSHINE_VER=.*|SUNSHINE_VER=\"$ver\"|" \
+    -e "s|^SUNSHINE_SHA256=.*|SUNSHINE_SHA256=\"$sha\"|" \
+    "$POSTINSTALL"
+  echo "  Sunshine updated to $ver (sha $sha) — pin bumped in arch/post-install.sh"
+}
+
+# ---------------------------------------------------------------------------
+# Driver: per-app installed / latest, then act. (Plexamp is NOT here — it
+# installs user-space and self-updates in-app; see post-install.sh.)
+# ---------------------------------------------------------------------------
+# Version compare treats the pkgrel suffix (-N) as noise: upstream bumps it
+# independently of the asset filename in the pin (hit live: installed
+# sunshine 2026.914.233613-3 vs pin asset ...-1). Upstream versions are
+# what "is there a new release" means; pkgrel differences are informational.
+base_ver() { echo "${1%-*}"; }
+
+PINNED_APPS=(sunshine)
+
+if [[ $MODE == verify ]]; then
+  rc=0
+  for app in "${PINNED_APPS[@]}"; do
+    inst="$("$app"_installed 2>/dev/null || true)"
+    [[ -z $inst ]] && continue
+    want="$(pin "${app^^}_VER")"
+    if [[ $(base_ver "$inst") != "$want" ]]; then
+      warn "$app: installed $inst != pin $want"; rc=1
+    elif [[ $inst != "$want" ]]; then
+      echo "$app: $inst (pin $want) — pkgrel differs, upstream version matches"
+    fi
+  done
+  [[ $rc -eq 0 ]] && echo "installed artifacts match the pins."
+  exit $rc
+fi
+
+stale=()
+for app in "${PINNED_APPS[@]}"; do
+  inst="$("${app}_installed" 2>/dev/null || true)"
+  if [[ -z $inst ]]; then
+    echo "$app: not installed (post-install.sh handles first install)"
+    continue
+  fi
+  if ! { read -r lat; read -r url; } < <("${app}_latest" 2>/dev/null); then
+    warn "$app: could not reach the update manifest — skipping (offline?)"
+    continue
+  fi
+  if [[ $(base_ver "$inst") == "$lat" ]]; then
+    echo "$app: $inst — up to date"
+  else
+    # sort -V: the older version sorts first. If latest sorts first, the
+    # installed copy is NEWER than latest stable (manual beta) — never downgrade.
+    older="$(printf '%s\n%s\n' "$(base_ver "$inst")" "$lat" | sort -V | head -n 1)"
+    if [[ $older == "$lat" ]]; then
+      echo "$app: $inst installed, latest stable is $lat — SKIPPING (installed looks newer; a beta?)"
+    else
+      echo "$app: $inst installed, latest stable is $lat — UPDATE AVAILABLE"
+      stale+=("$app")
+    fi
+  fi
+done
+
+case $MODE in
+check)
+  [[ ${#stale[@]} -eq 0 ]] && exit 0
+  echo "run 'sudo bash $REPO/bin/arch/pinned-update apply' to update: ${stale[*]}"
+  exit 1
+  ;;
+apply)
+  [[ $EUID -eq 0 ]] || die "apply needs root: sudo bash $(readlink -f "$0") apply"
+  [[ ${#stale[@]} -eq 0 ]] && { echo "nothing to do — all pinned apps current."; exit 0; }
+  if [[ $YES -ne 1 ]]; then
+    printf 'update %s now? [y/N] ' "${stale[*]}"
+    read -r ans || { warn "no answer — aborting"; exit 0; }
+    [[ ${ans:-} =~ ^[Yy]$ ]] || { echo "aborted."; exit 0; }
+  fi
+  for app in "${stale[@]}"; do
+    { read -r lat; read -r url; } < <("${app}_latest")
+    "${app}_apply" "$lat" "$url"
+  done
+  ;;
+esac

@@ -1,17 +1,42 @@
 #!/bin/bash
-# sys-update — the paru update terminal (pacman repos + AUR), independent
-# of how it is started. Invoked by the check-updates notification's click
-# action; also fine to run from a keybind or terminal. Paru runs as the user
-# (AUR builds need no root) and calls sudo pacman itself for repo packages —
-# the PASSWORD PROMPT therefore still happens, but only inside an
-# interactive terminal, which is exactly why the notification click opens
-# one instead of updating in place.
+# sys-update — the one-stop update terminal, independent of how it is
+# started: paru (pacman repos + AUR), mise toolchains, then the kit's pinned
+# release-asset apps (Sunshine — Plexamp lives in ~/.local/plexamp and
+# self-updates in-app) via pinned-update. Invoked by the
+# check-updates notification's click action; also fine from a keybind or
+# terminal. Paru runs as the user (AUR builds need no root) and calls sudo
+# pacman itself; pinned-update apply runs under its own sudo — the PASSWORD
+# PROMPTS therefore still happen, but only inside an interactive terminal,
+# which is exactly why the notification click opens one instead of updating
+# in place.
 set -u
+PKUPDATE="$(dirname "$(readlink -f "$0")")/pinned-update"
+
+# shellcheck disable=SC2016  # INNER is intentionally single-quoted — $1/$rc expand in the bash -c child
+INNER='
+echo "== paru: pacman repos + AUR =="
+paru -Syu
+rc=$?
+echo
+echo "== mise =="
+mise self-update >/dev/null 2>&1 || echo "  (mise self-update skipped)"
+mise up || true
+echo
+echo "== pinned apps (Sunshine) =="
+if bash "$1" check; then
+  echo "  pinned apps up to date."
+else
+  echo "-- updates available — applying (sudo password prompt) --"
+  sudo bash "$1" apply --yes || true
+fi
+echo
+echo "-- update finished (paru exit $rc) — press enter to close --"
+read r'
 
 if [ -z "${WAYLAND_DISPLAY:-}" ]; then
   # no graphical session (e.g. SSH): run right here
-  exec paru -Syu
+  exec bash -c "$INNER" sys-update "$PKUPDATE"
 fi
 
 exec foot --title "system update" --app-id "system-update" \
-  sh -c 'paru -Syu; rc=$?; echo; echo "-- update finished (exit $rc) — press enter to close --"; read r'
+  bash -c "$INNER" sys-update "$PKUPDATE"
