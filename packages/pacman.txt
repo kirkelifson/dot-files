@@ -51,16 +51,14 @@ git-delta
 git-absorb
 
 # CI / Linters
-shellcheck
 shfmt
 actionlint
 gitleaks
 
 # Languages & Runtimes not covered by mise (see .config/mise/config.toml
-# for Ruby, Node, Python, Go, Elixir, Rust)
-ghc
-cabal-install
-haskell-language-server
+# for Ruby, Node, Python, Go, Elixir, Rust — and ghc/shellcheck, which stay
+# OUT of pacman: Arch links them against ~270 haskell-* packages and the
+# churn isn't worth it; HLS via `ghcup install hls` if ever needed)
 lua
 luarocks
 uv

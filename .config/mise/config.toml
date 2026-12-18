@@ -13,5 +13,18 @@ erlang = "29"   # required by elixir (erl must be on PATH; elixir builds are otp
 elixir = "1.20"
 rust = "1.98"
 usage = "latest"
+# Haskell — NOT from pacman: Arch links ghc/HLS/shellcheck against ~270
+# haskell-* packages, so every toolchain bump drags a full repo rebuild
+# through -Syu. ghc comes from mise-ghcup (user-space, updated on demand);
+# shellcheck is the static upstream binary. HLS is not in mise's registry;
+# ghcup (below) is the one-command path to it when needed:
+#   ghcup install hls        # resolves HLS for the active GHC; then:
+#   ghcup set hls <ver>      # put ~/.ghcup/bin on PATH (fish_add_path)
+ghc = "9.6.7"
+cabal = "3.18"
+shellcheck = "0.12"
+ghcup = "0.2.7.1"   # HLS installer on demand (`ghcup install hls`); not auto-run.
+                    # Upgrade via the pin (or `mise upgrade ghcup`), never `ghcup upgrade` —
+                    # that self-installs into ~/.ghcup/bin, shadowed by the mise shim.
 # xAI Grok CLI — not in Homebrew; npm is the official distribution channel
 "npm:@xai-official/grok" = "1"
