@@ -24,6 +24,10 @@ set -u
 HIST_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-history"
 APP_HIST="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-app-history"
 SELF="$(readlink -f "$0")"
+# Cached source lists (apps/files/cmds) live here; wins/sys are rebuilt
+# every launch (~10 ms). A stale cached list is served as-is and refreshed
+# in the background, so the picker is up and typeable while the rebuild runs.
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-index"
 
 # ------------------------------------------------------- window inventory --
 # Every open window as TSV:  app_id-or-class \t focused(0/1) \t con id \t title.
@@ -100,101 +104,163 @@ if [ "${1:-}" = "--preview" ]; then
     exit 0
 fi
 
-# ------------------------------------------------------------ entry build --
+# ------------------------------------------------------------ source builders --
+# Each builder writes its cache file atomically (tmp + mv): the interactive
+# path and fzf's reload binds only ever see a complete list, and a rebuild
+# killed mid-flight leaves the previous cache intact.
+
+desktop_dirs() {
+    # user-local applications dir listed FIRST so its entries win on
+    # duplicate ids (the order-awk dedupes by id, first occurrence wins)
+    printf '%s\n' "$HOME/.local/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/usr/share" \
+        | tr ':' '\n' | awk '!seen[$0]++'
+}
+
+build_apps() {  # ONE awk pass over every .desktop file (the old per-file
+    # awk spawn cost ~300 ms for ~130 files); emits "disp\texec:...\tid",
+    # then the history-order pass (recently launched first, rest sorted)
+    local tmp; tmp=$(mktemp "$CACHE/apps.f.XXXXXX")
+    # NOTE: the .desktop paths are passed as awk FILE ARGUMENTS (xargs -0),
+    # not on stdin — per-file state (FNR==1 / FILENAME) only resets when awk
+    # sees them as separate files; a stdin stream is one giant "file".
+    while IFS= read -r d; do
+        [ -d "$d/applications" ] || continue
+        find "$d/applications" -maxdepth 1 -name '*.desktop' -print0 2>/dev/null
+    done < <(desktop_dirs) | xargs -0 -r awk '
+        function val() { return substr($0, index($0, "=") + 1) }
+        function flush() {
+            # NOTE: no inentrie check here — the original parser END did the
+            # same: many .desktop files (firefox, code, telegram) END inside
+            # a [Desktop Action] section, which zeroes inentrie, but the
+            # accumulated main-entry fields are still the ones to emit.
+            if (type == "Application" && exec != "" && name != "" \
+                && nodisp != "true" && hidden != "true") {
+                gsub(/ ?%[fFuUdDnNickvm]/, "", exec)   # field codes (%u %f %U ...)
+                disp = name
+                if (gen != "") disp = name " — " gen
+                printf "%s\texec:%s\t%s\n", disp, exec, id
+            }
+        }
+        FNR == 1 {
+            flush()
+            id = FILENAME
+            sub(/.*\//, "", id)
+            sub(/\.desktop$/, "", id)
+            inentrie = type = nodisp = hidden = name = exec = gen = ""
+            # NO next here: line 1 is usually "[Desktop Entry]" itself and
+            # must still hit the section rule below to open the entry.
+        }
+        /^\[/ && !/^\[Desktop Entry\]/ { inentrie = 0; next }
+        /^\[Desktop Entry\]/           { inentrie = 1; type = nodisp = hidden = ""; next }
+        !inentrie { next }
+        /^Type=/        { type = val() }
+        /^NoDisplay=/   { nodisp = val() }
+        /^Hidden=/      { hidden = val() }
+        /^Name=/        { name = val() }
+        /^GenericName=/ { gen = val() }
+        /^Exec=/        { exec = val() }
+        END { flush() }
+    ' | awk -F'\t' '
+        NR == FNR {
+            if (!($NF in line)) order[++n] = $NF
+            line[$NF] = $0
+            next
+        }
+        $0 != "" && ($0 in line) && !($0 in emitted) {
+            emitted[$0] = 1
+            print line[$0]
+        }
+        END {
+            m = 0
+            for (i = 1; i <= n; i++)
+                if (!(order[i] in emitted))
+                    rest[++m] = toupper(line[order[i]]) "\x01" line[order[i]]
+            asort(rest)
+            for (i = 1; i <= m; i++) {
+                sub(/^[^\x01]*\x01/, "", rest[i])
+                print rest[i]
+            }
+        }' - <(tac "$APP_HIST" 2>/dev/null) >"$tmp"
+    mv "$tmp" "$CACHE/apps.f"
+}
+
+build_files() {  # cached home-file list. fd scans 21k+ entries in ~15 ms;
+    # the old per-line bash append loop turned that into ~1 s — a single awk
+    # stream keeps it there. Caches, tool state, credentials and heavy trees
+    # stay out of the index.
+    local tmp; tmp=$(mktemp "$CACHE/files.f.XXXXXX")
+    fd --hidden --type file --type directory \
+        --exclude .cache --exclude .local --exclude .steam --exclude .var \
+        --exclude .cargo --exclude .rustup --exclude .mozilla --exclude .npm \
+        --exclude .bun --exclude .gnupg --exclude .pki --exclude .vim \
+        --exclude .hermes --exclude .cua-driver --exclude .grok \
+        --exclude .config --exclude .ssh \
+        --exclude node_modules --exclude .git --exclude __pycache__ \
+        . "$HOME" 2>/dev/null \
+        | awk '{ printf "%s\topen:%s\n", $0, $0 }' >"$tmp"
+    mv "$tmp" "$CACHE/files.f"
+}
+
+build_cmds() {  # fish history + this launcher's own history, deduped, capped
+    # 200; display truncated to 58 chars so long one-liners don't fuzzy-match
+    # every query — the full command stays in the payload
+    local tmp; tmp=$(mktemp "$CACHE/cmds.f.XXXXXX")
+    {
+        [ -r "$HOME/.local/share/fish/fish_history" ] &&
+            awk '/^- cmd: /{ sub(/^- cmd: /, ""); print }' \
+                "$HOME/.local/share/fish/fish_history"
+        [ -r "$HIST_FILE" ] && cat "$HIST_FILE"
+    } | tac | awk '!seen[$0]++' | head -200 \
+        | awk '{ printf "> %s%s\trun:%s\n", substr($0, 1, 58), (length($0) > 58 ? "…" : ""), $0 }' \
+        >"$tmp"
+    mv "$tmp" "$CACHE/cmds.f"
+}
+
+# ---- staleness probes (fast; a stale-but-present cache is served as-is) ----
+apps_stale() {  # any .desktop file newer than the cached list
+    [ -s "$CACHE/apps.f" ] || return 0
+    local d
+    while IFS= read -r d; do
+        [ -d "$d/applications" ] || continue
+        find "$d/applications" -maxdepth 1 -name '*.desktop' \
+            -newer "$CACHE/apps.f" -print -quit 2>/dev/null | grep -q . && return 0
+    done < <(desktop_dirs)
+    return 1
+}
+files_stale() {  # home contents churn constantly — background refresh, throttled
+    [ -s "$CACHE/files.f" ] || return 0
+    [ -z "$(find "$CACHE/files.f" -mmin -1 -print -quit 2>/dev/null)" ]
+}
+cmds_stale() {  # fish or launcher history changed since the cached list
+    [ -s "$CACHE/cmds.f" ] || return 0
+    { [ "$HOME/.local/share/fish/fish_history" -nt "$CACHE/cmds.f" ] \
+        || [ "$HIST_FILE" -nt "$CACHE/cmds.f" ]; } 2>/dev/null
+}
+
+mkdir -p "$CACHE"  # every builder mktemps into it — incl. the --rebuild child
+
+if [ "${1:-}" = "--rebuild" ]; then
+    build_apps
+    build_files
+    build_cmds
+    exit 0
+fi
+
+# ------------------------------------------------------------- entry build --
+# Serve cached lists immediately; if one is stale (or missing), either build
+# it synchronously (first run only) or refresh it detached so THIS launch is
+# not slowed and the next one picks up the new list.
+stale=()
+apps_stale && { [ -s "$CACHE/apps.f" ] && stale+=(x) || build_apps; }
+files_stale && { [ -s "$CACHE/files.f" ] && stale+=(x) || build_files; }
+cmds_stale && { [ -s "$CACHE/cmds.f" ] && stale+=(x) || build_cmds; }
+((${#stale[@]})) && setsid -f "$SELF" --rebuild </dev/null >/dev/null 2>&1
+
 MODES=$(mktemp -d)
 trap 'rm -rf "$MODES"' EXIT
-touch "$MODES/apps.f" "$MODES/files.f" "$MODES/cmds.f" "$MODES/wins.f" "$MODES/sys.f"
+touch "$MODES/wins.f" "$MODES/sys.f"
 
-# --- apps: parse .desktop files. awk emits "name \x1f exec \x1f generic \x1f id";
-# the unit separator survives names containing dashes/tabs. The user-local
-# applications dir is listed FIRST so its entries win on duplicate ids.
-while IFS= read -r d; do
-    [ -d "$d/applications" ] || continue
-    for f in "$d"/applications/*.desktop; do
-        [ -f "$f" ] || continue
-        awk -v id="$(basename "$f" .desktop)" '
-            BEGIN { FS = "=" }
-            /^\[/ && !/^\[Desktop Entry\]/ { inentrie = 0; next }
-            /^\[Desktop Entry\]/           { inentrie = 1; type = nodisp = hidden = ""; next }
-            !inentrie { next }
-            function val() { return substr($0, index($0, "=") + 1) }
-            /^Type=/       { type = val() }
-            /^NoDisplay=/  { nodisp = val() }
-            /^Hidden=/     { hidden = val() }
-            /^Name=/       { name = val() }
-            /^GenericName=/ { gen = val() }
-            /^Exec=/       { exec = val() }
-            END {
-                if (type == "Application" && exec != "" && name != "" \
-                    && nodisp != "true" && hidden != "true")
-                    printf "%s\x1f%s\x1f%s\x1f%s\n", name, exec, gen, id
-            }' "$f"
-    done
-done < <(printf '%s\n' "$HOME/.local/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/usr/share" | tr ':' '\n' | awk '!seen[$0]++') |
-while IFS=$'\x1f' read -r name aexec gen id; do
-    [ -n "$name" ] || continue
-    # strip desktop-entry field codes (%u %f %U %F ...)
-    aexec=$(printf '%s' "$aexec" | sed -E 's/ ?%[fFuUdDnNickvm]//g')
-    disp=$name
-    [ -n "$gen" ] && disp="$name — $gen"
-    printf '%s\texec:%s\t%s\n' "$disp" "$aexec" "$id" >>"$MODES/apps-raw.f"
-done
-
-# order apps: most recently launched first (launch history), rest alphabetical.
-# Single awk pass: file 1 = raw apps (dedupe by id, first wins = user-local),
-# file 2 = launch history ids (most recent last -> tac) emitted first; the
-# never-launched tail is sorted by display (uppercase key, \x01 separator).
-awk -F'\t' '
-    NR == FNR {
-        if (!($NF in line)) order[++n] = $NF
-        line[$NF] = $0
-        next
-    }
-    $0 != "" && ($0 in line) && !($0 in emitted) {
-        emitted[$0] = 1
-        print line[$0]
-    }
-    END {
-        m = 0
-        for (i = 1; i <= n; i++)
-            if (!(order[i] in emitted))
-                rest[++m] = toupper(line[order[i]]) "\x01" line[order[i]]
-        asort(rest)
-        for (i = 1; i <= m; i++) {
-            sub(/^[^\x01]*\x01/, "", rest[i])
-            print rest[i]
-        }
-    }' "$MODES/apps-raw.f" <(tac "$APP_HIST" 2>/dev/null) >"$MODES/apps.f"
-
-# --- files under $HOME (fd is ~10 ms here); caches, tool state, credentials
-# and heavy trees stay out of the index
-fd --hidden --type file --type directory \
-    --exclude .cache --exclude .local --exclude .steam --exclude .var \
-    --exclude .cargo --exclude .rustup --exclude .mozilla --exclude .npm \
-    --exclude .bun --exclude .gnupg --exclude .pki --exclude .vim \
-    --exclude .hermes --exclude .cua-driver --exclude .grok \
-    --exclude .config --exclude .ssh \
-    --exclude node_modules --exclude .git --exclude __pycache__ \
-    . "$HOME" 2>/dev/null |
-    while IFS= read -r p; do
-        printf '%s\topen:%s\n' "$p" "$p" >>"$MODES/files.f"
-    done
-
-# --- commands from fish history + this launcher's own history (deduped,
-# capped 200); display truncated to 58 chars so long one-liners don't
-# fuzzy-match every query — the full command stays in the payload
-while IFS= read -r c; do
-    disp="> ${c:0:58}"
-    [ ${#c} -gt 58 ] && disp="$disp…"
-    printf '%s\trun:%s\n' "$disp" "$c" >>"$MODES/cmds.f"
-done < <({
-    [ -r "$HOME/.local/share/fish/fish_history" ] &&
-        awk '/^- cmd: /{ sub(/^- cmd: /, ""); print }' \
-            "$HOME/.local/share/fish/fish_history"
-    [ -r "$HIST_FILE" ] && cat "$HIST_FILE"
-} | tac | awk '!seen[$0]++' | head -200)
-
-# --- open sway windows (SWAY_SOCK is present inside the session)
+# --- open sway windows (fresh every launch — a few ms)
 window_lines | while IFS=$'\t' read -r appid _ id title; do
     printf '%s — %s\twin:%s\n' "$appid" "$title" "$id" >>"$MODES/wins.f"
 done
@@ -202,7 +268,8 @@ done
 # --- power/system actions
 printf 'Lock session\tsys:lock\nExit sway (end session)\tsys:exit\nReboot system\tsys:reboot\nPower off system\tsys:poweroff\n' >>"$MODES/sys.f"
 
-cat "$MODES/apps.f" "$MODES/sys.f" "$MODES/wins.f" "$MODES/cmds.f" "$MODES/files.f" >"$MODES/all.f"
+cat "$CACHE/apps.f" "$MODES/sys.f" "$MODES/wins.f" "$CACHE/cmds.f" "$CACHE/files.f" \
+    >"$MODES/all.f" 2>/dev/null
 [ -s "$MODES/all.f" ] || exit 1
 
 # ----------------------------------------------------------------- pick ----
@@ -213,9 +280,9 @@ out=$(fzf --reverse --delimiter='\t' --with-nth=1 --nth=1 \
         --preview="$SELF --preview {}" \
         --preview-window=right:55%:wrap:border-left \
         --info=inline --print-query \
-        --bind="ctrl-a:reload(cat $MODES/apps.f)" \
-        --bind="ctrl-f:reload(cat $MODES/files.f)" \
-        --bind="ctrl-c:reload(cat $MODES/cmds.f)" \
+        --bind="ctrl-a:reload(cat $CACHE/apps.f)" \
+        --bind="ctrl-f:reload(cat $CACHE/files.f)" \
+        --bind="ctrl-c:reload(cat $CACHE/cmds.f)" \
         --bind="ctrl-w:reload(cat $MODES/wins.f)" \
         --bind="ctrl-u:reload(cat $MODES/all.f)" \
         --bind='tab:transform-query(printf %s "$FZF_CURRENT_ITEM" | cut -f1 | sed -E "s/ — .*//")' \
