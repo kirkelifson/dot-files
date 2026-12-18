@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Archive the Hermes home for a fresh-install restore. Secrets (.env) are
+# included ON PURPOSE — the archive is the restore unit; guard it like a key.
+# Heavy regenerable state (downloads, tools, logs, the hermes-agent checkout)
+# is excluded; the fresh install re-creates those. The live gateway may write
+# while we read: tar's "file changed" (exit 1) is tolerated, sockets skipped.
+set -euo pipefail
+
+HOME_DIR="$HOME/.hermes"
+out="${1:-$HOME/hermes-backup-$(date +%Y%m%d-%H%M%S).tar.gz}"
+
+[[ -d $HOME_DIR ]] || { echo "error: $HOME_DIR not found" >&2; exit 1; }
+
+rc=0
+tar --warning=no-file-changed -C "$HOME" -czf "$out" \
+  --exclude='.hermes/cache' \
+  --exclude='.hermes/logs' \
+  --exclude='.hermes/tools' \
+  --exclude='.hermes/installs' \
+  --exclude='.hermes/hermes-agent' \
+  --exclude='.hermes/node_modules' \
+  --exclude='.hermes/state-snapshots' \
+  .hermes || rc=$?
+[[ $rc -le 1 ]] || { echo "error: tar failed (exit $rc)" >&2; exit "$rc"; }
+
+echo "wrote $out ($(du -h "$out" | cut -f1)) — contains secrets (.env), store it safely."

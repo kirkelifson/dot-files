@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Restore a hermes-backup archive onto this machine and wire everything up:
+# ~/.hermes contents, the TLS terminator units, the OPNsense registration
+# (DNS + cert push) and the gateway systemd service. Hostname-agnostic: the
+# hermes.marg.town DNS alias is re-pointed at this machine's current IP.
+#
+# Refuses to run while hermes-gateway is active (it would clobber the live
+# state.db) — pass HERMES_RESTORE_ALLOW_LIVE=1 only for a same-machine
+# idempotency check where you know the archive matches what is running.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+archive="${1:-}"
+[[ -n $archive && -f $archive ]] || {
+  printf 'Usage: bin/arch/hermes-restore <hermes-backup.tar.gz>\n' >&2
+  exit 2
+}
+
+if systemctl --user is-active --quiet hermes-gateway.service \
+   && [[ ${HERMES_RESTORE_ALLOW_LIVE:-} != 1 ]]; then
+  echo "error: hermes-gateway is running; restoring would clobber its live state.db." >&2
+  echo "       Run on a fresh install (or stop the gateway / set HERMES_RESTORE_ALLOW_LIVE=1)." >&2
+  exit 1
+fi
+
+# 1. Hermes itself
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v hermes >/dev/null; then
+  curl --proto '=https' -fsSL https://hermes-agent.nousresearch.com/install.sh |
+    bash -s -- --non-interactive --skip-browser --skip-computer-use
+  hash -r
+fi
+command -v hermes >/dev/null || { echo 'error: hermes launcher not found' >&2; exit 1; }
+
+# 2. The backed-up home (this carries config.yaml, .env secrets, state.db,
+#    skills, profiles, cron, memories)
+mkdir -p "$HOME/.hermes"
+tar -C "$HOME" -xzf "$archive"
+
+# 3. TLS terminator units from the kit + register this machine with the
+#    OPNsense pipeline (DNS alias re-point, cert push to this host)
+for unit in hermes-tls.service hermes-tls-reload.path hermes-tls-reload.service; do
+  src="$repo/arch/systemd/user/$unit"
+  dst="$HOME/.config/systemd/user/$unit"
+  [[ -e $dst ]] || ln -s "$src" "$dst"
+done
+install -m 755 "$repo/bin/arch/hermes-tls-bridge" "$HOME/.local/bin/hermes-tls-bridge"
+systemctl --user daemon-reload
+systemctl --user enable --now hermes-tls.service hermes-tls-reload.path
+
+tls_name="${HERMES_TLS_NAME:-hermes.marg.town}"
+hermes config set room_link_url "https://${tls_name}:8643" >/dev/null
+"$repo/bin/arch/opnsense-dhcp-reserve" set
+HERMES_TLS_NAME="$tls_name" "$repo/bin/arch/hermes-cert-register"
+
+# 4. Gateway systemd service (skips itself if a healthy unit already exists)
+if ! systemctl --user is-active --quiet hermes-gateway.service; then
+  bash "$repo/arch/setup-hermes-gateway.sh"
+fi
+
+echo
+echo "restore complete. Remaining manual steps:"
+echo "  - hermes model                # re-pick the model/provider if needed"
+echo "  - browser/desktop clients: re-sign-in (cookies do not survive)"

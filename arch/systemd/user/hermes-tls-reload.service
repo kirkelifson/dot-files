@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart the Hermes TLS terminator when pushed cert material changes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user try-restart hermes-tls.service

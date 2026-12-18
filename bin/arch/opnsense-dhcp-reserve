@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Manage Kea DHCPv4 static reservations on OPNsense.
+
+    opnsense-dhcp-reserve                # list all reservations
+    opnsense-dhcp-reserve set            # reserve THIS machine: current IP +
+                                         #   MAC + hostname (idempotent)
+    opnsense-dhcp-reserve set IP [MAC] [HOSTNAME]
+    opnsense-dhcp-reserve del IP-OR-MAC  # remove a reservation
+
+Idempotent: `set` matches on MAC first (updates IP/hostname in place), then
+IP. If the IP is held by a different MAC it refuses and says what to delete.
+Needs OPNSENSE_API_KEY / OPNSENSE_API_SECRET in ~/.hermes/.env.
+"""
+import base64
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+OPNSENSE = "https://opnsense.marg.town"
+DESCRIPTION_SUFFIX = "(kit machine)"
+
+
+def die(msg):
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def api():
+    env = {}
+    envfile = pathlib.Path.home() / ".hermes" / ".env"
+    if envfile.exists():
+        for line in envfile.read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, _, v = line.partition("=")
+                env[k.strip()] = v.strip().strip('"')
+    key, secret = env.get("OPNSENSE_API_KEY"), env.get("OPNSENSE_API_SECRET")
+    if not (key and secret):
+        die("OPNSENSE_API_KEY / OPNSENSE_API_SECRET missing from ~/.hermes/.env")
+    auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()
+
+    def call(path, payload=None, data=None):
+        # POST endpoints differ on empty bodies: delReservation needs a body
+        # present (data=b"" -> Content-Length: 0) or it reports 'failed'.
+        body = data if data is not None else (
+            json.dumps(payload).encode() if payload is not None else None)
+        headers = {"Content-Type": "application/json"} if payload is not None else {}
+        req = urllib.request.Request(f"{OPNSENSE}{path}", data=body, headers=headers,
+                                     method="POST" if (payload is not None or data is not None) else "GET")
+        req.add_header("Authorization", auth)
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=20))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:200]
+            die(f"{path} -> HTTP {exc.code}: {detail}")
+    return call
+
+
+def norm_mac(mac):
+    mac = mac.strip().lower().replace("-", ":")
+    if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+        die(f"not a MAC address: {mac!r}")
+    return mac
+
+
+def this_machine():
+    out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        fields = line.split()
+        ip = fields[3].split("/")[0]
+        if ipaddress_is_lan(ip):
+            iface = fields[1]
+            mac = pathlib.Path(f"/sys/class/net/{iface}/address").read_text().strip()
+            return ip, norm_mac(mac), socket.gethostname().split(".")[0]
+    die("no global IPv4 address found")
+
+
+def ipaddress_is_lan(ip):
+    return ip.startswith("10.0.0.")
+
+
+def reservations(call):
+    return call("/api/kea/dhcpv4/searchReservation").get("rows", [])
+
+
+def subnets(call):
+    return call("/api/kea/dhcpv4/searchSubnet").get("rows", [])
+
+
+def subnet_for(call, ip):
+    prefix = ".".join(ip.split(".")[:3]) + "."
+    for s in subnets(call):
+        if s.get("subnet", "").startswith(prefix + "0/") or s.get("subnet") == prefix + "0/24":
+            return s["uuid"]
+    die(f"no Kea subnet covers {ip}")
+
+
+def ip_key(ip):
+    return tuple(int(o) for o in ip.split("."))
+
+
+def cmd_list(call):
+    rows = reservations(call)
+    if not rows:
+        print("no reservations")
+        return
+    try:
+        _, my_mac, _ = this_machine()
+    except SystemExit:
+        my_mac = None
+    width = max(len(r.get("ip_address", "")) for r in rows)
+    width = max(width, len("<this machine>"))
+    mine = [r for r in rows if my_mac and r.get("hw_address", "").lower() == my_mac]
+    others = [r for r in rows if r not in mine]
+    for r in sorted(mine, key=lambda r: ip_key(r.get("ip_address", "0.0.0.0"))):
+        print(f"{r.get('ip_address',''):<{width}}  {r.get('hw_address','')}  "
+              f"{r.get('hostname','') or '-':<20} {r.get('%subnet','')}  <this machine>")
+    for r in sorted(others, key=lambda r: ip_key(r.get("ip_address", "0.0.0.0"))):
+        print(f"{r.get('ip_address',''):<{width}}  {r.get('hw_address','')}  "
+              f"{r.get('hostname','') or '-':<20} {r.get('%subnet','')}")
+
+
+def cmd_set(call, ip, mac, hostname):
+    mac = norm_mac(mac)
+    rows = reservations(call)
+    by_mac = next((r for r in rows if r.get("hw_address", "").lower() == mac), None)
+    by_ip = next((r for r in rows if r.get("ip_address") == ip), None)
+    if by_mac:
+        if by_mac.get("ip_address") == ip and by_mac.get("hostname", "") == hostname:
+            print(f"reservation: already set ({ip} -> {mac} {hostname})")
+            return
+        r = call(f"/api/kea/dhcpv4/setReservation/{by_mac['uuid']}", {"reservation": {
+            "subnet": by_mac.get("subnet"), "ip_address": ip, "hw_address": mac,
+            "hostname": hostname,
+            "description": f"{hostname} {DESCRIPTION_SUFFIX}"}})
+        if r.get("result") != "saved":
+            die(f"update failed: {r}")
+        print(f"reservation: updated {by_mac.get('ip_address')} -> {ip} ({mac} {hostname})")
+    elif by_ip:
+        die(f"IP {ip} is already reserved for {by_ip.get('hw_address')} "
+            f"({by_ip.get('hostname') or 'no hostname'}) — del it first if you mean to reassign")
+    else:
+        r = call("/api/kea/dhcpv4/addReservation", {"reservation": {
+            "subnet": subnet_for(call, ip), "ip_address": ip, "hw_address": mac,
+            "hostname": hostname,
+            "description": f"{hostname} {DESCRIPTION_SUFFIX}"}})
+        uuid = r.get("uuid") or r.get("reservation", {}).get("uuid")
+        print(f"reservation: created {ip} -> {mac} {hostname} ({uuid})")
+    reconfigure(call)
+
+
+def cmd_del(call, token):
+    rows = reservations(call)
+    match = next((r for r in rows if r.get("ip_address") == token
+                  or r.get("hw_address", "").lower() == norm_mac(token)), None)
+    if not match:
+        die(f"no reservation matches {token}")
+    # delReservation needs an EMPTY BODY present (Content-Length: 0) or it
+    # reports 'failed' without deleting (body-less POSTs get mangled).
+    r = call(f"/api/kea/dhcpv4/delReservation/{match['uuid']}", data=b"")
+    if str(r.get("result", "")).lower() == "deleted":
+        print(f"reservation: deleted {match.get('ip_address')} "
+              f"({match.get('hw_address')} {match.get('hostname') or '-'})")
+        reconfigure(call)
+        return
+    die(f"delete failed: {r}")
+
+
+def reconfigure(call):
+    try:
+        r = call("/api/kea/service/reconfigure", {})
+    except SystemExit:
+        raise
+    except Exception as exc:
+        print(f"warning: kea reconfigure unreachable: {exc}", file=sys.stderr)
+        return
+    status = r.get("status") or r.get("result")
+    if str(status).lower() == "ok":
+        print("kea reconfigured: ok")
+    else:
+        print(f"warning: kea reconfigure returned {status!r}", file=sys.stderr)
+
+
+def main():
+    call = api()
+    args = sys.argv[1:]
+    cmd = args[0] if args else "list"
+    if cmd == "list":
+        cmd_list(call)
+    elif cmd == "set":
+        ip, mac, hostname = this_machine()
+        ip = args[1] if len(args) > 1 else ip
+        mac = args[2] if len(args) > 2 else mac
+        hostname = args[3] if len(args) > 3 else hostname
+        cmd_set(call, ip, mac, hostname)
+    elif cmd == "del":
+        if len(args) < 2:
+            die("del needs an IP or MAC")
+        cmd_del(call, args[1])
+    else:
+        die(f"unknown command {cmd!r} — use list / set / del")
+
+
+if __name__ == "__main__":
+    main()

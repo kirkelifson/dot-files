@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""(Re)register this machine with the OPNsense TLS pipeline for the Hermes API.
+
+Idempotent: safe to re-run after any reinstall. Finds-or-creates the Unbound
+host override, the SFTP delivery action (port 8631) and the Let's Encrypt
+certificate for $HERMES_TLS_NAME (default hermes.marg.town), wires the push
+identity into authorized_keys, signs the cert if needed, triggers delivery to
+this machine and restarts the local TLS terminator.
+
+Needs OPNSENSE_API_KEY / OPNSENSE_API_SECRET in ~/.hermes/.env (they ride
+along in a hermes backup). Run as the regular user; sshd must listen on 8631.
+"""
+import base64
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.request
+
+HOME = pathlib.Path.home()
+NAME = os.environ.get("HERMES_TLS_NAME", "hermes.marg.town")
+SFTP_PORT = "8631"
+SFTP_USER = os.environ.get("USER", "xtc")
+CERT_DIR = HOME / ".config" / "hermes-tls"
+
+
+def die(msg: str) -> None:
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def lan_ip() -> str:
+    out = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"],
+                         capture_output=True, text=True).stdout
+    for field in out.split():
+        if field == "src":
+            return out.split()[out.split().index("src") + 1]
+    die("could not determine the LAN IP (no default route?)")
+
+
+def env_creds() -> tuple[str, str]:
+    env = {}
+    envfile = HOME / ".hermes" / ".env"
+    if envfile.exists():
+        for line in envfile.read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, _, v = line.partition("=")
+                env[k.strip()] = v.strip().strip('"')
+    key, secret = env.get("OPNSENSE_API_KEY"), env.get("OPNSENSE_API_SECRET")
+    if not (key and secret):
+        die("OPNSENSE_API_KEY / OPNSENSE_API_SECRET missing from ~/.hermes/.env")
+    return key, secret
+
+
+class Opnsense:
+    def __init__(self) -> None:
+        key, secret = env_creds()
+        self.auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()
+
+    def get(self, path: str):
+        req = urllib.request.Request("https://opnsense.marg.town" + path)
+        req.add_header("Authorization", self.auth)
+        return json.load(urllib.request.urlopen(req, timeout=20))
+
+    def post(self, path: str, payload=None):
+        body = json.dumps(payload if payload is not None else {}).encode()
+        req = urllib.request.Request("https://opnsense.marg.town" + path, data=body,
+                                     headers={"Content-Type": "application/json"},
+                                     method="POST")
+        req.add_header("Authorization", self.auth)
+        return json.load(urllib.request.urlopen(req, timeout=30))
+
+
+def sh(cmd: list[str]) -> str:
+    return subprocess.run(cmd, capture_output=True, text=True).stdout
+
+
+def ensure_dns_override(api: Opnsense, ip: str) -> None:
+    host, _, domain = NAME.partition(".")
+    rows = api.get("/api/unbound/settings/searchHostOverride").get("rows", [])
+    match = next((r for r in rows if r["hostname"] == host and r["domain"] == domain), None)
+    payload = {"host": {"hostname": host, "domain": domain, "rr": "A",
+                        "server": ip, "enabled": "1", "addptr": "0"}}
+    if match:
+        if match["server"] != ip:
+            api.post(f"/api/unbound/settings/setHostOverride/{match['uuid']}", payload)
+            print(f"DNS override {NAME}: re-pointed {match['server']} -> {ip}")
+        else:
+            print(f"DNS override {NAME}: already {ip}")
+    else:
+        api.post("/api/unbound/settings/addHostOverride", payload)
+        print(f"DNS override {NAME}: created -> {ip}")
+    api.post("/api/unbound/service/reconfigure")
+
+
+def ensure_action(api: Opnsense, ip: str) -> str:
+    wanted = f"SFTP upload -> {SFTP_USER} ({NAME} api tls)"
+    rows = api.get("/api/acmeclient/actions/search").get("rows", [])
+    match = next((a for a in rows if a["name"] == wanted), None)
+    if match:
+        print(f"SFTP action: exists ({match['uuid']})")
+        return match["uuid"]
+    keyscan = [l.split() for l in sh(["ssh-keyscan", "-T", "8", "-p", SFTP_PORT,
+                                      "-t", "ecdsa", ip]).splitlines()
+               if l and not l.startswith("#")]
+    if not keyscan:
+        die(f"ssh-keyscan found no host key on {ip}:{SFTP_PORT} — is sshd listening?")
+    hostkey = f"{keyscan[0][1]} {keyscan[0][2]} {NAME}"
+    r = api.post("/api/acmeclient/actions/add", {"action": {
+        "name": wanted, "type": "configd_upload_sftp", "enabled": "1",
+        "sftp_host": ip, "sftp_port": SFTP_PORT, "sftp_user": SFTP_USER,
+        "sftp_identity_type": "ecdsa", "sftp_remote_path": str(CERT_DIR),
+        "sftp_chmod": "0600", "sftp_host_key": hostkey}})
+    uuid = r.get("uuid") or r.get("action", {}).get("uuid")
+    print(f"SFTP action: created ({uuid})")
+    return uuid
+
+
+def ensure_identity(api: Opnsense, action: dict, uuid: str) -> None:
+    payload = {k: v for k, v in {
+        "sftp_host": action.get("sftp_host", "10.0.0.13"), "sftp_port": action.get("sftp_port", SFTP_PORT),
+        "sftp_user": action.get("sftp_user", SFTP_USER), "sftp_identity_type": action.get("sftp_identity_type", "ecdsa"),
+        "sftp_remote_path": action.get("sftp_remote_path", str(CERT_DIR)),
+        "sftp_chmod": action.get("sftp_chmod", "0600")}.items()}
+    r = api.post("/api/acmeclient/actions/sftpGetIdentity", {"action": payload})
+    identity = (r.get("data") or {}).get("identity") or r.get("identity") or ""
+    if not identity.strip():
+        die("sftpGetIdentity returned no identity")
+    ak = HOME / ".ssh" / "authorized_keys"
+    ak.parent.mkdir(mode=0o700, exist_ok=True)
+    existing = ak.read_text() if ak.exists() else ""
+    if identity.strip() in existing:
+        print("push identity: already in authorized_keys")
+        return
+    with ak.open("a") as f:
+        f.write(identity.rstrip("\n") + "\n")
+    ak.chmod(0o600)
+    print("push identity: appended to authorized_keys")
+
+
+def ensure_certificate(api: Opnsense, action_uuid: str) -> str:
+    rows = api.get("/api/acmeclient/certificates/search").get("rows", [])
+    match = next((c for c in rows if c["name"] == NAME), None)
+    if match:
+        print(f"certificate {NAME}: exists ({match['uuid']})")
+        return match["uuid"]
+    accounts = api.get("/api/acmeclient/accounts/search").get("rows", [])
+    account = next((a["uuid"] for a in accounts if a["name"] == "letsencrypt-prod"), None)
+    if not account:
+        die("letsencrypt-prod ACME account not found on OPNsense")
+    validations = api.get("/api/acmeclient/validations/search").get("rows", [])
+    validation = next((v["uuid"] for v in validations if v["method"] == "dns01"), None)
+    if not validation:
+        die("no dns01 validation object found on OPNsense (needs the CF token setup)")
+    r = api.post("/api/acmeclient/certificates/add", {"certificate": {
+        "name": NAME, "altNames": "", "account": account,
+        "validationMethod": validation, "keyLength": "key_4096",
+        "autoRenewal": "1", "renewInterval": "60", "aliasmode": "none",
+        "enabled": "1"}})
+    uuid = r.get("uuid") or r.get("certificate", {}).get("uuid")
+    api.post(f"/api/acmeclient/certificates/update/{uuid}",
+             {"certificate": {"restartActions": action_uuid}})
+    print(f"certificate {NAME}: created ({uuid})")
+    return uuid
+
+
+def ensure_signed(api: Opnsense, uuid: str) -> None:
+    cert = api.get(f"/api/acmeclient/certificates/get/{uuid}").get("certificate", {})
+    if cert.get("statusCode") == "200" and cert.get("certRefId"):
+        print(f"certificate {NAME}: signed")
+        return
+    api.post(f"/api/acmeclient/certificates/sign/{uuid}")
+    for attempt in range(24):
+        time.sleep(5)
+        cert = api.get(f"/api/acmeclient/certificates/get/{uuid}").get("certificate", {})
+        if cert.get("statusCode") == "200" and cert.get("certRefId"):
+            print(f"certificate {NAME}: signed")
+            return
+    die("certificate did not reach statusCode 200; check the OPNsense ACME log")
+
+
+def push_and_verify(api: Opnsense, uuid: str) -> None:
+    api.post(f"/api/acmeclient/certificates/automation/{uuid}")
+    time.sleep(6)
+    landed = sorted(str(p) for p in CERT_DIR.rglob("*.pem"))
+    if not landed:
+        die("no .pem files landed under ~/.config/hermes-tls (endpoint 'failed' may be "
+            "its usual false-negative — check sshd on :8631 and authorized_keys)")
+    print("pushed cert material:", ", ".join(landed))
+    subprocess.run(["systemctl", "--user", "try-restart", "hermes-tls.service"],
+                   capture_output=True)
+    print("TLS terminator restarted (if installed)")
+
+
+def main() -> None:
+    ip = lan_ip()
+    print(f"this machine: {ip}")
+    api = Opnsense()
+    ensure_dns_override(api, ip)
+    action_uuid = ensure_action(api, ip)
+    rows = api.get("/api/acmeclient/actions/search").get("rows", [])
+    action = next((a for a in rows if a["uuid"] == action_uuid), {})
+    ensure_identity(api, action, action_uuid)
+    cert_uuid = ensure_certificate(api, action_uuid)
+    # keep ONLY this machine's action attached (re-pointing replaces any old host)
+    api.post(f"/api/acmeclient/certificates/update/{cert_uuid}",
+             {"certificate": {"restartActions": action_uuid}})
+    ensure_signed(api, cert_uuid)
+    push_and_verify(api, cert_uuid)
+    print("done: hermes.marg.town TLS is registered to this machine")
+
+
+if __name__ == "__main__":
+    main()

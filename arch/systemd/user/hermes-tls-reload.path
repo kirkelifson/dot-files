@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch the Hermes API TLS cert directory (OPNsense SFTP pushes)
+# pushes touch both watched dirs back-to-back; don't trip the default limit
+StartLimitIntervalSec=60
+StartLimitBurst=12
+
+[Path]
+PathModified=%h/.config/hermes-tls
+PathModified=%h/.config/hermes-tls/hermes.marg.town
+
+[Install]
+WantedBy=paths.target

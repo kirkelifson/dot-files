@@ -1,0 +1,14 @@
+[Unit]
+Description=TLS terminator for the Hermes API server (https :8643 -> 127.0.0.1:8642)
+After=network-online.target
+# a cert push fires the path unit AND any manual restart back-to-back
+StartLimitIntervalSec=60
+StartLimitBurst=12
+
+[Service]
+ExecStart=%h/.local/bin/hermes-tls-bridge
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -29,6 +29,33 @@ systemd manager (needs `sudo loginctl enable-linger xtc`, once):
 Discord is not a separate service: it is an adapter inside the gateway, so
 it only needs config plus a gateway restart ([Discord](#hermes-discord)).
 
+### Backup / restore / LAN TLS
+
+Moving Hermes to a fresh install (hostname may change between installs) and
+the `https://hermes.marg.town:8643` API endpoint used by group chats:
+[HERMES-RESTORE.md](HERMES-RESTORE.md). Short version:
+
+- `hermes-backup` — tar `~/.hermes` (includes `.env` secrets; excludes
+  regenerable `cache/`, `logs/`, `tools/`, `installs/`, `hermes-agent/`)
+  to `~/hermes-backup-<date>.tar.gz`.
+- `hermes-restore <archive>` — fresh-install path: installs Hermes,
+  extracts the home, installs the TLS terminator units, re-registers this
+  machine with the OPNsense cert pipeline (re-points the
+  `hermes.marg.town` DNS alias at the current LAN IP), and installs the
+  gateway service. Refuses while a gateway is active.
+- `opnsense-dhcp-reserve` — Kea DHCPv4 static reservations on OPNsense:
+  bare `set` reserves this machine's current IP + MAC + hostname
+  (idempotent), `del <ip-or-mac>` removes one, bare invocation lists all.
+  Restore runs it before the cert step so a fresh box keeps its IP. Needs
+  the same OPNsense API creds from `~/.hermes/.env`.
+- `hermes-cert-register` — idempotent standalone (re)registration:
+  Unbound override + SFTP push action (sshd :8631) + Let's Encrypt cert,
+  identity into `authorized_keys`, sign/push/verify, restart terminator.
+  Needs `OPNSENSE_API_KEY`/`OPNSENSE_API_SECRET` in `~/.hermes/.env`.
+- `hermes-tls-bridge` + `arch/systemd/user/hermes-tls*` — https :8643 →
+  127.0.0.1:8642 byte-pipe terminator with a path-unit auto-reload on cert
+  pushes; the API server itself has no native TLS.
+
 ### Gateway over SSH
 
 From the Mac, use the existing `arch` SSH alias (public-key SSH as `xtc`,
