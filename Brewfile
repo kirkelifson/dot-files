@@ -148,6 +148,7 @@ cask "codex"            # OpenAI Codex CLI
 # ghidra is a formula now (not a cask): `brew "ghidra"` — reverse engineering
 cask "gqrx"             # Software defined radio
 cask "mitmproxy"        # HTTP proxy for debugging
+cask "moonlight"        # GameStream client (stream from the Arch desktop)
 cask "keepingyouawake"  # Prevent macOS sleep (menu bar)
 cask "neohtop"          # System monitor (GUI)
 cask "ngrok"            # Tunnel to localhost
