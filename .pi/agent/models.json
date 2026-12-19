@@ -41,35 +41,53 @@
         }
       ]
     },
-    "ollama": {
-      "baseUrl": "http://127.0.0.1:11434/v1",
+    "llama": {
+      "baseUrl": "http://127.0.0.1:8080/v1",
       "api": "openai-completions",
-      "apiKey": "ollama",
-      "name": "Ollama (local)",
+      "apiKey": "llama",
+      "name": "llama.cpp router (local)",
       "models": [
         {
-          "id": "inkling-2-mini:latest",
-          "name": "Inkling 2 Mini",
+          "id": "qwen3.8-35b-a3b",
+          "name": "Qwen3.8 35B-A3B (local, thinking)",
+          "contextWindow": 65536,
+          "maxTokens": 16384
+        },
+        {
+          "id": "muse-glimmer-1.5-30b",
+          "name": "Muse Glimmer 1.5 30B (local, thinking, text-only)",
+          "contextWindow": 65536,
+          "maxTokens": 16384
+        },
+        {
+          "id": "gemma-4-e4b",
+          "name": "Gemma 4 E4B (local, quick)",
+          "contextWindow": 131072,
+          "maxTokens": 16384
+        },
+        {
+          "id": "inkling-2-mini",
+          "name": "Inkling 2 Mini (local, looped MoE, short ctx)",
           "contextWindow": 4096,
           "maxTokens": 2048
         },
         {
-          "id": "bonsai-2:9b",
-          "name": "Bonsai 2 9B (ternary, vision)",
+          "id": "bonsai-2",
+          "name": "Bonsai 2 9B (local, ternary, thinking)",
+          "contextWindow": 131072,
+          "maxTokens": 16384
+        },
+        {
+          "id": "lfm3",
+          "name": "LFM3 1.7B (local, quick)",
           "contextWindow": 262144,
           "maxTokens": 32768
         },
         {
-          "id": "lfm3:1.7b-q4_K_M",
-          "name": "LFM3 1.7B (quick)",
-          "contextWindow": 262144,
-          "maxTokens": 32768
-        },
-        {
-          "id": "ornith-1.5:9b",
-          "name": "Ornith 1.5 9B",
-          "contextWindow": 262144,
-          "maxTokens": 32768
+          "id": "ornith-1.5",
+          "name": "Ornith 1.5 9B (local, thinking)",
+          "contextWindow": 131072,
+          "maxTokens": 16384
         }
       ]
     },
