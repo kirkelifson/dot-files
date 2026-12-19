@@ -27,6 +27,7 @@ Use `./install --link-only` for an offline relink without package, plugin, font,
 |---|---|
 | `.config/fish/` | Fish shell config, prompt, abbreviations, aliases; failed-command handler lives in the interactive block of `config.fish` |
 | `.config/fish/functions/fish_prompt.fish` | Prompt: hostname, last 2 dirs, git branch + status |
+| `.config/fish/functions/ssh-load.fish` | `ssh-load`: add default SSH keys to the agent, keychain-backed on macOS |
 | `.config/ghostty/` | Ghostty terminal config (theme, font, OSC 52, keybindings) |
 | `.tmux.conf` | tmux config (C-a prefix, vi copy mode, sessionizer) |
 | `.vimrc` | Vim config (Sierra theme) |

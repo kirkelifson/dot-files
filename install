@@ -581,6 +581,25 @@ setup_launchd_gui_env() {
   fi
 }
 
+load_ssh_keys() {
+  # macOS only: load the default identity into the launchd ssh-agent via the
+  # keychain, so a fresh machine can ssh before its first manual ssh-add.
+  # Keychain-backed keys re-load automatically at later logins. The ssh-load
+  # fish function skips keys the agent already holds and missing key files.
+  # Non-fatal: no fish, no agent, or an encrypted key prompt abandoned in a
+  # non-interactive run must not abort the install.
+  is_ci && return 0
+  [ "$os" = "Darwin" ] || return 0
+  command -v fish > /dev/null 2>&1 || return 0
+  ssh-add -l > /dev/null 2>&1
+  local rc=$?
+  [ "$rc" -le 1 ] || return 0 # 2 = agent unreachable
+  echo "[+] Loading SSH keys into the ssh-agent (ssh-load)…"
+  fish -c "source $dir/.config/fish/functions/ssh-load.fish; and ssh-load" || \
+    printf '[!] ssh-load failed; run it manually after install.\n' >&2
+}
+
+
 # Agent configs (opencode, pi) are file-level links so each tool keeps its own
 # state directory (sessions, service.json, auth) outside the repo.
 link_agent_configs() {
@@ -664,6 +683,7 @@ setup_vim_packages
 install_fonts
 install_ghostty_terminfo
 setup_fish_shell
+load_ssh_keys
 install_mise_runtimes
 setup_launchd_gui_env
 install_bun_globals
