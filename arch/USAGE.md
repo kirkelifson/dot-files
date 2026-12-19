@@ -271,6 +271,8 @@ sourced in the interactive block.
 
 | Script | What it does |
 |---|---|
+| `llama-router.service` (user unit) | llama.cpp router — default local LLM runtime. One OpenAI endpoint (`127.0.0.1:8080/v1`) serving the GGUFs named in `arch/llama/models.ini` (preset symlinked to `~/.config/llama.cpp/models.ini`); loads models on demand from `~/models/llama.cpp`, one resident at a time. Agents pick models by the preset ids. GGUFs are not pulled by post-install — run `llama-pull` |
+| `llama-pull` | Download the kit's llama.cpp model set (`arch/llama/models.txt` — the single source of truth, mirrored by `models.ini` presets) into `~/models/llama.cpp`; resumable, skips files already present. `--list` reports, `--only=ID` restricts. Sources: Hugging Face repos and the ollama registry (no ollama client needed) |
 | `lmstudio-sync` | Sync the shared LM Studio model set across machines over HTTP |
 | `lmstudio-catalog.py` | Staff-picks + Hugging Face catalog browser, RAM-aware |
 

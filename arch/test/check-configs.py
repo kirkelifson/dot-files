@@ -147,6 +147,27 @@ check(dev.startswith("/dev/REPLACED"),
 check(not os.path.exists(f"{repo}/arch/iso/airootfs/root/archinstall-config/user_disk_layout.json"),
       "no stale v3 user_disk_layout.json in the ISO tree")
 
+# llama.cpp router: the pull manifest and the serving preset must cover the
+# same model set — a model listed in models.txt but absent from models.ini
+# would be downloaded by bin/arch/llama-pull and then never served.
+llama_dir = f"{repo}/arch/llama"
+if os.path.isdir(llama_dir):
+    model_ids = set()
+    for line in open(f"{llama_dir}/models.txt"):
+        line = line.split("#", 1)[0].strip()
+        if line:
+            model_ids.add(line.split()[0])
+    ini_ids = set(re.findall(r"^\[([^\]]+)\]", open(f"{llama_dir}/models.ini").read(), re.M))
+    ini_ids.discard("*")  # global defaults section, not a model
+    check(model_ids == ini_ids,
+          f"arch/llama/models.txt model set == models.ini presets "
+          f"(txt-only: {sorted(model_ids - ini_ids)}, ini-only: {sorted(ini_ids - model_ids)})")
+    check("llama-cpp" in pacman, "llama-cpp in packages/pacman.txt (router runtime)")
+    check("ggml-hip" in pacman, "ggml-hip in packages/pacman.txt (ROCm backend)")
+    post = open(f"{repo}/arch/post-install.sh").read()
+    check("llama-router.service" in post, "post-install enables llama-router.service")
+    check("llama-pull" in post, "post-install points at bin/arch/llama-pull for GGUFs")
+
 print()
 if errors:
     print(f"{len(errors)} check(s) FAILED"); sys.exit(1)

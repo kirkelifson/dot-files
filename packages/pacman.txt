@@ -194,10 +194,13 @@ composer
 weechat
 cmatrix
 ast-grep
-ollama
-# ROCm backend for the RX 7900 XT (post-install.sh's Local LLM step installs
-# this too with --needed; listed here so pkg-drift sees it as kit-intended)
-ollama-rocm
+# llama.cpp router — local LLM runtime (user unit serves ~/models/llama.cpp
+# GGUFs on 127.0.0.1:8080/v1; preset: arch/llama/models.ini). Replaced ollama
+# as the local runtime (2026-12-19) — raw GGUFs + llama.cpp's router mode
+# cover everything ollama did, without the wrapper.
+llama-cpp
+# HIP (ROCm) backend for the RX 7900 XT; pulls rocm-hip-runtime
+ggml-hip
 qemu-desktop
 # fuse2 — runs AppImages (Plexamp, installed pinned by post-install)
 # fuse3 is the newer generation and installs alongside; Plexamp's AppImage

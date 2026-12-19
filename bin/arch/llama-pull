@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Pull the arch-desktop kit's llama.cpp model set into ~/models/llama.cpp.
+
+    llama-pull            # download missing/short files (resumable, sequential)
+    llama-pull --list     # report what's present/missing without downloading
+    llama-pull --only ID  # restrict to one model id (repeatable)
+
+The set is defined in arch/llama/models.txt (kit single source of truth —
+arch/llama/models.ini serves it). Sources: Hugging Face GGUF repos and the
+ollama registry (plain HTTP; no ollama client required — legacy models
+exported from ollama's blob store stay valid, the registry is only needed on
+a fresh machine). Multi-GB: run it in a terminal, not from an agent tool call.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+import urllib.request
+
+# bin/arch/<script> → repo root is three levels up
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+MANIFEST = REPO_ROOT / "arch" / "llama" / "models.txt"
+PRESET = REPO_ROOT / "arch" / "llama" / "models.ini"
+DEST = pathlib.Path.home() / "models" / "llama.cpp"
+GGUF_MIME = "application/vnd.ollama.image.model"
+MANIFEST_MIME = "application/vnd.docker.distribution.manifest.v2+json"
+
+
+def die(msg):
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def read_manifest():
+    entries = []
+    for line in MANIFEST.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            die(f"{MANIFEST}: cannot parse: {line}")
+        model_id, kind, source = parts[0], parts[1], parts[2:]
+        entries.append((model_id, kind, source))
+    return entries
+
+
+def remote_size(url):
+    out = subprocess.run(
+        ["curl", "-sIL", url], capture_output=True, text=True).stdout
+    size, code = None, 0
+    for block in out.lower().split("\r\n\r\n"):
+        if "http/" in block:
+            for ln in block.splitlines():
+                if ln.startswith("content-length:"):
+                    size = int(ln.split(":")[1].strip())
+                if ln.startswith("http/"):
+                    code = int(ln.split()[1])
+    if code != 200 or size is None:
+        die(f"HEAD {url} -> HTTP {code}")
+    return size
+
+
+def fetch(url, out):
+    print(f"  pulling {out.name} ({remote_size(url) / 1e9:.1f} GB)")
+    rc = subprocess.run(
+        ["curl", "-fL", "--retry", "10", "--retry-delay", "5",
+         "--retry-all-errors", "-C", "-", "-o", str(out), url]).returncode
+    if rc != 0:
+        die(f"curl rc={rc} for {url}")
+    print(f"  done: {out.name}")
+
+
+def hf_url(source):
+    repo, fname = source
+    return f"https://huggingface.co/{repo}/resolve/main/{fname}", pathlib.Path(fname)
+
+
+def ollama_files(source):
+    """Resolve an ollama registry tag to its GGUF layers (shard order)."""
+    name, tag = source
+    url = f"https://registry.ollama.ai/v2/library/{name}/manifests/{tag}"
+    req = urllib.request.Request(url, headers={"Accept": MANIFEST_MIME})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        manifest = json.load(resp)
+    blobs = [l["digest"].split(":", 1)[1]
+             for l in manifest.get("layers", [])
+             if l.get("mediaType") == GGUF_MIME]
+    if not blobs:
+        die(f"{url}: no GGUF layers")
+    n = len(blobs)
+    files = []
+    for i, d in enumerate(blobs, 1):
+        if n == 1:
+            fname = f"{name}.gguf"
+        else:
+            fname = f"{name}-{i:05d}-of-{n:05d}.gguf"
+        files.append((f"https://registry.ollama.ai/v2/library/{name}/blobs/sha256:{d}",
+                      pathlib.Path(fname)))
+    return files
+
+
+def main():
+    args = sys.argv[1:]
+    list_only = "--list" in args
+    only = [a.split("=", 1)[1] for a in args if a.startswith("--only=")]
+
+    entries = read_manifest()
+    if only:
+        entries = [e for e in entries if e[0] in only]
+        if not entries:
+            die(f"--only: no manifest entries match {only}")
+
+    plan = []
+    for model_id, kind, source in entries:
+        if kind == "hf":
+            url, fname = hf_url(source)
+            plan.append((model_id, url, fname))
+        elif kind == "ollama":
+            for url, fname in ollama_files(source):
+                plan.append((model_id, url, fname))
+        else:
+            die(f"unknown source kind: {kind}")
+
+    missing = [(i, u, f) for i, u, f in plan
+               if not (DEST / f.name).exists()]
+    total = sum(remote_size(u) for _, u, _ in missing)
+    print(f"{len(plan) - len(missing)}/{len(plan)} files already present; "
+          f"{len(missing)} to download ({total / 1e9:.1f} GB) into {DEST}")
+    if list_only:
+        for i, u, f in missing:
+            print(f"  MISSING [{i}] {f.name}")
+        return
+    DEST.mkdir(parents=True, exist_ok=True)
+    for i, url, fname in missing:
+        print(f"[{i}] {url}")
+        fetch(url, DEST / fname)
+    print("all models present — restart the router to pick up new presets:"
+          " systemctl --user restart llama-router")
+
+
+if __name__ == "__main__":
+    main()

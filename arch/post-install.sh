@@ -768,7 +768,7 @@ USYS="/home/$TARGET_USER/.config/systemd/user"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
   mem-watch mem-watch-notify mem-watch.service mem-watch.timer \
-  sway-session.target waybar-alerts.service ssh-agent.service; do
+  sway-session.target waybar-alerts.service ssh-agent.service llama-router.service; do
   dst="$USYS/$f"
   [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
   ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
@@ -925,16 +925,24 @@ sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" \
    gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark'" \
   || warn "could not set gsettings dark theme (portal/gtk-theme)"
 
-step "Local LLM: ollama + ROCm backend (+ suggested model pulls)"
-# packages/pacman.txt installs the plain ollama build; this full-AMD kit adds
-# the ROCm ggml backend (hipblas + rocm lib only — same binary, same unit).
-pacman -S --needed --noconfirm ollama-rocm \
-  || warn "ollama-rocm not installed — GPU inference unavailable (CPU fallback still works)"
-enable_system_unit ollama.service
-# Model pulls are multi-GB and machine-dependent: recommend the set pinned in
-# the repo-tracked pi config instead of pulling. Keeps pi/opencode defaults
-# flowing from GitHub — no second list to maintain.
-echo "  Recommended model pulls: pinned in dot-files/.pi/agent/models.json -> providers.ollama.models"
+step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 127.0.0.1:8080)"
+# Router mode serves every GGUF listed in the preset behind ONE endpoint; only
+# one model is resident at a time (LLMU eviction), which is what a single
+# 20GB card needs. The preset ships in the kit and is symlinked per-user.
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/.config/llama.cpp"
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/models/llama.cpp"
+LLAMAINI="/home/$TARGET_USER/.config/llama.cpp/models.ini"
+[[ -e $LLAMAINI && ! -L $LLAMAINI ]] && mv "$LLAMAINI" "$LLAMAINI.pre-symlink"
+ln -sfn "/home/$TARGET_USER/dot-files/arch/llama/models.ini" "$LLAMAINI"
+# The unit itself is symlinked with the other user units further down.
+if pacman -Q llama-cpp >/dev/null 2>&1; then
+  enable_user_unit llama-router.service
+  echo "  GGUFs are NOT pulled (multi-GB). Download the kit's model set when you"
+  echo "  configure local inference:  ~/dot-files/bin/arch/llama-pull"
+  echo "  (manifest: arch/llama/models.txt, serving presets: arch/llama/models.ini)"
+else
+  warn "llama-cpp missing — install llama-cpp + ggml-hip, then: systemctl --user enable --now llama-router.service"
+fi
 
 step "Stock quotes (Mod+Shift+y) — optional finnhub key"
 # The key is a personal free-tier token; there is nothing to provision
