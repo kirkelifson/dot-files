@@ -39,17 +39,21 @@ tar -C "$HOME" -xzf "$archive"
 
 # 3. TLS terminator units from the kit + register this machine with the
 #    OPNsense pipeline (DNS alias re-point, cert push to this host)
-for unit in hermes-tls.service hermes-tls-reload.path hermes-tls-reload.service; do
+for unit in hermes-tls.service hermes-tls-reload.path hermes-tls-reload.service \
+            hermes-webapp-tls.service hermes-webapp-tls-reload.path hermes-webapp-tls-reload.service; do
   src="$repo/arch/systemd/user/$unit"
   dst="$HOME/.config/systemd/user/$unit"
   [[ -e $dst ]] || ln -s "$src" "$dst"
 done
 install -m 755 "$repo/bin/arch/hermes-tls-bridge" "$HOME/.local/bin/hermes-tls-bridge"
 systemctl --user daemon-reload
-systemctl --user enable --now hermes-tls.service hermes-tls-reload.path
+systemctl --user enable --now hermes-tls.service hermes-tls-reload.path \
+  hermes-webapp-tls.service hermes-webapp-tls-reload.path
 
 tls_name="${HERMES_TLS_NAME:-hermes.marg.town}"
 hermes config set room_link_url "https://${tls_name}:8643" >/dev/null
+hermes config set webapp.public_url "https://${tls_name}:8644" >/dev/null
+hermes webapp register --public-url "https://${tls_name}:8644" >/dev/null 2>&1 || true
 "$repo/bin/arch/opnsense-dhcp-reserve" set
 HERMES_TLS_NAME="$tls_name" "$repo/bin/arch/hermes-cert-register"
 

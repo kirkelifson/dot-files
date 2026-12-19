@@ -4,7 +4,8 @@ How to move Hermes (including the LAN TLS endpoint for group chats) to a
 fresh install. The machine hostname may change between installs — everything
 here keys off the **service alias** `hermes.marg.town` (override: set
 `HERMES_TLS_NAME`), which is re-pointed at the current machine's LAN IP
-during restore. Nothing below touches debprox.
+during restore. Nothing below touches other LAN hosts — everything is
+scoped to this machine.
 
 ## Layout
 
@@ -32,12 +33,17 @@ during restore. Nothing below touches debprox.
   `authorized_keys`, signs if needed, pushes the cert here and restarts
   `hermes-tls.service`. Needs `OPNSENSE_API_KEY`/`OPNSENSE_API_SECRET`,
   which ride along inside the backup's `.env`.
-- `bin/arch/hermes-tls-bridge` + `arch/systemd/user/hermes-tls*` — the TLS
-  terminator: https :8643 → 127.0.0.1:8642 (the API server itself has no
-  native TLS). `hermes-tls-reload.path` restarts it when a renewed cert is
-  pushed. `room_link_url` must read `https://hermes.marg.town:8643` (room
-  links only accept https off-loopback; the API server binds 127.0.0.1 so
-  the TLS endpoint is the only network path).
+- `bin/arch/hermes-tls-bridge [listen upstream]` + `arch/systemd/user/hermes-tls*`,
+  `hermes-webapp-tls*` — byte-pipe TLS terminators, no HTTP parsing (SSE and
+  websockets pass through). Defaults front the API server: https :8643 →
+  127.0.0.1:8642. A second instance fronts the gateway webapp for
+  mobile/Desktop clients: https :8644 → 127.0.0.1:9120; `webapp.public_url`
+  names that https URL and the Nous Portal OAuth client is registered
+  against it (`hermes webapp register`). Reload path units restart both
+  terminators when a renewed cert is pushed. `room_link_url` must read
+  `https://hermes.marg.town:8643` (room links only accept https
+  off-loopback; loopback-only upstreams make the TLS endpoints the only
+  network paths — never port-forward the plain-HTTP listeners directly).
 
 ## Fresh machine workflow
 

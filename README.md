@@ -1,11 +1,13 @@
 ## dot-files
 
 Personal dotfiles for Fish shell + Ghostty terminal, managed via symlinks. Supports macOS, Debian/Ubuntu, Arch/Omarchy, and a smaller FreeBSD setup.
+The kit is host-neutral: docs refer to roles (gateway host, NAS) and SSH
+aliases — machine names, LAN IPs, and usernames are not hardcoded.
 
 ### Quick Start
 
 ```bash
-git clone git@debprox.marg.town:xtc/dot-files.git
+git clone https://github.com/kirkelifson/dot-files.git
 cd dot-files
 ./install
 ```

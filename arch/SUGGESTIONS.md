@@ -9,12 +9,13 @@ into the register at the bottom instead of being renumbered.
 
 1. **Add a firewall — the biggest gap.** post-install hardens sshd
    (pubkey-only, port 8631, AllowUsers) but nothing filters traffic: every
-   LAN host can reach SSH, the hermes dashboard on 0.0.0.0:9119, and any
-   future service. Add an nftables base chain in post-install: default
+   LAN host can reach SSH and any future service (the Hermes webapp binds
+   loopback only since the gateway migration, so it is not LAN-exposed).
+   Add an nftables base chain in post-install: default
    drop, allow established/loopback + the LAN subnet (10.0.0.0/24).
-   Related: decide whether the hermes dashboard should be LAN-wide at all —
-   plain HTTP on 0.0.0.0 also disables browser secure-context features; a
-   loopback bind + SSH tunnel is the safer default.
+   If the webapp ever goes LAN-wide (`webapp.host: 0.0.0.0`), note plain
+   HTTP there disables browser secure-context features; loopback + SSH
+   tunnel stays the safer default.
    Verified on the machine: nftables and iptables are already installed
    (deps of podman and iproute2, not new kit packages), nftables.service
    is disabled, and /etc/nftables.conf is the untouched Arch example — it
@@ -125,20 +126,22 @@ into the register at the bottom instead of being renumbered.
 
 ## Machine-state gaps — working here, not automated
 
-23. **Hermes Agent is invisible to the kit.** post-install never mentions
-    hermes; the dashboard, proxy and gateway live only in hand-written
-    units on this machine (~/.config/systemd/user/hermes-{dashboard,
-    proxy,gateway}.service + a hermes-dashboard.service.d/
-    10-restart-prevent.conf drop-in; all four verified secret-free —
-    state lives in ~/.hermes). Add the vendor-installer step (install.sh
-    run as $TARGET_USER with -H, gated on the hermes launcher path), ship
-    the three units + drop-in in arch/systemd/user/, and enable them —
-    with /home/xtc paths templated from $TARGET_USER and the install
-    root, not hardcoded. Ties into item 1: the dashboard binds plain
-    HTTP on 0.0.0.0:9119.
+23. **Hermes Agent is still half-invisible to the kit.** post-install never
+    mentions hermes. Current state: the gateway is installed by
+    arch/setup-hermes-gateway.sh (`hermes gateway install` writes and owns
+    hermes-gateway.service — no ports or paths baked in; the web UI is the
+    gateway webapp, configured by webapp.port/webapp.host in
+    ~/.hermes/config.yaml), the TLS bridge units ship in
+    arch/systemd/user/hermes-tls*, and the old standalone
+    hermes-dashboard.service is retired (disabled in place by the gateway
+    migration). Still hand-written and unshipped: hermes-proxy.service.
+    Add the vendor-installer step (install.sh run as $TARGET_USER with -H,
+    gated on the hermes launcher path) and ship the proxy unit — paths
+    templated from $TARGET_USER, not hardcoded. Secrets live in ~/.hermes,
+    none in units.
 
 27. **Nothing backs anything up.** The NAS exposes a backup share
-    (/mnt/proxima/backup, automounted via local-drives) and there is no
+    (the NAS backup share, automounted via local-drives) and there is no
     rsync/restic/borg, no timer, no script anywhere — snapper covers bit
     rot and bad updates; it is not a copy of the data. Opt-in kit
     candidate (tool in the kit like local-drives, machine config local):

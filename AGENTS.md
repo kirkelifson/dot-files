@@ -91,8 +91,8 @@ CONTRIBUTING.md):
 - Rebuild the ISO only when `arch/iso/**` or `arch/archinstall/**` change;
   everything else (post-install.sh, dot-files, package lists) flows from
   GitHub when post-install runs on the target.
-- The installed system's target user is `xtc`; the Samsung 980 Pro holds
-  Windows and must never be an install target.
+- post-install's target user is `$TARGET_USER` (this install: `xtc`); the
+  Samsung 980 Pro holds Windows and must never be an install target.
 - Machine-specific creds (`arch/archinstall/user_credentials.json`,
   `arch/test/keys/`) are gitignored — never commit them. SSH pubkeys in
   `arch/ssh/` are fine.
@@ -106,3 +106,8 @@ choices persist host-locally in `~/.local/state/sway/` (`wallpaper`,
 `accent` — includes at the end of `arch/sway/config`); `set-wallpaper`/
 `waylust` write there, and those choices must never be moved back into
 the repo-tracked config.
+- **Host-neutral shared files**: docs and scripts never hardcode machine
+  names, LAN IPs, or usernames — docs refer to roles (the gateway host,
+  the NAS) and SSH aliases; service names (e.g. `hermes.marg.town`) are
+  DNS aliases with documented overrides. This install's concrete values
+  live on the host or in local.fish, not in tracked files.

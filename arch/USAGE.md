@@ -17,13 +17,13 @@ reload Sway, restart Waybar, and run
 
 ## Hermes on Arch
 
-Three user services on the Arch host, all run as `xtc` under the user's
-systemd manager (needs `sudo loginctl enable-linger xtc`, once):
+Three user services on the Arch host, run under the target user's
+systemd manager (needs `sudo loginctl enable-linger <target-user>`, once):
 
 | Unit | What it is | Set up by |
 |---|---|---|
-| `hermes-gateway.service` | Agent gateway: Desktop-over-SSH clients **and** messaging (Discord) | `setup-hermes-gateway.sh` (below) |
-| `hermes-dashboard.service` | Web dashboard (config, keys, sessions) on `:9119` | manual, [Dashboard](#hermes-dashboard) |
+| `hermes-gateway.service` | Agent gateway: Desktop-over-SSH clients, messaging (Discord), and the browser webapp (Dashboard) | `setup-hermes-gateway.sh` (below) |
+| `hermes-dashboard.service` | retired: pre-gateway dashboard unit, disabled in place by the migration | — |
 | `hermes-proxy.service` | OpenAI-compatible proxy to OAuth providers (`hermes proxy`) | manual, optional |
 
 Discord is not a separate service: it is an adapter inside the gateway, so
@@ -58,9 +58,9 @@ the `https://hermes.marg.town:8643` API endpoint used by group chats:
 
 ### Gateway over SSH
 
-From the Mac, use the existing `arch` SSH alias (public-key SSH as `xtc`,
+From the Mac, use the existing `arch` SSH alias (public-key SSH,
 port `8631`). Enable the Arch user's systemd manager at boot once with
-`sudo loginctl enable-linger xtc` on Arch, if not already enabled. Then run
+`sudo loginctl enable-linger <target-user>` on Arch, if not already enabled. Then run
 the setup from a dot-files checkout:
 
 ```bash
@@ -79,51 +79,42 @@ its profiles or configure a dashboard or messaging adapter.
   to configure the provider first. A Mac-local LM Studio `localhost` URL
   won't resolve to the Mac from Arch; use an Arch-reachable provider.
 - Desktop: **Settings → Gateways → Add connection → SSH**, enter the SSH
-  destination (currently `xtc@10.0.0.90:8631`), then use **Test**.
+  destination (the same host as the `arch` alias — public-key SSH,
+  port 8631), then use **Test**.
 - Service: `ssh arch 'systemctl --user is-enabled hermes-gateway.service; systemctl --user is-active hermes-gateway.service'`.
   The SSH client uses the gateway's loopback listener; no extra inbound port
-  is needed. A separately installed dashboard is not changed by this setup.
+  is needed. The gateway also serves the browser webapp ([Dashboard](#hermes-dashboard)).
 
 <a id="hermes-dashboard"></a>
 ### Dashboard
 
-`hermes dashboard` is the browser UI (config, API keys, sessions). Don't
-confuse it with `hermes serve` (headless backend for the Desktop app — not
-needed here, Desktop reaches the gateway over SSH) or `hermes webapp` (the
-Desktop workspace in a browser, served by the gateway when `webapp.enabled:
-true` in `config.yaml`). Dashboard and `serve` both default to port 9119, so
-don't run both on one host.
+The browser UI (config, API keys, sessions) is the gateway's built-in
+webapp, served by `hermes-gateway.service` — there is no separate dashboard
+process. The old standalone unit (`hermes dashboard --host 0.0.0.0 --port
+9119`) was retired by the gateway migration: `hermes-dashboard.service` is
+disabled in place (drop-in: `hermes-migrated.conf`) and can be deleted.
 
-Keep the dashboard on loopback and reach it over SSH rather than exposing
-plain HTTP to the LAN. Install the unit on Arch as `xtc` from a Bash shell:
+Port and bind are read from `webapp.port` / `webapp.host` in `config.yaml`,
+never baked into the service. This install uses the stock default 9120 —
+don't pin a custom port unless you have to (9119 belonged to the retired
+dashboard). The webapp binds loopback, so reach it over SSH:
 
 ```bash
-hermes dashboard password          # username/password; also the webapp sign-in
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/hermes-dashboard.service <<EOF
-[Unit]
-Description=Hermes Agent web dashboard (hermes dashboard)
-After=network-online.target
-
-[Service]
-Type=simple
-ExecStart=$(command -v hermes) dashboard --host 127.0.0.1 --port 9119 --no-open
-Restart=on-failure
-RestartSec=5
-# exit 78 = permanent config refusal (e.g. no auth): park instead of crash-looping
-RestartPreventExitStatus=78
-
-[Install]
-WantedBy=default.target
-EOF
-systemctl --user daemon-reload
-systemctl --user enable --now hermes-dashboard.service
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9120:127.0.0.1:9120 arch
+# then browse to http://localhost:9120
 ```
 
-From the Mac, run
-`ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:9119:127.0.0.1:9119 arch`,
-then browse to `http://localhost:9119`.
-Status: `hermes dashboard --status`; logs: `journalctl --user -u hermes-dashboard`.
+For LAN/WireGuard clients (Hermes Mobile, Desktop remote-machine
+connections) the webapp is fronted by a second TLS terminator:
+`hermes-webapp-tls.service` (https :8644 → 127.0.0.1:9120, same
+OPNsense-pushed cert and reload path units as the API bridge).
+`webapp.public_url` names that https URL and the Nous Portal OAuth client
+is registered against it, so phone and Desktop connect there over TLS —
+plain-http 9120 stays loopback-only, and the https front is the only
+network path (never port-forward the plain HTTP listener).
+
+Sign-in password: `hermes dashboard password`. Logs:
+`journalctl --user -u hermes-gateway`.
 
 <a id="hermes-discord"></a>
 ### Discord
@@ -236,7 +227,7 @@ sink monitor) — the disconnect restore is what puts things back.
 For an existing install, `post-install.sh` migrates the old `sunshine-prep`
 paths without replacing other prep commands. If updating only the checkout,
 change the saved connect and disconnect commands in Sunshine to use
-`/home/xtc/bin/arch/sunshine-prep`, then restart Sunshine.
+`~/bin/arch/sunshine-prep`, then restart Sunshine.
 
 ## tmux tooling
 
