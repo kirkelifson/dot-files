@@ -372,6 +372,26 @@ if [[ -f "$AK_SRC" ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$AK_SRC"; then
 else
   warn "No public keys in ${AK_SRC} — add keys there, then re-run this step"
 fi
+# User keypair for outbound ssh / the agent: ed25519 (elliptic) plus the
+# post-quantum hybrid ML-DSA-44+Ed25519 (mainline OpenSSH has no pure PQ
+# signature key; this is the PQ option as of 10.1). Gated on absence so a
+# re-run never clobbers existing keys. No passphrase: nothing here prompts.
+install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 700 "/home/$TARGET_USER/.ssh"
+KEY_COMMENT="$TARGET_USER@$(hostname -s)"
+for keypair in id_ed25519:id_ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
+  KEY_NAME=${keypair%%:*}
+  KEY_TYPE=${keypair##*:}
+  KEY_FILE="/home/$TARGET_USER/.ssh/$KEY_NAME"
+  if [[ -e $KEY_FILE ]]; then
+    echo "  $KEY_FILE already present — left untouched."
+  elif ssh-keygen -t "$KEY_TYPE" -N "" -q -f "$KEY_FILE" -C "$KEY_COMMENT"; then
+    chown "$TARGET_USER:$TARGET_USER" "$KEY_FILE" "$KEY_FILE.pub"
+    chmod 600 "$KEY_FILE"
+    echo "Generated $KEY_TYPE key: $KEY_FILE"
+  else
+    warn "ssh-keygen -t $KEY_TYPE failed (OpenSSH too old for PQ keys?) — continuing without it"
+  fi
+done
 sshd -t || die "sshd config test failed — fix $SSHD_DIR/10-lan-hardening.conf"
 enable_system_unit sshd.service
 ss -tlnp | grep -E ':8631\b' || warn "sshd is not listening on 8631 yet — check: systemctl status sshd"
