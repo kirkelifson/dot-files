@@ -1,0 +1,12 @@
+[Unit]
+Description=Hermes agent OpenAI-compatible subscription proxy (hermes proxy)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.hermes/hermes-agent/.hermes/bin/hermes proxy start
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

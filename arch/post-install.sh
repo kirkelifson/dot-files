@@ -767,8 +767,9 @@ step "Update nudges: weekly checkupdates+paru check + notify-send (user systemd 
 USYS="/home/$TARGET_USER/.config/systemd/user"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
-  mem-watch mem-watch-notify mem-watch.service mem-watch.timer \
-  sway-session.target waybar-alerts.service ssh-agent.service llama-router.service; do
+  mem-watch-notify mem-watch.service mem-watch.timer \
+  sway-session.target waybar-alerts.service ssh-agent.service llama-router.service \
+  hermes-proxy.service acme-renew.service acme-renew.timer; do
   dst="$USYS/$f"
   [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
   ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
@@ -783,6 +784,24 @@ if pacman -Q pacman-contrib >/dev/null 2>&1; then
   enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service
 else
   warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
+fi
+
+# hermes-proxy: opt-in OpenAI proxy for pi/opencode against the Nous Portal.
+# Gated on the hermes launcher AND a free port — an ad-hoc `hermes proxy
+# start` holding 8645 makes the unit crash-loop on 'address already in use'.
+if [[ -x /home/$TARGET_USER/.hermes/hermes-agent/.hermes/bin/hermes ]] \
+  && ! ss -tln 2>/dev/null | grep -q ':8645 '; then
+  enable_user_unit hermes-proxy.service
+elif ss -tln 2>/dev/null | grep -q ':8645 '; then
+  warn "port 8645 already bound — stop the ad-hoc 'hermes proxy start' first, then: systemctl --user enable --now hermes-proxy.service"
+fi
+
+# acme-renew: only meaningful where ~/.acme.sh exists (certs for OTHER
+# machines — e.g. the NAS — are minted from this host; the acme.sh account
+# state is host-local and part of the private-config backup). The timer is
+# the actual scheduler; acme.sh --cron renews only what is due.
+if [[ -x /home/$TARGET_USER/.acme.sh/acme.sh ]]; then
+  enable_user_unit acme-renew.timer
 fi
 
 step "Silence TDX probe warning (AMD/VMs have no Intel TDX; the module logs an error every boot)"

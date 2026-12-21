@@ -24,7 +24,7 @@ systemd manager (needs `sudo loginctl enable-linger <target-user>`, once):
 |---|---|---|
 | `hermes-gateway.service` | Agent gateway: Desktop-over-SSH clients, messaging (Discord), and the browser webapp (Dashboard) | `setup-hermes-gateway.sh` (below) |
 | `hermes-dashboard.service` | retired: pre-gateway dashboard unit, disabled in place by the migration | — |
-| `hermes-proxy.service` | OpenAI-compatible proxy to OAuth providers (`hermes proxy`) | manual, optional |
+| `hermes-proxy.service` | OpenAI-compatible proxy to OAuth providers (`hermes proxy`) | kit unit (`arch/systemd/user/`), enabled by post-install when the hermes launcher exists and port 8645 is free |
 
 Discord is not a separate service: it is an adapter inside the gateway, so
 it only needs config plus a gateway restart ([Discord](#hermes-discord)).
@@ -272,6 +272,8 @@ sourced in the interactive block.
 |---|---|
 | `llama-router.service` (user unit) | llama.cpp router — default local LLM runtime. One OpenAI endpoint (`127.0.0.1:8080/v1`) serving the GGUFs named in `arch/llama/models.ini` (preset symlinked to `~/.config/llama.cpp/models.ini`); loads models on demand from `~/models/llama.cpp`, one resident at a time. Agents pick models by the preset ids. GGUFs are not pulled by post-install — run `llama-pull` |
 | `llama-pull` | Download the kit's llama.cpp model set (`arch/llama/models.txt` — the single source of truth, mirrored by `models.ini` presets) into `~/models/llama.cpp`; resumable, skips files already present. `--list` reports, `--only=ID` restricts. Sources: Hugging Face repos and the ollama registry (no ollama client needed) |
+| `host-backup` | Gzip the machine's private, kit-untracked state (SSH keys, pi auth, acme.sh account, Sunshine pairings, YubiKey mapping, CF token, sway theme, drives.tsv) to `~/host-backup-<ts>.tar.gz`; restore with `sudo tar -xzf <archive> -C /`. `--list` inventories, `--no-ssh` omits keys. Pairs with `hermes-backup` (Hermes home) — together they carry a reinstall |
+| `acme-renew.service` + `.timer` (user units) | Daily acme.sh renewal check for certs minted on this host for OTHER machines (e.g. the NAS); enabled by post-install only when `~/.acme.sh` exists — the acme.sh account state is host-local (in `host-backup`) |
 | `lmstudio-sync` | Sync the shared LM Studio model set across machines over HTTP |
 | `lmstudio-catalog.py` | Staff-picks + Hugging Face catalog browser, RAM-aware |
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily acme.sh certificate renewal check
+
+[Timer]
+OnCalendar=*-*-* 04:17:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

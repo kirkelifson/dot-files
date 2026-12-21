@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew Let's Encrypt certs minted on this host via acme.sh (e.g. the NAS)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.acme.sh/acme.sh --cron --home %h/.acme.sh

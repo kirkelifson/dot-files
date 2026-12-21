@@ -132,19 +132,21 @@ into the register at the bottom instead of being renumbered.
     hermes-gateway.service — no ports or paths baked in; the web UI is the
     gateway webapp, configured by webapp.port/webapp.host in
     ~/.hermes/config.yaml), the TLS bridge units ship in
-    arch/systemd/user/hermes-tls*, and the old standalone
+    arch/systemd/user/hermes-tls*, hermes-proxy.service ships as a kit unit
+    (post-install-gated on the launcher + free port), and the old standalone
     hermes-dashboard.service is retired (disabled in place by the gateway
-    migration). Still hand-written and unshipped: hermes-proxy.service.
-    Add the vendor-installer step (install.sh run as $TARGET_USER with -H,
-    gated on the hermes launcher path) and ship the proxy unit — paths
-    templated from $TARGET_USER, not hardcoded. Secrets live in ~/.hermes,
-    none in units.
+    migration). Still hand-written and unshipped: the vendor-installer step
+    (install.sh run as $TARGET_USER with -H, gated on the hermes launcher
+    path). Secrets live in ~/.hermes, none in units.
 
 27. **Nothing backs anything up.** The NAS exposes a backup share
     (the NAS backup share, automounted via local-drives) and there is no
     rsync/restic/borg, no timer, no script anywhere — snapper covers bit
     rot and bad updates; it is not a copy of the data. Opt-in kit
     candidate (tool in the kit like local-drives, machine config local):
+    (Partial 2026-12-19: `bin/arch/host-backup` + `bin/arch/hermes-backup`
+    export the private state + Hermes home to a gzip the user must store
+    off-machine — they do not schedule anything.)
     a small borg (or plain rsync) timer pushing ~/dot-files, ~/.pi,
     ~/.config and chosen data dirs to the share. Decide the scope before
     automating so it doesn't grow into a whole-system sync project.

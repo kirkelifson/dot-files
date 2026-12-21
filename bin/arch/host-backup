@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""host-backup — archive the machine's private, kit-untracked state.
+
+    host-backup            # write ~/host-backup-<timestamp>.tar.gz
+    host-backup OUT.tar.gz # explicit output path
+    host-backup --list     # inventory only, no archive
+    host-backup --no-ssh   # omit ~/.ssh (the default INCLUDES it)
+
+Covers everything a reinstall does NOT recreate and hermes-backup does NOT
+contain: SSH keys, pi provider auth, the acme.sh account (this host mints
+other machines' certs — e.g. the NAS), Sunshine pairings/settings, the
+YubiKey sudo mapping, the Cloudflare DNS token, sway theme choices, and
+/etc/dot-files/drives.tsv (root-owned — pulled via cached sudo when
+available, else reported for a manual copy).
+
+The archive is rooted at / (members like home/<user>/... and
+etc/dot-files/...) so restore is:  sudo tar -xzf <archive> -C /
+It contains secrets — store it like a key. Hermes state has its own tool
+(bin/arch/hermes-backup); model GGUFs are re-pullable via bin/arch/llama-pull.
+"""
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME = pathlib.Path.home()
+USER = HOME.name
+OUT_DEFAULT = HOME / f"host-backup-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+
+HOME_ITEMS = [
+    (".ssh", "SSH keys, config, known_hosts (omit with --no-ssh)"),
+    (".pi/agent/auth.json", "pi provider API keys"),
+    (".acme.sh", "acme.sh account + cert state (NAS & co. renewals)"),
+    (".config/sunshine", "Sunshine pairings + capture settings"),
+    (".config/Yubico", "YubiKey -> sudo (pam_u2f) registration"),
+    (".config/cf-tokens", "Cloudflare DNS token (OPNsense ACME)"),
+    (".local/state/sway", "wallpaper + accent theme choices"),
+]
+ETC_ITEMS = [
+    ("etc/dot-files/drives.tsv", "local-drives automount table (root-owned)"),
+]
+
+
+def tree_size(p):
+    if p.is_dir():
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    return p.stat().st_size
+
+
+def collect(include_ssh):
+    """[(member_path_relative_to_slash, description, present, size)]"""
+    plan = []
+    for rel, desc in HOME_ITEMS:
+        member = f"home/{USER}/{rel}"
+        src = HOME / rel
+        if rel == ".ssh" and not include_ssh:
+            plan.append((member, desc + " — SKIPPED (--no-ssh)", False, 0))
+        elif src.exists():
+            plan.append((member, desc, True, tree_size(src)))
+        else:
+            plan.append((member, desc, False, 0))
+    for rel, desc in ETC_ITEMS:
+        src = pathlib.Path("/") / rel
+        if not src.exists():
+            plan.append((rel, desc, False, 0))
+            continue
+        try:
+            src.read_bytes()
+            plan.append((rel, desc, True, src.stat().st_size))
+        except PermissionError:
+            plan.append((rel, desc + " — not readable without sudo", False, 0))
+    return plan
+
+
+def main():
+    args = sys.argv[1:]
+    list_only = "--list" in args
+    include_ssh = "--no-ssh" not in args
+    positional = [a for a in args if not a.startswith("--")]
+    out = pathlib.Path(positional[0]) if positional else OUT_DEFAULT
+
+    plan = collect(include_ssh)
+    print(f"host-backup — private, kit-untracked state (user: {USER})\n")
+    missing = []
+    for member, desc, present, size in plan:
+        flag = "OK " if present else "-- "
+        size_s = f"{size / 1e6:.1f} MB" if present else "-"
+        print(f"  [{flag}] {member}  ({desc}; {size_s})")
+        if not present:
+            missing.append(member)
+
+    if list_only:
+        return
+
+    staging = pathlib.Path(tempfile.mkdtemp(prefix="host-backup-"))
+    for member, _, present, _ in plan:
+        if not present:
+            continue
+        dst = staging / member
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src = pathlib.Path("/") / member
+        if src.is_dir():
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            shutil.copy(src, dst)
+
+    # /etc/dot-files/drives.tsv is root-only: pull a copy via cached sudo.
+    drives = pathlib.Path("/etc/dot-files/drives.tsv")
+    member = "etc/dot-files/drives.tsv"
+    if not (staging / member).exists() and drives.exists():
+        p = subprocess.run(["sudo", "-n", "cat", str(drives)],
+                           capture_output=True)
+        if p.returncode == 0:
+            dst = staging / member
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(p.stdout)
+            print("  [OK ] etc/dot-files/drives.tsv  (via cached sudo)")
+        else:
+            print("\n  NOT included: /etc/dot-files/drives.tsv needs root."
+                  " Run `sudo -v` and re-run, or copy it by hand.\n")
+
+    total = tree_size(staging)
+    if total == 0:
+        shutil.rmtree(staging, ignore_errors=True)
+        sys.exit("error: nothing to archive")
+    rc = subprocess.run(["tar", "-C", str(staging), "-czf", str(out), "."],
+                        capture_output=True, text=True)
+    shutil.rmtree(staging, ignore_errors=True)
+    if rc.returncode != 0:
+        sys.exit(f"error: tar exit {rc.returncode}: {rc.stderr}")
+    print(f"\nwrote {out} ({total / 1e6:.1f} MB of source files) — contains"
+          f" secrets (SSH keys, tokens); store it like a key.\nrestore on a"
+          f" fresh install:  sudo tar -xzf <archive> -C /\n(if the user/uid"
+          f" differs, chown the home members afterwards)\nHermes state is"
+          f" separate: bin/arch/hermes-backup")
+    if missing:
+        print("absent (skipped): " + ", ".join(missing))
+
+
+if __name__ == "__main__":
+    main()
