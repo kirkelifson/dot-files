@@ -7,7 +7,11 @@ window-entry colours. "waiting" means the agent finished a turn or is blocked
 on the user (approval/clarify) — it is STICKY: it persists even while the
 pane is focused, and only a state change clears it (the agent starts a new
 turn -> working, or the agent closes -> option unset), so a finished result
-is never lost in the noise.
+is never lost in the noise. For hermes, "a new turn" means a REAL turn:
+@agent-hermes-turn latches once the agent is seen working after an armed
+prompt (@agent-hermes-armed), so a fresh pane's startup loading screen —
+working before the ❯ row renders — cannot flip the pane to waiting and fire
+the needs-you notification.
 
 State sources (verified live on codex 0.175 TUI + hermes TUI):
 - codex: the TUI terminal title contains " | codex | " and a run-state field
@@ -20,8 +24,10 @@ State sources (verified live on codex 0.175 TUI + hermes TUI):
 
 Transitions: raw "ready after working" becomes waiting (badge + desktop
 notification for codex, whose tmux notifications otherwise don't surface);
-hermes blocking cards go straight to waiting. Not-agent panes have no option
-set, so they fall back to the plain index/path border.
+hermes blocking cards go straight to waiting, while hermes prompts become
+waiting only after a latched real turn (a fresh pane's startup never alerts).
+Not-agent panes have no option set, so they fall back to the plain
+index/path border.
 
 Modes: sweep (status bar, every status-interval: classify all panes + per-
 window @agent-worst), classify <pane> (one pane), debug (human-readable
@@ -70,18 +76,20 @@ def list_panes():
     out = tmux("list-panes", "-a", "-F",
                "#{pane_id}\t#{window_id}\t#{session_name}:#{window_index}.#{pane_index}"
                "\t#{pane_current_command}\t#{@agent-state}\t#{@agent-app}\t#{@agent-worst}"
-               "\t#{session_attached}\t#{window_active}\t#{pane_active}\t#{pane_title}").stdout
+               "\t#{session_attached}\t#{window_active}\t#{pane_active}\t#{pane_title}"
+               "\t#{@agent-hermes-armed}\t#{@agent-hermes-turn}").stdout
     panes = {}
     for line in out.splitlines():
-        fields = line.split("\t", 10)
-        if len(fields) != 11:
+        fields = line.split("\t", 12)
+        if len(fields) != 13:
             continue
-        pane, win, label, command, state, app, worst, attached, active_win, active_pane, title = fields
+        (pane, win, label, command, state, app, worst, attached,
+         active_win, active_pane, title, armed, turn) = fields
         focused = attached != "0" and active_win == active_pane == "1"
         if pane not in panes or focused:
             panes[pane] = {"pane": pane, "win": win, "label": label, "title": title,
                            "cmd": command, "state": state, "app": app, "worst": worst,
-                           "focused": focused}
+                           "focused": focused, "armed": armed, "turn": turn}
     return list(panes.values())
 
 
@@ -147,11 +155,40 @@ def classify_hermes(pane_info, prev):
     if any(HERMES_BLOCKING_RE.search(ln) for ln in tail):
         return "waiting", "hermes"
     if any(HERMES_PROMPT_RE.match(ln) for ln in tail):
-        # Sticky waiting: finished/blocking stays until a new turn (working)
-        # replaces it; a long-idle prompt the agent never left working from
-        # is just idle.
-        return ("waiting", "hermes") if prev in ("working", "waiting") else ("idle", "hermes")
+        # Sticky waiting: a finished turn stays waiting until a new turn
+        # (working) replaces it. Only a REAL turn counts (@agent-hermes-turn
+        # latched): a fresh pane's startup loading screen classifies as
+        # working before the ❯ row renders, and without the latch every
+        # fresh pane fired the needs-you notification the moment the
+        # prompt appeared.
+        if prev in ("working", "waiting") and pane_info.get("turn") == "1":
+            return "waiting", "hermes"
+        return "idle", "hermes"
     return "working", "hermes"
+
+
+def update_hermes_markers(pane, pane_info, app, state):
+    """Arm/latch the hermes turn markers (@agent-hermes-armed/-turn).
+
+    armed: a prompt or blocking card is on screen, so a following working
+    phase is a real turn. turn: latches once a real turn ran; it gates the
+    sticky waiting transition in classify_hermes (startup screens never alert).
+    """
+    prev_armed = pane_info.get("armed") or ""
+    prev_turn = pane_info.get("turn") or ""
+    if app == "hermes":
+        armed, turn = prev_armed == "1", prev_turn == "1"
+        if state == "working" and (armed or turn):
+            turn = True
+            armed = False
+        elif state in ("idle", "waiting"):
+            armed = True
+        update_option("-p", pane, "@agent-hermes-armed", prev_armed, "1" if armed else "")
+        update_option("-p", pane, "@agent-hermes-turn", prev_turn, "1" if turn else "")
+    elif prev_armed or prev_turn:
+        # Pane stopped being hermes (agent quit): drop the stale markers.
+        update_option("-p", pane, "@agent-hermes-armed", prev_armed, "")
+        update_option("-p", pane, "@agent-hermes-turn", prev_turn, "")
 
 
 def classify_one(pane_info, notify_ok=True):
@@ -164,6 +201,7 @@ def classify_one(pane_info, notify_ok=True):
     )
     update_option("-p", pane, "@agent-state", prev, state)
     update_option("-p", pane, "@agent-app", prev_app, app)
+    update_hermes_markers(pane, pane_info, app, state)
     if (state == "waiting" and (prev, prev_app) != (state, app)
             and notify_ok and not pane_info["focused"]):
         notify(app, pane_info["label"], pane_info["title"])

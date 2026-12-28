@@ -237,7 +237,7 @@ Prefix `C-a`; the tmux-side bindings are in
 | Script | What it does |
 |---|---|
 | `tmux-sessionizer` (`C-a f`) | Fuzzy-pick a project dir → create/attach its session |
-| `tmux-agent-state` | Classifies hermes/codex panes (working / needs you / idle) — codex from its TUI title run-state, hermes from screen content — and sets pane/window options driving the state-coloured pane borders, window-entry colours and the codex "needs you" desktop notification; sweep runs from the status bar every interval, and "needs you" is sticky until the agent starts a new turn or closes |
+| `tmux-agent-state` | Classifies hermes/codex panes (working / needs you / idle) — codex from its TUI title run-state, hermes from screen content — and sets pane/window options driving the state-coloured pane borders, window-entry colours and the agent "needs you" desktop notification; sweep runs from the status bar every interval, and "needs you" is sticky until the agent starts a new turn or closes (a fresh pane's startup screen never alerts — hermes prompts only go sticky-waiting after a real turn ran) |
 | `tmux-agents` (`C-a A`) | Multi-agent session: agent pane + comparison grid + git + monitor + debug windows |
 | `tmux-fit-layout` | client-attached hook: fit the agents grid to laptop vs external width |
 | `tmux-worktree` (`C-a W`) | Git worktree for a branch + its own agents session |
