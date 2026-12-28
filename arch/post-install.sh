@@ -786,7 +786,6 @@ if pacman -Q pacman-contrib >/dev/null 2>&1; then
 else
   warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
 fi
-
 # Periodic sway window snapshot (session restore across reboots). Only
 # meaningful inside a sway session: the timer is bound to sway-session.target
 # and the save needs SWAYSOCK from the imported session environment.
@@ -953,6 +952,21 @@ sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" \
   "gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' && \
    gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark'" \
   || warn "could not set gsettings dark theme (portal/gtk-theme)"
+
+step "Firefox: restore previous session by default (system policy)"
+# Firefox's own crash-proof session store reopens every window and tab after
+# a reboot/relogin. The policy (not a per-profile pref) applies to all
+# profiles, survives profile resets, and is what bin/arch/sway-session
+# restore relies on for browsers (it launches Firefox once and lets the
+# browser reopen its own windows).
+install -d /etc/firefox/policies
+cat > /etc/firefox/policies/policies.json <<'EOF'
+{
+  "policies": {
+    "Homepage": { "StartPage": "previous-session" }
+  }
+}
+EOF
 
 step "Hibernation: swapfile + resume wiring (btrfs + systemd-boot; idempotent)"
 # Full script: bin/arch/hibernate-setup — swapfile subvol, fstab, mkinitcpio
