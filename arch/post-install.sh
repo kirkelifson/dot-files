@@ -768,7 +768,8 @@ USYS="/home/$TARGET_USER/.config/systemd/user"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
   mem-watch-notify mem-watch.service mem-watch.timer \
-  sway-session.target waybar-alerts.service ssh-agent.service llama-router.service \
+  sway-session.target sway-session-save.service sway-session-save.timer \
+  waybar-alerts.service ssh-agent.service llama-router.service \
   hermes-proxy.service acme-renew.service acme-renew.timer; do
   dst="$USYS/$f"
   [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
@@ -784,6 +785,15 @@ if pacman -Q pacman-contrib >/dev/null 2>&1; then
   enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service
 else
   warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
+fi
+
+# Periodic sway window snapshot (session restore across reboots). Only
+# meaningful inside a sway session: the timer is bound to sway-session.target
+# and the save needs SWAYSOCK from the imported session environment.
+if [[ -f "/home/$TARGET_USER/.config/sway/config" ]]; then
+  enable_user_unit sway-session-save.timer
+else
+  warn "no sway session config found — enable later: systemctl --user enable --now sway-session-save.timer"
 fi
 
 # hermes-proxy: opt-in OpenAI proxy for pi/opencode against the Nous Portal.

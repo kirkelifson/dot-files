@@ -127,6 +127,10 @@ if os.path.exists(sway_cfg):
     check("shot-region" in sc, "sway config binds screenshot scripts")
     check("rec-region" in sc, "sway config binds the rec-region script")
     check("$mod+Shift+n" in sc, "sway config binds the note scratchpad")
+    check("sway-session save" in sc, "sway config binds sway-session save")
+    check("sway-session restore" in sc, "sway config binds sway-session restore")
+    check('swaymsg -t subscribe' in sc and 'sway-session" save' in sc,
+          "sway shutdown-event subscriber saves the window snapshot")
 
 # autostart.sh size query must be disk-only (-d): without it, lsblk lists
 # partitions too and int() chokes on multi-line output (real bug, fixed 2026-11)
@@ -166,6 +170,7 @@ if os.path.isdir(llama_dir):
     check("ggml-hip" in pacman, "ggml-hip in packages/pacman.txt (ROCm backend)")
     post = open(f"{repo}/arch/post-install.sh").read()
     check("llama-router.service" in post, "post-install enables llama-router.service")
+    check("sway-session-save.timer" in post, "post-install links the sway session-save user timer")
     check("llama-pull" in post, "post-install points at bin/arch/llama-pull for GGUFs")
 
 print()

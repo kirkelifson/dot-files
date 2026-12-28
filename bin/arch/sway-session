@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""sway-session: save/restore open windows across sway restarts and reboots.
+
+  sway-session save      dump every window (app, workspace, geometry, launch
+                         argv) to ~/.local/state/sway/session.json
+  sway-session restore   relaunch the saved windows onto their workspaces
+  sway-session restore --dry-run
+                         print the restore plan without launching anything
+
+Restore fidelity ("as best as possible"):
+- Tiled windows re-launch on their workspace in save order (launch order is
+  the tiling order; exact split trees are not reproducible after a restart).
+- Floating windows get their exact frame back (floating + position + size);
+  fullscreen windows come back fullscreen.
+- Browsers launch ONCE: their own session store ("Restore previous session"
+  policy, set by post-install) reopens all windows and tabs, so per-window
+  placement inside the browser is the browser's job, not ours.
+- foot windows that ran tmux re-attach; tmux-resurrect/continuum restore the
+  sessions, panes and cwd inside.
+
+Every reboot path saves first: the exit confirmation (Mod+Shift+q) runs a
+save, the sway shutdown-event subscriber in the config saves on any exit,
+and a user timer (sway-session-save.timer) re-saves every 5 minutes.
+
+Excluded app ids: the launcher overlay by default, plus host-local extras
+(one app_id per line) in ~/.local/state/sway/session-exclude — that file is
+the "select what I want to preserve" knob.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path.home() / ".local/state/sway/session.json"
+EXTRA_EXCLUDE = Path.home() / ".local/state/sway/session-exclude"
+DEFAULT_EXCLUDE = {"launcher"}
+BROWSERS = {"firefox", "chromium"}  # one launch per browser; its own session store reopens the rest
+TERMINALS = {"foot"}
+WAIT_TIMEOUT = 6  # seconds to wait for a launched window to map
+
+
+def sway(*args):
+    r = subprocess.run(["swaymsg", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("swaymsg failed: %s" % r.stderr.strip())
+    return r.stdout
+
+
+def get_tree():
+    return json.loads(sway("-t", "get_tree", "-r"))
+
+
+def read_cmdline(pid):
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return []
+    return [a.decode(errors="replace") for a in raw.split(b"\0") if a]
+
+
+def ppid_map():
+    """pid -> parent pid, for the tmux-inside-terminal probe."""
+    out = {}
+    for p in Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            stat = (p / "stat").read_text()
+            out[int(p.name)] = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            continue
+    return out
+
+
+def has_tmux(pid, ppids):
+    """True if any descendant process of pid is a tmux client."""
+    seen = set()
+    stack = [pid]
+    while stack:
+        p = stack.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        cmd = read_cmdline(p)
+        if cmd and os.path.basename(cmd[0]) == "tmux":
+            return True
+        stack += [c for c, par in ppids.items() if par == p]
+    return False
+
+
+def walk_windows(node, ws_num, out):
+    for child in node.get("nodes", []):
+        if child.get("app_id") or child.get("window_properties"):
+            out.append((ws_num, False, child))
+        else:
+            walk_windows(child, ws_num, out)
+    for child in node.get("floating_nodes", []):
+        if child.get("app_id") or child.get("window_properties"):
+            out.append((ws_num, True, child))
+        else:
+            walk_windows(child, ws_num, out)
+
+
+def app_key(node):
+    props = node.get("window_properties") or {}
+    return node.get("app_id") or props.get("class") or props.get("instance")
+
+
+def excludes():
+    ex = set(DEFAULT_EXCLUDE)
+    try:
+        for line in EXTRA_EXCLUDE.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                ex.add(line)
+    except OSError:
+        pass
+    return ex
+
+
+def save():
+    tree = get_tree()
+    windows = []
+    focused_ws = None
+    for output in tree.get("nodes", []):
+        for ws in output.get("nodes", []):
+            if ws.get("type") != "workspace":
+                continue
+            found = []
+            walk_windows(ws, ws.get("num"), found)
+            for ws_num, floating, node in found:
+                pid = node.get("pid")
+                if node.get("focused"):
+                    focused_ws = ws_num
+                windows.append({
+                    "app_id": app_key(node),
+                    "workspace": ws_num,
+                    "name": node.get("name"),
+                    "pid": pid,
+                    "cmdline": read_cmdline(pid) if pid else [],
+                    "has_tmux": has_tmux(pid, ppid_map()) if pid else False,
+                    "floating": floating,
+                    "rect": node.get("rect", {}),
+                    "fullscreen": node.get("fullscreen_mode", 0) == 1,
+                    "focused": bool(node.get("focused")),
+                })
+    data = {"version": 1, "focused_workspace": focused_ws, "windows": windows}
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")  # atomic write: timers and shutdown hooks can race
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.rename(STATE)
+    kept = [w for w in windows if w["app_id"] not in excludes()]
+    print("saved %d windows (of %d on screen) -> %s" % (len(kept), len(windows), STATE))
+
+
+def collect_ids(tree):
+    found = []
+    for output in tree.get("nodes", []):
+        for ws in output.get("nodes", []):
+            if ws.get("type") == "workspace":
+                walk_windows(ws, ws.get("num"), found)
+    return {n["id"] for _, _, n in found}
+
+
+def wait_for_window(app, seen_ids):
+    """Poll for a newly mapped window with this app/class id."""
+    deadline = time.time() + WAIT_TIMEOUT
+    while time.time() < deadline:
+        for output in get_tree().get("nodes", []):
+            for ws in output.get("nodes", []):
+                if ws.get("type") != "workspace":
+                    continue
+                found = []
+                walk_windows(ws, ws.get("num"), found)
+                for _, _, node in found:
+                    if node["id"] in seen_ids:
+                        continue
+                    if app_key(node) == app:
+                        seen_ids.add(node["id"])
+                        return node
+        time.sleep(0.3)
+    return None
+
+
+def place(node, entry):
+    cmds = []
+    if entry.get("floating"):
+        cmds.append("floating enable")
+        rect = entry.get("rect", {})
+        w, h = rect.get("width"), rect.get("height")
+        x, y = rect.get("x"), rect.get("y")
+        if w and h:
+            cmds.append("resize set width %d px height %d px" % (w, h))
+        if x is not None and y is not None:
+            cmds.append("move position %d px %d px" % (x, y))
+    if entry.get("fullscreen"):
+        cmds.append("fullscreen enable")
+    if cmds:
+        sway("[con_id=%d] %s" % (node["id"], "; ".join(cmds)))
+
+
+def restore(dry_run=False):
+    try:
+        data = json.loads(STATE.read_text())
+    except OSError:
+        sys.exit("no saved session at %s — run: sway-session save" % STATE)
+    ex = excludes()
+    entries = [w for w in data.get("windows", []) if w.get("app_id") not in ex]
+    focused_ws = data.get("focused_workspace")
+
+    tree = get_tree()
+    seen_ids = collect_ids(tree)
+    launched = set()
+    plan = []
+
+    def spawn(cmd, entry):
+        if dry_run:
+            plan.append((entry["workspace"], cmd, entry))
+            return None
+        sway("workspace number %d" % entry["workspace"])
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return wait_for_window(entry["app_id"], seen_ids)
+
+    for e in entries:
+        app = e["app_id"]
+        if app in BROWSERS:
+            if app in launched:
+                plan.append((e["workspace"], "# extra %s window — the browser's own session store reopens it" % app, e))
+                continue
+            launched.add(app)
+            argv = e.get("cmdline") or []
+            cmd = [argv[0]] if argv and shutil.which(argv[0]) else [app]
+            node = spawn(cmd, e)
+            if node and not dry_run:
+                place(node, e)
+            continue
+        if app in TERMINALS and e.get("has_tmux"):
+            cmd = [app, "-e", "tmux", "attach"]
+        else:
+            argv = e.get("cmdline") or []
+            if argv and shutil.which(argv[0]):
+                cmd = argv
+            else:
+                # Saved argv not re-executable (AppImage wrappers like Plexamp
+                # launch via env/LD_PRELOAD): fall back to the app's .desktop
+                # entry, which carries the real launch command.
+                desktop = Path(app + ".desktop")
+                if any((d / desktop).exists() for d in (
+                        Path.home() / ".local/share/applications",
+                        Path("/usr/share/applications"))):
+                    cmd = ["gtk-launch", app]
+                else:
+                    plan.append((e["workspace"],
+                                 "# SKIP %s (no relaunchable command; saved argv: %s)" % (app, argv), e))
+                    continue
+        node = spawn(cmd, e)
+        if node and not dry_run:
+            place(node, e)
+
+    if dry_run:
+        for ws, cmd, e in plan:
+            print("ws %-2s %s%s" % (ws, " ".join(cmd) if isinstance(cmd, list) else cmd,
+                  "  [floating %sx%s@%s,%s]" % (e["rect"].get("width"), e["rect"].get("height"),
+                                                e["rect"].get("x"), e["rect"].get("y"))
+                  if e.get("floating") else ""))
+        return
+    if focused_ws:
+        sway("workspace number %d" % focused_ws)
+    print("restore complete: %d windows launched" % len([p for p in plan if isinstance(p[1], list)]))
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+    if args == ["save"]:
+        save()
+    elif args == ["restore"]:
+        restore(dry)
+    else:
+        sys.exit("usage: sway-session save | restore [--dry-run]")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,8 @@
+[Unit]
+Description=Snapshot open sway windows for session restore (bin/arch/sway-session save)
+BindsTo=sway-session.target
+After=sway-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/arch/sway-session save

@@ -1,0 +1,14 @@
+[Unit]
+Description=Re-save the sway window snapshot every 5 minutes
+BindsTo=sway-session.target
+After=sway-session.target
+
+[Timer]
+# First save 2 min into the session, then every 5 min. NOT Persistent: a
+# missed periodic save is harmless (the exit path saves anyway).
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=sway-session.target

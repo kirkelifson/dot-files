@@ -57,8 +57,12 @@ output DP-1 scale 1
 # start on systemd >= 256 (dependency-only), hence the wrapper target.
 exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY SWAYSOCK \
   && systemctl --user start sway-session.target
-# Take session services down when sway exits (shutdown event fires before teardown)
-exec swaymsg -t subscribe '["shutdown"]' && systemctl --user stop sway-session.target
+# Take session services down when sway exits (shutdown event fires before
+# teardown). The window snapshot save rides the same event: any exit path
+# (exit dialog, systemctl reboot/poweroff) leaves a fresh session.json.
+exec swaymsg -t subscribe '["shutdown"]' \
+  && "$HOME/bin/arch/sway-session" save; \
+  systemctl --user stop sway-session.target
 # waybar       — status bar: workspaces, window title, clock, CPU/GPU temp, volume
 # SDDM can start Sway without fish's PATH. Give Waybar's helpers that PATH.
 exec env PATH="$HOME/bin/arch:$HOME/bin:$PATH" waybar
@@ -274,9 +278,15 @@ bindsym $mod+f fullscreen toggle
 # close window: $mod+q (Mod+Shift+c kept as alias; i3 muscle memory)
 bindsym $mod+q kill
 bindsym $mod+Shift+c kill
-bindsym $mod+Shift+q exec swaynag -m "Exit sway?" -B "Exit" "swaymsg exit"
+bindsym $mod+Shift+q exec swaynag -m "Exit sway?" -B "Exit (windows saved)" "$HOME/bin/arch/sway-session save; swaymsg exit"
 # Reload config in-place
 bindsym $mod+Shift+r reload
+# Session save/restore: snapshot every open window (app, workspace, geometry,
+# launch argv) to ~/.local/state/sway/session.json; restore relaunches them
+# onto their workspaces (browsers once — their own session store reopens
+# tabs/windows; tmux-running foots re-attach). $mod+Ctrl+s is rec-region.
+bindsym $mod+Ctrl+Shift+s exec ~/bin/arch/sway-session save
+bindsym $mod+Ctrl+Shift+r exec ~/bin/arch/sway-session restore
 
 ######## Screenshots: grim+slurp — region / full, to file + clipboard ########
 bindsym $mod+s exec ~/.config/sway/scripts/shot-region

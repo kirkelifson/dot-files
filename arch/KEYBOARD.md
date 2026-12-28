@@ -108,7 +108,9 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+space` | toggle floating |
 | `$mod+f` | fullscreen toggle |
 | `$mod+q` (or `$mod+Shift+c`) | close window |
-| `$mod+Shift+q` | swaynag confirmation → exit sway |
+| `$mod+Shift+q` | swaynag confirmation → saves the window snapshot, then exits sway |
+| `$mod+Ctrl+Shift+s` | save the window snapshot (`sway-session save`) — also auto-run on sway shutdown and every 5 min by a user timer |
+| `$mod+Ctrl+Shift+r` | restore the saved windows onto their workspaces (`sway-session restore`) — after a reboot/relogin; browsers reopen their own tabs |
 | `$mod+Shift+l` | lock now — sign-in view immediately; screen blanks after 10 minutes of no input (session stays locked); any input wakes the sign-in view |
 | `$mod+Shift+p` | toggle pinning the focused window at its current position/size across workspaces on its monitor; pressing again restores how it looked before pinning (tiled again, or its original float) |
 | `$mod+Ctrl+p` | Picture-in-Picture toggle (works from anywhere, targets the PiP window by title): tiled in the grid ↔ floating overlay stuck to every workspace at its last size, docked bottom-right |
