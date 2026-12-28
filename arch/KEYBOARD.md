@@ -128,7 +128,7 @@ Resize mode (`$mod+r`, exits with Return / Escape / `$mod+r`):
 | `$mod+Prior` (PgUp) | playerctl next track |
 | `XF86AudioRaiseVolume` / `Lower` / `Mute` | volume +5% / −5% / toggle mute |
 | `XF86MonBrightnessUp` / `Down` | brightness +5% / −5% |
-| `$mod+n` | toggle night light (gammastep) — same toggle as the bar icon |
+| `$mod+n` | toggle night light (gammastep) — same toggle as the bar icon; off at boot, first press enables it |
 | `$mod+w` | pick a wallpaper interactively (`set-wallpaper`) |
 | `$mod+m` | toggle hermes-follow: while armed, a hermes turn finishing flashes a toast and shows the bar banner in red for 3 s, then pulls focus to its window (completions queue) |
 

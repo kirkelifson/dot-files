@@ -9,9 +9,10 @@
 #
 # State is read from the same $XDG_RUNTIME_DIR file
 # arch/sway/scripts/toggle-nightlight maintains — so the Mod+n keybinding and
-# this module can never disagree. A missing file means gammastep was started
-# directly by sway's exec (ON); the pgrep check catches gammastep dying
-# without anyone toggling. Ask toggle (not this script) to change state —
+# this module can never disagree. A missing file means the filter was never
+# started (fresh boot — it is NOT enabled at startup), i.e. OFF; the pgrep
+# check catches gammastep dying without anyone toggling. Ask toggle (not
+# this script) to change state —
 # it pokes this module via signal 9; interval 10 is the fallback poll.
 #
 # Usage:
@@ -23,7 +24,7 @@ STATE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nightlight.state"
 TOGGLE="$HOME/.config/sway/scripts/toggle-nightlight"
 
 json() {
-    if pgrep -x gammastep >/dev/null && [[ $(cat "$STATE" 2>/dev/null || echo on) == on ]]; then
+    if pgrep -x gammastep >/dev/null && [[ $(cat "$STATE" 2>/dev/null || echo off) == on ]]; then
         printf '{"text":"🌇","class":"on","tooltip":"blue-light filter ON — gammastep 3400K\\n(left/right-click toggles, Mod+n too)"}\n'
     else
         printf '{"text":"🔅","class":"off","tooltip":"blue-light filter OFF — normal colors\\n(left/right-click toggles, Mod+n too)"}\n'

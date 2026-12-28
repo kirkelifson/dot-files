@@ -95,8 +95,8 @@ exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 #   carry one — the resume clause is the ONLY guaranteed dpms wake; the
 #   blank-phase transient watcher is best-effort, never load-bearing).
 exec swayidle -w timeout 300 '~/.config/sway/scripts/screensaver start' resume '~/.config/sway/scripts/screensaver stop' timeout 600 '~/.config/sway/scripts/screensaver should-lock && ~/.config/sway/scripts/screensaver lock' timeout 900 '~/.config/sway/scripts/screensaver should-lock && swaymsg output DP-1 dpms off' resume 'swaymsg output DP-1 dpms on'
-# gammastep    — night light; starts ON at 3400K; Mod+n toggles on/off
-exec gammastep -P -O 3400 -l 38.9:-77.0
+# gammastep    — night light; NOT started at boot (starts OFF); Mod+n or the
+#                bar icon toggles it on at 3400K
 # cliphist     — clipboard history: listener feeding cliphist from wl-paste
 exec wl-paste --watch cliphist store
 # copy-on-select: mirror the Wayland primary selection (select text in any
