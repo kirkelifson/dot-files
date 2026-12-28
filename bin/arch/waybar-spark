@@ -17,8 +17,10 @@ import sys
 import time
 from pathlib import Path
 
-INTERVAL = 10       # seconds per sample
-WINDOW = 30         # samples kept -> 5 min rolling window
+INTERVALS = {        # seconds per sample; cpu updates faster than the rest
+    "cpu": 2, "mem": 10, "gpu": 10, "tcpu": 10,
+}
+WINDOW = 30         # samples kept (cpu: 1 min rolling window, others: 5 min)
 BELL = "!"          # alert marker, single cell — width never changes
 NBSP = "\u00a0"
 
@@ -65,7 +67,7 @@ def read_cpu(prev):
     return round(100.0 * (1 - (idle - idle_p) / (sum(vals) - sum(prev))), 1), vals
 
 
-def render(sensor, hist, value, thresholds):
+def render(sensor, hist, value, thresholds, interval):
     lo, hi = RANGES[sensor]
     cls = ""
     bell = " "
@@ -79,11 +81,11 @@ def render(sensor, hist, value, thresholds):
     # NBSP fill: Pango collapses plain-space runs, NBSP keeps the width fixed
     text = "%s%s%3s%s" % (BAR_LABELS[sensor], bell, num.rjust(3, NBSP),
                           UNITS[sensor])
-    tooltip = chart_tooltip(sensor, hist, value, lo, hi)
+    tooltip = chart_tooltip(sensor, hist, value, lo, hi, interval)
     return {"text": text, "class": cls, "tooltip": tooltip}
 
 
-def chart_tooltip(sensor, hist, value, lo, hi):
+def chart_tooltip(sensor, hist, value, lo, hi, interval):
     """Bar chart of the rolling window, one block column per sample."""
     span = max(hi - lo, 1e-9)
     rows = 6
@@ -97,7 +99,7 @@ def chart_tooltip(sensor, hist, value, lo, hi):
     if hist:
         stats += "   min %.0f   max %.0f %s" % (min(hist), max(hist), unit)
     header = "%s — last %d min (%ds samples)" % (
-        LABELS[sensor], WINDOW * INTERVAL // 60, INTERVAL)
+        LABELS[sensor], WINDOW * interval // 60, interval)
     return header + "\n" + "\n".join(lines) + "\n" + stats
 
 
@@ -120,6 +122,7 @@ def main():
             return read_mem(), prev_cpu
         return read_temp(hwmon), prev_cpu
 
+    interval = INTERVALS[sensor]
     hist = []
     prev_cpu = None
     last = None
@@ -131,11 +134,12 @@ def main():
                 hist.pop(0)
         if len(hist) < WINDOW:  # prefill so the bar is full-width from frame 1
             hist = [hist[-1]] * WINDOW if hist else hist
-        out = render(sensor, hist, hist[-1] if hist else None, thresholds)
+        out = render(sensor, hist, hist[-1] if hist else None, thresholds,
+                     interval)
         if out != last:  # change-dedupe: no waybar re-render on quiet systems
             print(json.dumps(out), flush=True)
             last = out
-        time.sleep(INTERVAL)
+        time.sleep(interval)
 
 
 if __name__ == "__main__":
