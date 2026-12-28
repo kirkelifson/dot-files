@@ -171,6 +171,7 @@ if os.path.isdir(llama_dir):
     post = open(f"{repo}/arch/post-install.sh").read()
     check("llama-router.service" in post, "post-install enables llama-router.service")
     check("sway-session-save.timer" in post, "post-install links the sway session-save user timer")
+    check("hibernate-setup" in post, "post-install enables hibernation (bin/arch/hibernate-setup)")
     check("llama-pull" in post, "post-install points at bin/arch/llama-pull for GGUFs")
 
 print()

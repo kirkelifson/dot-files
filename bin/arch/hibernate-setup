@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# hibernate-setup — enable suspend-to-disk on a btrfs + systemd-boot system.
+#
+# Idempotent; run as root:      sudo ~/bin/arch/hibernate-setup
+# Override swapfile size (GB):  sudo HIBERNATE_SWAP_GB=48 ~/bin/arch/hibernate-setup
+#
+# This script never hibernates itself. After a successful run, TEST with:
+#   sudo systemctl hibernate
+#
+# What it does:
+#   1. dedicated /swap btrfs subvolume (outside snapshot scope) + swapfile
+#      sized RAM + 8 GB (the +8 covers zram pages migrating to disk in the
+#      sleep hook below) — zram CANNOT hold a hibernation image
+#   2. fstab entry for the swapfile (default priority: zram stays the
+#      runtime-preferred swap, the file is the hibernation target)
+#   3. `resume` hook in /etc/mkinitcpio.conf + mkinitcpio -P
+#   4. resume=UUID=<root fs> resume_offset=<swapfile> appended to every
+#      systemd-boot entry's options line
+#   5. systemd-sleep hook: swapoff /dev/zram0 before hibernate variants
+#      (zram pages migrate into the swapfile and the image goes to disk
+#      deterministically), swapon again after resume
+set -euo pipefail
+
+step() { printf '[+] %s\n' "$*"; }
+warn() { printf '[!] %s\n' "$*" >&2; }
+
+[[ $EUID -eq 0 ]] || { echo "run as root: sudo $0" >&2; exit 1; }
+
+ROOT_SRC=$(findmnt -no SOURCE /)
+FSTYPE=$(findmnt -no FSTYPE /)
+if [[ $FSTYPE != btrfs ]]; then
+  warn "root is $FSTYPE, not btrfs — this script only wires a btrfs swapfile"
+  exit 1
+fi
+step "root filesystem: $ROOT_SRC (btrfs)"
+
+# --- 1. dedicated swap subvolume + swapfile ---------------------------------
+SWAP_SUBVOL=/swap
+SWAPFILE=$SWAP_SUBVOL/swapfile
+if ! btrfs subvolume show "$SWAP_SUBVOL" >/dev/null 2>&1; then
+  btrfs subvolume create "$SWAP_SUBVOL"
+  step "created subvolume $SWAP_SUBVOL (excluded from snapshots)"
+else
+  step "$SWAP_SUBVOL subvolume already exists"
+fi
+# A swapfile must be NOCOW (and the subvol must not be compressed — fresh
+# subvol defaults are neither).
+chattr +C "$SWAP_SUBVOL" 2>/dev/null || true
+
+if [[ ! -e $SWAPFILE ]]; then
+  RAM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
+  SIZE_GB=${HIBERNATE_SWAP_GB:-$(( RAM_GB + 8 ))}
+  AVAIL_GB=$(( $(df --output=avail --block-size=1G / | tail -1) ))
+  if (( AVAIL_GB < SIZE_GB + 10 )); then
+    warn "only ${AVAIL_GB}G free on / — ${SIZE_GB}G swapfile needs ~$((SIZE_GB + 10))G headroom"
+    warn "re-run with a smaller file: sudo HIBERNATE_SWAP_GB=<n> $0"
+    exit 1
+  fi
+  fallocate -l "${SIZE_GB}G" "$SWAPFILE"
+  chmod 600 "$SWAPFILE"
+  mkswap -L hibernateswap "$SWAPFILE" >/dev/null
+  step "created ${SIZE_GB}G swapfile at $SWAPFILE"
+else
+  step "$SWAPFILE already exists — leaving size as-is"
+fi
+if [[ $(swapon --show=NAME --noheadings) != *"$SWAPFILE"* ]]; then
+  swapon "$SWAPFILE"
+fi
+step "swapfile is active"
+
+# --- 2. fstab ----------------------------------------------------------------
+if ! grep -q "^$SWAPFILE " /etc/fstab; then
+  echo "$SWAPFILE none swap defaults 0 0" >> /etc/fstab
+  step "added $SWAPFILE to /etc/fstab"
+else
+  step "/etc/fstab already mounts the swapfile"
+fi
+
+# --- 3. initramfs resume hook ------------------------------------------------
+MKI=/etc/mkinitcpio.conf
+if ! grep -qw resume < <(grep '^HOOKS=' "$MKI"); then
+  sed -i -E 's/^HOOKS=\((.*)filesystems(.*)\)$/HOOKS=(\1filesystems resume\2)/' "$MKI"
+  grep -qw resume < <(grep '^HOOKS=' "$MKI") \
+    || { warn "could not add the resume hook to HOOKS — edit $MKI by hand"; exit 1; }
+  step "added resume hook to HOOKS — rebuilding initramfs"
+  mkinitcpio -P
+else
+  step "resume hook already in HOOKS"
+fi
+
+# --- 4. systemd-boot resume parameters ---------------------------------------
+FS_UUID=$(findmnt -no UUID /)
+OFFSET=$(btrfs inspect-internal map-swapfile -r "$SWAPFILE")
+step "resume offset for $SWAPFILE: $OFFSET (fs UUID $FS_UUID)"
+shopt -s nullglob
+for entry in /boot/loader/entries/*.conf; do
+  grep -q '^options ' "$entry" || continue
+  if grep -q 'resume=' "$entry"; then
+    step "$(basename "$entry"): resume parameters already set"
+  else
+    sed -i "s|^options \(.*\)$|options \1 resume=UUID=$FS_UUID resume_offset=$OFFSET|" "$entry"
+    step "$(basename "$entry"): appended resume=UUID=... resume_offset=$OFFSET"
+  fi
+done
+
+# --- 5. zram-out-of-the-pool sleep hook ---------------------------------------
+HOOK=/usr/lib/systemd/system-sleep/hibernate-zram
+cat > "$HOOK" <<'EOF'
+#!/bin/bash
+# zram cannot hold a hibernation image: remove it from the swap pool before
+# any hibernate variant (its pages migrate into the disk swapfile, so the
+# image is written to and read back from the resume device deterministically).
+# Plain suspend-to-RAM is untouched. Re-enabled after resume.
+case "$1/$2" in
+  pre/hibernate | pre/hybrid-sleep | pre/suspend-then-hibernate)
+    if [[ -e /dev/zram0 ]]; then
+      swapoff /dev/zram0
+    fi ;;
+  post/hibernate | post/hybrid-sleep | post/suspend-then-hibernate)
+    if [[ -e /dev/zram0 ]]; then
+      swapon /dev/zram0 2>/dev/null || true
+    fi ;;
+esac
+exit 0
+EOF
+chmod 755 "$HOOK"
+step "installed $HOOK (zram parked during hibernate, restored on resume)"
+
+echo
+echo "Hibernation is wired. It has NOT been tested (deliberately)."
+echo "  test:    sudo systemctl hibernate        (resumes on next power-on)"
+echo "  inspect: cat /proc/cmdline && swapon --show"

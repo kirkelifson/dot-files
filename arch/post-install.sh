@@ -954,6 +954,17 @@ sudo -u "$TARGET_USER" env HOME="/home/$TARGET_USER" \
    gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita-dark'" \
   || warn "could not set gsettings dark theme (portal/gtk-theme)"
 
+step "Hibernation: swapfile + resume wiring (btrfs + systemd-boot; idempotent)"
+# Full script: bin/arch/hibernate-setup — swapfile subvol, fstab, mkinitcpio
+# resume hook, systemd-boot resume= params, zram sleep hook. It never
+# hibernates itself; testing is manual: sudo systemctl hibernate
+if [[ -x "$KIT_DIR/../bin/arch/hibernate-setup" ]]; then
+  "$KIT_DIR/../bin/arch/hibernate-setup" \
+    || warn "hibernate-setup failed — re-run later: sudo ~/bin/arch/hibernate-setup"
+else
+  warn "hibernate-setup missing from the kit checkout — enable later: sudo ~/bin/arch/hibernate-setup"
+fi
+
 step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 127.0.0.1:8080)"
 # Router mode serves every GGUF listed in the preset behind ONE endpoint; only
 # one model is resident at a time (LLMU eviction), which is what a single

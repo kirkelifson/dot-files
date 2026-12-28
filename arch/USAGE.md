@@ -294,6 +294,7 @@ sourced in the interactive block.
 | `ssh-hosts` | List hosts from `~/.ssh/config` |
 | `pacman.conf` tuning | `ParallelDownloads=10` (set by post-install) |
 | `sudo local-drives` | Data-disk automount: `template` (once) writes `/etc/dot-files/drives.tsv` from the attached disks — host-local, NEVER committed; edit rows (add/replace/remove a drive) and re-run `apply`. fstab changes live in a managed block; Windows disks are excluded by the BitLocker rule. Setup is opt-in: once the tsv exists, post-install never touches it again |
+| `sudo hibernate-setup` | Enable hibernation (idempotent): dedicated `/swap` subvol + RAM+8G swapfile (zram cannot hold a hibernation image), fstab, mkinitcpio `resume` hook, systemd-boot `resume=`/`resume_offset=` params, and a system-sleep hook that parks zram during hibernate so the image lands on the swapfile deterministically. Never hibernates by itself — test with `sudo systemctl hibernate`. Size override: `sudo HIBERNATE_SWAP_GB=48 hibernate-setup`. Wired by post-install on future installs |
 
 ## Everything else in `bin/` (portable one-off utilities)
 
