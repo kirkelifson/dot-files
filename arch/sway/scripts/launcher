@@ -29,6 +29,15 @@ SELF="$(readlink -f "$0")"
 # in the background, so the picker is up and typeable while the rebuild runs.
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-index"
 
+# Desktop ids hidden from the app list (regex on the .desktop basename):
+# Qt Assistant (ships with qt tools), the xfce/thunar set — installed for the
+# remote-desktop session and launched from there, never from sway — and the
+# demo/sample GUIs that ride in with dependency packages (racket's slideshow,
+# fltk's fluid, gpsd clients, vulkan-tools' vkcube, hwloc's lstopo,
+# v4l-utils' qv4l2/qvidcap). Real Qt dev tools (designer/linguist/
+# qdbusviewer) and pinentry-qt are NOT matched.
+HIDE_RE='^(assistant|xfce|xfce4|thunar|panel-preferences|slideshow|fluid1\\.3|xgps|xgpsspeed|vkcube|vkcubepp|lstopo|qv4l2|qvidcap)'
+
 # ------------------------------------------------------- window inventory --
 # Every open window as TSV:  app_id-or-class \t focused(0/1) \t con id \t title.
 # sway 1.12 dropped `-t get_windows`; both the ctrl-w list and the
@@ -135,13 +144,14 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
     while IFS= read -r d; do
         [ -d "$d/applications" ] || continue
         find "$d/applications" -maxdepth 1 -name '*.desktop' -print0 2>/dev/null
-    done < <(desktop_dirs) | xargs -0 -r awk '
+    done < <(desktop_dirs) | xargs -0 -r awk -v hide="$HIDE_RE" '
         function val() { return substr($0, index($0, "=") + 1) }
         function flush() {
             # NOTE: no inentrie check here — the original parser END did the
             # same: many .desktop files (firefox, code, telegram) END inside
             # a [Desktop Action] section, which zeroes inentrie, but the
             # accumulated main-entry fields are still the ones to emit.
+            if (skip) return
             if (type == "Application" && exec != "" && name != "" \
                 && nodisp != "true" && hidden != "true") {
                 gsub(/ ?%[fFuUdDnNickvm]/, "", exec)   # field codes (%u %f %U ...)
@@ -155,6 +165,8 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             id = FILENAME
             sub(/.*\//, "", id)
             sub(/\.desktop$/, "", id)
+            # HIDE_RE noise filter (qt assistant, xfce/thunar remote-desktop set)
+            skip = (id ~ hide) ? 1 : 0
             inentrie = type = nodisp = hidden = name = exec = gen = ""
             # NO next here: line 1 is usually "[Desktop Entry]" itself and
             # must still hit the section rule below to open the entry.
