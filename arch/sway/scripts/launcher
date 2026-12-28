@@ -3,11 +3,13 @@
 # windows, calculator and web search in one fzf list, in a floating foot
 # window. The window closes when this script exits.
 #
-# Entry lines are  <display>\t<payload>  where payload is <kind>:<arg>
-# (exec|open|run|win|sys). fzf 0.75+ searches only the DISPLAY field
-# (--with-nth=1 --nth=1: fzf computes --nth against the transformed line,
-# so hidden fields are not searchable — displays must carry everything
-# you want to match). Type filtering is done by reloading prebuilt lists:
+# Entry lines are  <display>\t<payload>[\t<appid>\t<desc>]  where payload
+# is <kind>:<arg> (exec|open|run|win|sys); desc exists only on app lines.
+# fzf 0.75+ searches only the DISPLAY field (--with-nth=1 --nth=1: fzf
+# computes --nth against the transformed line, so hidden fields are not
+# searchable — displays must carry everything you want to match; app
+# descriptions ride along in cyan text after the padded name column so
+# they stay searchable). Type filtering is done by reloading prebuilt lists:
 #   ctrl-a apps · ctrl-f files · ctrl-c commands · ctrl-w windows · ctrl-u all
 #
 # Query prefixes (override whatever is selected):
@@ -69,7 +71,7 @@ running_window_id() {
 # ---------------------------------------------------------------- preview --
 if [ "${1:-}" = "--preview" ]; then
     shift
-    IFS=$'\t' read -r _display payload appid _ <<<"$1"
+    IFS=$'\t' read -r _display payload appid desc _ <<<"$1"
     kind=${payload%%:*}
     arg=${payload#*:}
     case "$kind" in
@@ -85,6 +87,7 @@ if [ "${1:-}" = "--preview" ]; then
             ;;
         exec)
             echo "desktop application"
+            [ -n "$desc" ] && echo "$desc"
             win=""
             [ -n "$appid" ] && win=$(running_window_id "$appid")
             if [ -n "$win" ]; then
@@ -155,9 +158,13 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             if (type == "Application" && exec != "" && name != "" \
                 && nodisp != "true" && hidden != "true") {
                 gsub(/ ?%[fFuUdDnNickvm]/, "", exec)   # field codes (%u %f %U ...)
-                disp = name
-                if (gen != "") disp = name " — " gen
-                printf "%s\texec:%s\t%s\n", disp, exec, id
+                # name leads in a padded column; the generic name follows
+                # in cyan — searchable, but the eye lands on the name
+                if (gen != "")
+                    disp = sprintf("%-46s \x1b[36m%s\x1b[0m", name, gen)
+                else
+                    disp = sprintf("%-46s", name)
+                printf "%s\texec:%s\t%s\t%s\n", disp, exec, id, gen
             }
         }
         FNR == 1 {
@@ -183,13 +190,16 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
         END { flush() }
     ' | awk -F'\t' '
         NR == FNR {
-            if (!($NF in line)) order[++n] = $NF
-            line[$NF] = $0
+            if (!($3 in line)) order[++n] = $3
+            line[$3] = $0
             next
         }
         $0 != "" && ($0 in line) && !($0 in emitted) {
             emitted[$0] = 1
-            print line[$0]
+            # this appid is in the launcher history → bold bright-green ★;
+            # never-launched apps surface in END below with a bold-gray ·.
+            # "> " (cmds) and plain text (wins/sys) keep kinds distinct.
+            print "\x1b[1;92m★\x1b[0m " line[$0]
         }
         END {
             m = 0
@@ -199,7 +209,7 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             asort(rest)
             for (i = 1; i <= m; i++) {
                 sub(/^[^\x01]*\x01/, "", rest[i])
-                print rest[i]
+                print "\x1b[1;90m·\x1b[0m " rest[i]
             }
         }' - <(tac "$APP_HIST" 2>/dev/null) >"$tmp"
     mv "$tmp" "$CACHE/apps.f"
@@ -236,7 +246,7 @@ build_cmds() {  # fish history + this launcher's own history, deduped, capped
                 "$HOME/.local/share/fish/fish_history"
         [ -r "$HIST_FILE" ] && cat "$HIST_FILE"
     } | tac | awk '!seen[$0]++' | head -200 \
-        | awk '{ printf "> %s%s\trun:%s\n", substr($0, 1, 58), (length($0) > 58 ? "…" : ""), $0 }' \
+        | awk '{ printf "\x1b[1;33m>\x1b[0m %s%s\trun:%s\n", substr($0, 1, 58), (length($0) > 58 ? "…" : ""), $0 }' \
         >"$tmp"
     mv "$tmp" "$CACHE/cmds.f"
 }
@@ -305,19 +315,19 @@ cat "$CACHE/apps.f" "$MODES/sys.f" "$MODES/wins.f" "$CACHE/cmds.f" "$CACHE/files
 [ -s "$MODES/all.f" ] || exit 1
 
 # ----------------------------------------------------------------- pick ----
-out=$(fzf --reverse --delimiter='\t' --with-nth=1 --nth=1 \
+out=$(fzf --reverse --ansi --delimiter='\t' --with-nth=1 --nth=1 \
         --prompt='launch ❯ ' \
         --header='ctrl-a apps · ctrl-f files · ctrl-c cmds · ctrl-w wins · ctrl-u all · tab complete
-"> cmd" shell · "= expr" calc · "web query" search · esc quit' \
+★ launched before · · new app · "> cmd" shell · "= expr" calc · "web query" search · esc quit' \
         --preview="$SELF --preview {}" \
-        --preview-window=right:55%:wrap:border-left \
+        --preview-window=bottom:45%:wrap:border-top \
         --info=inline --print-query \
         --bind="ctrl-a:reload(cat $CACHE/apps.f)" \
         --bind="ctrl-f:reload(cat $CACHE/files.f)" \
         --bind="ctrl-c:reload(cat $CACHE/cmds.f)" \
         --bind="ctrl-w:reload(cat $MODES/wins.f)" \
         --bind="ctrl-u:reload(cat $MODES/all.f)" \
-        --bind='tab:transform-query(printf %s "$FZF_CURRENT_ITEM" | cut -f1 | sed -E "s/ — .*//")' \
+        --bind='tab:transform-query(printf %s "$FZF_CURRENT_ITEM" | cut -f1 | sed -E "s/\x1b\[36m.*$//; s/\x1b\[[0-9;]*m//g; s/^[★·] //; s/ — .*//; s/ +$//")' \
         <"$MODES/all.f")
 fzfrc=$?
 # 0 = selection, 1 = "enter" on a no-match query (shell/calc/search mode);
