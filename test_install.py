@@ -131,6 +131,34 @@ class InstallTests(unittest.TestCase):
             test -d "$start/lightline.vim/.git"
         ''')
 
+    def test_tmux_plugins_clone_idempotent_and_never_abort(self):
+        # tpm clones fine, tmux-resurrect's first clone fails (transient
+        # network error): install must warn and keep going, and a re-run
+        # clones only the missing plugin (idempotent — no re-clone of tpm).
+        self.run_shell('''
+            git() {
+                local args=("$@")
+                case "$1" in
+                    clone)
+                        local url="${args[@]: -2:1}" dest="${args[@]: -1}"
+                        echo "${url##*/}" >> "$HOME/clones"
+                        if [ "${url##*/}" = tmux-resurrect ] && [ ! -f "$HOME/retry" ]; then
+                            touch "$HOME/retry"
+                            return 1
+                        fi
+                        mkdir -p "$dest/.git" ;;
+                esac
+            }
+            install_tmux_plugins || exit 1
+            test -d "$HOME/.tmux/plugins/tpm/.git"
+            test ! -e "$HOME/.tmux/plugins/tmux-resurrect/.git" # failed, warned
+            test -d "$HOME/.tmux/plugins/tmux-continuum/.git"
+            : > "$HOME/clones"
+            install_tmux_plugins || exit 1        # retry clones only the miss
+            test -d "$HOME/.tmux/plugins/tmux-resurrect/.git"
+            [ "$(cat "$HOME/clones")" = tmux-resurrect ]
+        ''')
+
     @unittest.skipUnless(shutil.which('fish'), 'fish is not installed')
     def test_arch_bin_path_in_noninteractive_fish(self):
         self.run_shell('''

@@ -355,6 +355,22 @@ setup_omarchy_tmux() {
   printf '# Managed by dot-files/install: Omarchy tools source this file.\n%s\n' "$stub" > "$cfg"
 }
 
+install_tmux_plugins() {
+  # Session persistence across reboots (.tmux.conf's guarded tpm block loads
+  # these): tpm + tmux-resurrect + tmux-continuum. Idempotent — existing
+  # clones are left alone (updating is manual: prefix + I). Failure degrades
+  # to a warning: tmux starts stock without the plugins.
+  local dir="$HOME/.tmux/plugins" repo
+  mkdir -p "$dir"
+  for repo in tpm tmux-resurrect tmux-continuum; do
+    if [ ! -d "$dir/$repo/.git" ]; then
+      printf '\t[>] Cloning tmux plugin %s\n' "$repo"
+      git clone --quiet --depth 1 "https://github.com/tmux-plugins/$repo" "$dir/$repo" \
+        || printf '\t[!] Could not clone %s — reboot session restore stays off until it is cloned\n' "$repo"
+    fi
+  done
+}
+
 setup_vim_packages() {
   # Plain-vim fallback plugins. The neovim config (.config/nvim, vim.pack)
   # is the daily driver; only what .vimrc actually uses is maintained here:
@@ -680,6 +696,7 @@ if [ "$link_only" -eq 1 ]; then
   exit 0
 fi
 setup_vim_packages
+install_tmux_plugins
 install_fonts
 install_ghostty_terminfo
 setup_fish_shell

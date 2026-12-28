@@ -38,6 +38,8 @@ terminal, look there.
 | `C-a` `W` | Prompt for a branch name, create a git worktree + its own agents session |
 | `C-a` `T` | Tile all panes evenly (wide external display) |
 | `C-a` `V` | One main pane + a stack beside it (laptop screen) |
+| `C-a` `C-s` | Save session state (tmux-resurrect): sessions, windows, pane layouts, each pane's cwd |
+| `C-a` `C-r` | Restore the last snapshot. You rarely need it: tmux-continuum auto-saves every 15 min and a fresh server (reboot) auto-restores — panes come back as fresh shells in their saved cwd |
 
 Attaching auto-fits the agents window layout to the screen you attached from
 (`tmux-fit-layout` via the client-attached hook) — `T`/`V` are the manual
