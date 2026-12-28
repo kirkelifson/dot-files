@@ -40,6 +40,13 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-index"
 # qdbusviewer) and pinentry-qt are NOT matched.
 HIDE_RE='^(assistant|xfce|xfce4|thunar|panel-preferences|slideshow|fluid1\\.3|xgps|xgpsspeed|vkcube|vkcubepp|lstopo|qv4l2|qvidcap)'
 
+# Full-screen TUI programs: shell-mode runs of these close the launcher
+# window when you quit the app itself (no "[exit 0] enter to close").
+# First real word of the command (past sudo/env/assignments) is matched.
+TUI_PROGS='btop btop++ btm htop top nvim vim vi view less more most yazi lf
+  nnn ncdu vifm ranger lazygit tig weechat irssi cmatrix asciiquarium
+  powertop iotop nethogs iftop s-tui glances gtop bpytop'
+
 # ------------------------------------------------------- window inventory --
 # Every open window as TSV:  app_id-or-class \t focused(0/1) \t con id \t title.
 # sway 1.12 dropped `-t get_windows`; both the ctrl-w list and the
@@ -158,6 +165,11 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             if (type == "Application" && exec != "" && name != "" \
                 && nodisp != "true" && hidden != "true") {
                 gsub(/ ?%[fFuUdDnNickvm]/, "", exec)   # field codes (%u %f %U ...)
+                # Terminal=true entries are TUIs (btop, htop, nvim, yazi...):
+                # the launcher detaches them from any terminal, so they must
+                # be wrapped in one or they die instantly. foot is a kit
+                # package on every sway install.
+                if (tolower(term) == "true") exec = "foot -e " exec
                 # name leads in a padded column; the generic name follows
                 # in cyan — searchable, but the eye lands on the name
                 if (gen != "")
@@ -174,16 +186,17 @@ build_apps() {  # ONE awk pass over every .desktop file (the old per-file
             sub(/\.desktop$/, "", id)
             # HIDE_RE noise filter (qt assistant, xfce/thunar remote-desktop set)
             skip = (id ~ hide) ? 1 : 0
-            inentrie = type = nodisp = hidden = name = exec = gen = ""
+            inentrie = type = nodisp = hidden = name = exec = gen = term = ""
             # NO next here: line 1 is usually "[Desktop Entry]" itself and
             # must still hit the section rule below to open the entry.
         }
         /^\[/ && !/^\[Desktop Entry\]/ { inentrie = 0; next }
-        /^\[Desktop Entry\]/           { inentrie = 1; type = nodisp = hidden = ""; next }
+        /^\[Desktop Entry\]/           { inentrie = 1; type = nodisp = hidden = term = ""; next }
         !inentrie { next }
         /^Type=/        { type = val() }
         /^NoDisplay=/   { nodisp = val() }
         /^Hidden=/      { hidden = val() }
+        /^Terminal=/    { term = val() }
         /^Name=/        { name = val() }
         /^GenericName=/ { gen = val() }
         /^Exec=/        { exec = val() }
@@ -371,6 +384,23 @@ shell_mode() {  # $1 = command; remember it, run in the foreground, keep output
     remember "$HIST_FILE" "$1"
     eval "$1"
     rc=$?
+    # Full-screen TUIs: quitting the app IS the close action — no "enter to
+    # close" prompt on top of it (the prompt stays for normal commands, whose
+    # output must stay readable). Extend TUI_PROGS as needed.
+    local prog
+    for prog in $1; do  # first real word, past sudo/env/assignments
+        case "$prog" in
+            sudo|doas|env|nohup|nice|time|command|builtin) continue ;;
+            *[=]*) continue ;;   # env VAR=... assignments
+            *) break ;;
+        esac
+    done
+    case " $TUI_PROGS " in
+        *" $prog "*)
+            # btop failing to even start should still be readable
+            [ "$rc" -ne 0 ] || return "$rc"
+            ;;
+    esac
     echo
     read -r -p "[exit $rc] enter to close"
 }
