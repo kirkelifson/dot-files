@@ -1,14 +1,30 @@
 #!/usr/bin/env python3
-"""(Re)register this machine with the OPNsense TLS pipeline for the Hermes API.
+"""(Re)register this machine with the OPNsense TLS pipeline for a service alias.
 
 Idempotent: safe to re-run after any reinstall. Finds-or-creates the Unbound
-host override, the SFTP delivery action (port 8631) and the Let's Encrypt
-certificate for $HERMES_TLS_NAME (default hermes.marg.town), wires the push
-identity into authorized_keys, signs the cert if needed, triggers delivery to
-this machine and restarts the local TLS terminator.
+host override, the SFTP delivery action and the Let's Encrypt certificate for
+$TLS_NAME (default hermes.marg.town), wires the push identity into
+authorized_keys, signs the cert if needed, triggers delivery into TLS_CERT_DIR
+and (if TLS_RESTART_UNIT is set) try-restarts that systemd user unit.
+
+Configuration (env vars):
+  TLS_NAME           service DNS name (default: hermes.marg.town)
+  TLS_SFTP_PORT      sshd port the cert push connects to (default: 22;
+                     the hermes flow uses 8631)
+  TLS_CERT_DIR       where the pushed .pem files land
+                     (default: ~/certs/$TLS_NAME; hermes uses ~/.config/hermes-tls)
+  TLS_RESTART_UNIT   optional systemd --user unit restarted after the push
+                     (hermes: hermes-tls.service)
 
 Needs OPNSENSE_API_KEY / OPNSENSE_API_SECRET in ~/.hermes/.env (they ride
-along in a hermes backup). Run as the regular user; sshd must listen on 8631.
+along in a hermes backup). Run as the regular user.
+
+Examples:
+  hermes flow:   TLS_NAME=hermes.marg.town TLS_SFTP_PORT=8631 \\
+                   TLS_CERT_DIR=~/.config/hermes-tls TLS_RESTART_UNIT=hermes-tls.service \\
+                   opnsense-cert-register
+  gitea flow:    opnsense-cert-register              # defaults don't fit? see env above
+  gitea explicit: TLS_NAME=gitea.marg.town opnsense-cert-register
 """
 import base64
 import json
@@ -20,10 +36,11 @@ import time
 import urllib.request
 
 HOME = pathlib.Path.home()
-NAME = os.environ.get("HERMES_TLS_NAME", "hermes.marg.town")
-SFTP_PORT = "8631"
+NAME = os.environ.get("TLS_NAME", "hermes.marg.town")
+SFTP_PORT = os.environ.get("TLS_SFTP_PORT", "22")
 SFTP_USER = os.environ.get("USER", "xtc")
-CERT_DIR = HOME / ".config" / "hermes-tls"
+CERT_DIR = pathlib.Path(os.environ.get("TLS_CERT_DIR", str(HOME / "certs" / NAME)))
+RESTART_UNIT = os.environ.get("TLS_RESTART_UNIT", "")
 
 
 def die(msg: str) -> None:
@@ -96,6 +113,8 @@ def ensure_dns_override(api: Opnsense, ip: str) -> None:
 
 
 def ensure_action(api: Opnsense, ip: str) -> str:
+    # "api tls" suffix is historical: existing actions on the firewall use it,
+    # and matching by name is what makes re-runs idempotent — don't rename.
     wanted = f"SFTP upload -> {SFTP_USER} ({NAME} api tls)"
     rows = api.get("/api/acmeclient/actions/search").get("rows", [])
     match = next((a for a in rows if a["name"] == wanted), None)
@@ -118,9 +137,9 @@ def ensure_action(api: Opnsense, ip: str) -> str:
     return uuid
 
 
-def ensure_identity(api: Opnsense, action: dict, uuid: str) -> None:
+def ensure_identity(api: Opnsense, action: dict, ip: str) -> None:
     payload = {k: v for k, v in {
-        "sftp_host": action.get("sftp_host", "10.0.0.13"), "sftp_port": action.get("sftp_port", SFTP_PORT),
+        "sftp_host": action.get("sftp_host", ip), "sftp_port": action.get("sftp_port", SFTP_PORT),
         "sftp_user": action.get("sftp_user", SFTP_USER), "sftp_identity_type": action.get("sftp_identity_type", "ecdsa"),
         "sftp_remote_path": action.get("sftp_remote_path", str(CERT_DIR)),
         "sftp_chmod": action.get("sftp_chmod", "0600")}.items()}
@@ -186,30 +205,32 @@ def push_and_verify(api: Opnsense, uuid: str) -> None:
     time.sleep(6)
     landed = sorted(str(p) for p in CERT_DIR.rglob("*.pem"))
     if not landed:
-        die("no .pem files landed under ~/.config/hermes-tls (endpoint 'failed' may be "
-            "its usual false-negative — check sshd on :8631 and authorized_keys)")
+        die(f"no .pem files landed under {CERT_DIR} (endpoint 'failed' may be "
+            f"its usual false-negative — check sshd on :{SFTP_PORT} and authorized_keys)")
     print("pushed cert material:", ", ".join(landed))
-    subprocess.run(["systemctl", "--user", "try-restart", "hermes-tls.service"],
-                   capture_output=True)
-    print("TLS terminator restarted (if installed)")
+    if RESTART_UNIT:
+        subprocess.run(["systemctl", "--user", "try-restart", RESTART_UNIT],
+                       capture_output=True)
+        print(f"restarted {RESTART_UNIT} (if installed)")
 
 
 def main() -> None:
     ip = lan_ip()
     print(f"this machine: {ip}")
+    print(f"registering: {NAME} (sftp :{SFTP_PORT} -> {CERT_DIR})")
     api = Opnsense()
     ensure_dns_override(api, ip)
     action_uuid = ensure_action(api, ip)
     rows = api.get("/api/acmeclient/actions/search").get("rows", [])
     action = next((a for a in rows if a["uuid"] == action_uuid), {})
-    ensure_identity(api, action, action_uuid)
+    ensure_identity(api, action, ip)
     cert_uuid = ensure_certificate(api, action_uuid)
     # keep ONLY this machine's action attached (re-pointing replaces any old host)
     api.post(f"/api/acmeclient/certificates/update/{cert_uuid}",
              {"certificate": {"restartActions": action_uuid}})
     ensure_signed(api, cert_uuid)
     push_and_verify(api, cert_uuid)
-    print("done: hermes.marg.town TLS is registered to this machine")
+    print(f"done: {NAME} TLS is registered to this machine")
 
 
 if __name__ == "__main__":

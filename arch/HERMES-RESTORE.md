@@ -24,8 +24,10 @@ scoped to this machine.
   bare = list all; `set` reserves this machine's current IP + MAC +
   hostname (idempotent, so a fresh install keeps its address); `set IP
   [MAC] [HOSTNAME]` for explicit ones; `del <ip-or-mac>` removes.
-- `bin/arch/hermes-cert-register` — the idempotent OPNsense half, also
-  runnable standalone: finds-or-creates the Unbound override
+- `bin/arch/opnsense-cert-register` — the idempotent OPNsense half, also
+  runnable standalone (configured via `TLS_NAME`/`TLS_SFTP_PORT`/
+  `TLS_CERT_DIR`/`TLS_RESTART_UNIT`; `hermes-restore` passes the hermes
+  values): finds-or-creates the Unbound override
   (`hermes.marg.town` → this machine's LAN IP), the SFTP push action
   (sshd must listen on **:8631**), the Let's Encrypt cert (reuses the
   `letsencrypt-prod` account and the shared dns01/Cloudflare validation by
@@ -63,7 +65,7 @@ the API key (`API_SERVER_KEY`) travels in `.env`.
 
 ## Same-machine idempotency
 
-Every piece is safe to re-run: `hermes-cert-register` finds existing
+Every piece is safe to re-run: `opnsense-cert-register` finds existing
 objects and no-ops; `hermes-restore` re-extracts the archive and re-links
 units (refuse-live guard: set `HERMES_RESTORE_ALLOW_LIVE=1` only when the
 archive matches what is running).

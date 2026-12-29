@@ -48,9 +48,15 @@ the `https://hermes.marg.town:8643` API endpoint used by group chats:
   (idempotent), `del <ip-or-mac>` removes one, bare invocation lists all.
   Restore runs it before the cert step so a fresh box keeps its IP. Needs
   the same OPNsense API creds from `~/.hermes/.env`.
-- `hermes-cert-register` — idempotent standalone (re)registration:
-  Unbound override + SFTP push action (sshd :8631) + Let's Encrypt cert,
-  identity into `authorized_keys`, sign/push/verify, restart terminator.
+- `opnsense-cert-register` — idempotent standalone (re)registration of a
+  service TLS name: Unbound override + SFTP push action + Let's Encrypt
+  cert, identity into `authorized_keys`, sign/push/verify, optional
+  terminator restart. Configured by `TLS_NAME` (default
+  `hermes.marg.town`), `TLS_SFTP_PORT` (default 22; hermes uses 8631),
+  `TLS_CERT_DIR` (default `~/certs/$TLS_NAME`; hermes uses
+  `~/.config/hermes-tls`) and optional `TLS_RESTART_UNIT`.
+  `hermes-restore` calls it with the hermes values; the gitea flow is
+  plain `TLS_NAME=gitea.marg.town opnsense-cert-register`.
   Needs `OPNSENSE_API_KEY`/`OPNSENSE_API_SECRET` in `~/.hermes/.env`.
 - `hermes-tls-bridge` + `arch/systemd/user/hermes-tls*` — https :8643 →
   127.0.0.1:8642 byte-pipe terminator with a path-unit auto-reload on cert

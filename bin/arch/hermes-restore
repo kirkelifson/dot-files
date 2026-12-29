@@ -55,7 +55,9 @@ hermes config set room_link_url "https://${tls_name}:8643" >/dev/null
 hermes config set webapp.public_url "https://${tls_name}:8644" >/dev/null
 hermes webapp register --public-url "https://${tls_name}:8644" >/dev/null 2>&1 || true
 "$repo/bin/arch/opnsense-dhcp-reserve" set
-HERMES_TLS_NAME="$tls_name" "$repo/bin/arch/hermes-cert-register"
+TLS_NAME="$tls_name" TLS_SFTP_PORT=8631 \
+  TLS_CERT_DIR="$HOME/.config/hermes-tls" TLS_RESTART_UNIT=hermes-tls.service \
+  "$repo/bin/arch/opnsense-cert-register"
 
 # 4. Gateway systemd service (skips itself if a healthy unit already exists)
 if ! systemctl --user is-active --quiet hermes-gateway.service; then
