@@ -63,8 +63,15 @@ install_system_packages() {
         printf '\t[>] Trusting tap %s\n' "$tap"
         brew trust "$tap"
       done < <(grep -E '^tap "' "$dir/Brewfile" | sed -E 's/^tap "([^"]+)".*/\1/')
-      # No --no-lock: Homebrew dropped Brewfile.lock.json and now rejects the flag
-      brew bundle --file="$dir/Brewfile"
+      # No --no-lock: Homebrew dropped Brewfile.lock.json and now rejects the flag.
+      # tee keeps live output but also captures the log: brew bundle exits 1 if ANY
+      # item fails, and with hundreds of "Using/Upgrading" lines the actual error is
+      # easy to lose — point at the log instead of failing with an orphan exit 1.
+      local bundle_log="${TMPDIR:-/tmp}/dotfiles-brew-bundle.log"
+      if ! brew bundle --file="$dir/Brewfile" 2>&1 | tee "$bundle_log"; then
+        printf '[!] brew bundle failed — full output saved to %s\n' "$bundle_log" >&2
+        return 1
+      fi
     fi
   elif [ "$os" = "FreeBSD" ]; then
     install_freebsd_packages
