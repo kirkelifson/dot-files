@@ -42,5 +42,9 @@ __pycache__/
 # stock-quote finnhub key — personal credential, never commit
 .config/stock-quote/finnhub-key
 
-# grok regenerates its completions on every update — local only
+# grok/gork regenerates its completions on every update — local only
 .config/fish/completions/grok.fish
+.config/fish/completions/gork.fish
+
+# bun rewrites its completions on every upgrade — local only
+.config/fish/completions/bun.fish
