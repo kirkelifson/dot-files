@@ -4,12 +4,22 @@
 Four instances (cpu = usage %, mem = used %, gpu = GPU temp, tcpu = CPU
 temp) each keep an in-memory rolling window — nothing is stored to disk and
 history dies with the process, by design. The bar itself stays minimal
-(label + alert marker + padded value, CONSTANT width); the graph renders in
-the hover tooltip as a block-char bar chart. Emits waybar JSON
-{text, class, tooltip} only on change. Thresholds + hwmon path are read from
-the waybar config (single source of truth, shared with bin/arch/waybar-alerts
-which sends the notifications).
+(label + alert marker + fixed-width value); the graphs render in the hover
+tooltip — a full-window chart with a ┄ line at the warn threshold. Emits
+waybar JSON {text, class, tooltip} only on change. Thresholds + hwmon path
+are read from the waybar config (single source of truth, shared with
+bin/arch/waybar-alerts which sends the notifications).
+
+cpu differs from the rest: the tooltip shows ROLLING AVERAGES (30 s buckets
+over the last 5 min, plus per-minute numbers) instead of a raw-sample chart,
+and the in-bar alert class/"!" tracks the 5-minute rolling average rather
+than the instant value — bursts (a compile, a browser burst) never trip it,
+only load sustained across 5-min periods does. While a Steam game is running
+(steam_game_active() from waybar-alerts) the cpu alert state is muted
+entirely; temps and the other sensors are untouched.
 """
+import importlib.machinery
+import importlib.util
 import json
 import re
 import signal
@@ -20,7 +30,9 @@ from pathlib import Path
 INTERVALS = {        # seconds per sample; cpu updates faster than the rest
     "cpu": 2, "mem": 10, "gpu": 10, "tcpu": 10,
 }
-WINDOW = 30         # samples kept (cpu: 1 min rolling window, others: 5 min)
+WINDOW = 30         # samples kept (mem/gpu/tcpu: 5 min rolling window)
+CPU_WINDOW = 300    # seconds of raw cpu samples behind the rolling averages
+BUCKET = 30         # tooltip bucket width (s): 10 buckets over 5 min
 BELL = "!"          # alert marker, single cell — width never changes
 NBSP = "\u00a0"
 
@@ -39,6 +51,19 @@ def load_module(config_path, key):
     text = re.sub(r",\s*([}\]])", r"\1", text)
     cfg = json.loads(text)
     return cfg.get(CONFIG_KEYS[key], {})
+
+
+def load_alerts_lib():
+    """Import waybar-alerts (hyphenated, extensionless → SourceFileLoader)."""
+    path = Path.home() / "bin" / "arch" / "waybar-alerts"
+    try:
+        loader = importlib.machinery.SourceFileLoader("waybar_alerts", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    except OSError:
+        return None
 
 
 def read_temp(path):
@@ -67,6 +92,23 @@ def read_cpu(prev):
     return round(100.0 * (1 - (idle - idle_p) / (sum(vals) - sum(prev))), 1), vals
 
 
+def mean(vals):
+    return sum(vals) / len(vals)
+
+
+def bucket_series(samples, width, count):
+    """Per-`width`-second bucket averages, oldest → newest.
+
+    Buckets are keyed on absolute time (int(ts // width)), so the last
+    bucket is the live, partially-filled one — it updates every sample.
+    """
+    buckets = {}
+    for ts, v in samples:
+        buckets.setdefault(int(ts // width), []).append(v)
+    keys = sorted(buckets)[-count:]
+    return [mean(buckets[k]) for k in keys]
+
+
 def render(sensor, hist, value, thresholds, interval):
     lo, hi = RANGES[sensor]
     cls = ""
@@ -79,28 +121,121 @@ def render(sensor, hist, value, thresholds, interval):
     label = LABELS[sensor]
     num = ("%.0f" % value) if value is not None else "--"
     # NBSP fill: Pango collapses plain-space runs, NBSP keeps the width fixed
-    text = "%s%s%3s%s" % (BAR_LABELS[sensor], bell, num.rjust(3, NBSP),
-                          UNITS[sensor])
-    tooltip = chart_tooltip(sensor, hist, value, lo, hi, interval)
+    # label | bell cell | right-aligned value (graph lives on hover only)
+    text = "%s%s%s%s%s" % (BAR_LABELS[sensor], bell,
+                           num.rjust(3, NBSP), NBSP, UNITS[sensor])
+    tooltip = chart_tooltip(sensor, hist, value, lo, hi, interval,
+                            thresholds.get("warn"))
     return {"text": text, "class": cls, "tooltip": tooltip}
 
 
-def chart_tooltip(sensor, hist, value, lo, hi, interval):
-    """Bar chart of the rolling window, one block column per sample."""
+def chart_tooltip(sensor, hist, value, lo, hi, interval, warn=None):
+    """Bar chart of the rolling window, one block column per sample; a ┄ row
+    marks the warn threshold level."""
     span = max(hi - lo, 1e-9)
     rows = 6
+    t_row = None
+    if warn is not None and lo <= warn <= hi:
+        # bottom-indexed row the threshold tops out in (loop r is bottom-indexed)
+        t_row = min(rows - 1, max(0, int((warn - lo) / span * rows)))
     lines = []
     for r in range(rows - 1, -1, -1):  # top row first
-        lines.append("".join("█" if (v - lo) / span * rows > r else NBSP
-                             for v in hist))
+        line = ""
+        for v in hist:
+            if (v - lo) / span * rows > r:
+                line += "█"
+            elif r == t_row:
+                line += "┄"
+            else:
+                line += NBSP
+        lines.append(line)
     unit = UNITS[sensor]
     now = "--" if value is None else value
     stats = "now %s%s" % (now, unit)
     if hist:
         stats += "   min %.0f   max %.0f %s" % (min(hist), max(hist), unit)
+    if warn is not None:
+        stats += "   warn %s%s" % (warn, unit)
     header = "%s — last %d min (%ds samples)" % (
         LABELS[sensor], WINDOW * interval // 60, interval)
     return header + "\n" + "\n".join(lines) + "\n" + stats
+
+
+def render_cpu(samples, thresholds, gaming):
+    """Bar text = instant usage; alert class = 5-min rolling average."""
+    warn = thresholds.get("warn")
+    crit = thresholds.get("crit")
+    instant = samples[-1][1]
+    avg5 = mean([v for _, v in samples])
+    cls, bell = "", " "
+    if warn is not None and not gaming:
+        if crit is not None and avg5 >= crit:
+            cls, bell = "critical", BELL
+        elif avg5 >= warn:
+            cls, bell = "warning", BELL
+    # NBSP fill: Pango collapses plain-space runs, NBSP keeps width fixed
+    # (graph lives on hover only — bar text stays minimal)
+    text = "%s%s%s%s%s" % (BAR_LABELS["cpu"], bell,
+                           ("%.0f" % instant).rjust(3, NBSP), NBSP, UNITS["cpu"])
+    return {"text": text, "class": cls,
+            "tooltip": cpu_tooltip(samples, warn, avg5, instant, gaming)}
+
+
+def cpu_tooltip(samples, warn, avg5, instant, gaming):
+    """Rolling-average view: 30 s bucket chart + per-minute numbers."""
+    lo, hi = RANGES["cpu"]
+    span = max(hi - lo, 1e-9)
+    rows = 6
+    buckets = bucket_series(samples, BUCKET, CPU_WINDOW // BUCKET)
+    minutes = bucket_series(samples, 60, CPU_WINDOW // 60)
+    covered = int(samples[-1][0] - samples[0][0])
+
+    lines = ["CPU — 5-min rolling average (alert ≥%s%%)"
+             % (warn if warn is not None else "--")]
+    if gaming:
+        lines.append("game running — usage alerts muted")
+    if covered < CPU_WINDOW - 15:
+        lines.append("warming up (%ds of 5 min)" % covered)
+
+    # "!" marks row: buckets whose average sits at/above the alert threshold
+    lines.append("".join(
+        "!" if (a is not None and warn is not None and a >= warn) else " "
+        for a in buckets))
+    t_row = None
+    if warn is not None:
+        t_row = min(rows - 1, max(0, int((warn - lo) / span * rows)))
+    for r in range(rows - 1, -1, -1):
+        lines.append("".join(
+            "█" if a is not None and (a - lo) / span * rows > r
+            else ("┄" if r == t_row else NBSP)
+            for a in buckets))
+
+    # per-minute averages, oldest → newest; "!" suffix marks ≥ threshold
+    cells = []
+    for a in minutes:
+        if a is None:
+            cells.append("--")
+        else:
+            cells.append("%.0f%s" % (
+                a, "!" if warn is not None and a >= warn else ""))
+    lines.append("per-min " + NBSP.join(c.rjust(3, NBSP) for c in cells)
+                 + " " + UNITS["cpu"])
+
+    # how long the load has stayed ≥ threshold, in consecutive 30 s buckets
+    sustained = 0
+    for a in reversed(buckets):
+        if a is not None and warn is not None and a >= warn:
+            sustained += 1
+        else:
+            break
+    summary = "now %.0f%%  ·  5-min avg %.0f%%" % (instant, avg5)
+    if warn is not None:
+        if sustained:
+            summary += "  ·  ≥%s%% for %.1f min" % (warn, sustained * BUCKET / 60.0)
+        else:
+            summary += "  ·  below %s%% sustained" % warn
+    lines.append(summary)
+    return "\n".join(lines)
 
 
 def main():
@@ -115,6 +250,8 @@ def main():
                   if "states" in mod else mod.get("critical-threshold")}
     hwmon = mod.get("hwmon-path")
 
+    alerts_lib = load_alerts_lib() if sensor == "cpu" else None
+
     def sample(prev_cpu):
         if sensor == "cpu":
             return read_cpu(prev_cpu)
@@ -123,20 +260,31 @@ def main():
         return read_temp(hwmon), prev_cpu
 
     interval = INTERVALS[sensor]
-    hist = []
+    hist = []       # mem/gpu/tcpu: raw rolling window
+    samples = []    # cpu: (timestamp, value) behind the rolling averages
     prev_cpu = None
     last = None
     while True:
         value, prev_cpu = sample(prev_cpu)
-        if value is not None:
-            hist.append(value)
-            if len(hist) > WINDOW:
-                hist.pop(0)
-        if len(hist) < WINDOW:  # prefill so the bar is full-width from frame 1
-            hist = [hist[-1]] * WINDOW if hist else hist
-        out = render(sensor, hist, hist[-1] if hist else None, thresholds,
-                     interval)
-        if out != last:  # change-dedupe: no waybar re-render on quiet systems
+        if sensor == "cpu":
+            if value is not None:
+                now_ts = time.time()
+                samples.append((now_ts, value))
+                cutoff = now_ts - CPU_WINDOW
+                while samples and samples[0][0] < cutoff:
+                    samples.pop(0)
+            gaming = bool(alerts_lib and alerts_lib.steam_game_active())
+            out = render_cpu(samples, thresholds, gaming) if samples else None
+        else:
+            if value is not None:
+                hist.append(value)
+                if len(hist) > WINDOW:
+                    hist.pop(0)
+            if len(hist) < WINDOW:  # prefill so the bar is full-width from frame 1
+                hist = [hist[-1]] * WINDOW if hist else hist
+            out = render(sensor, hist, hist[-1] if hist else None, thresholds,
+                         interval)
+        if out is not None and out != last:  # change-dedupe: no re-render on quiet
             print(json.dumps(out), flush=True)
             last = out
         time.sleep(interval)

@@ -11,15 +11,16 @@ Noise rules:
 - SUSTAIN: a threshold must hold CONTINUOUSLY for a few minutes before the
   first toast — transient spikes (a compile, a browser burst) never notify.
   Brief dips inside the hysteresis band don't reset the sustain clock.
-- Games: while a fullscreen window is up (games legitimately pin CPU/GPU/RAM
-  for hours), warning toasts are suppressed entirely, critical percent toasts
-  are suppressed, and only a temp critical that overshoots the threshold by
-  OVERHEAT_MARGIN still fires — thermal runaway is worth interrupting a game
-  for, "92% CPU while gaming" is not.
+- Games: while a fullscreen window is up OR a Steam game process is running
+  (cmdline scan — see steam_game_active()), warning toasts are suppressed
+  entirely, critical percent toasts are suppressed, and only a temp critical
+  that overshoots the threshold by OVERHEAT_MARGIN still fires — thermal
+  runaway is worth interrupting a game for, "92% CPU while gaming" is not.
 
 Run from sway's exec block (needs the session bus for notify-send).
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,10 +30,11 @@ from pathlib import Path
 WAYBAR_CONFIG = Path.home() / ".config/waybar/config"
 INTERVAL = 5          # seconds between samples (waybar polls at 3-5s)
 MARGIN = 3            # hysteresis: must drop this far below warning to clear
-SUSTAIN = 180         # threshold must hold this long before the first toast
+SUSTAIN = 300         # threshold must hold this long (~5 min) before the
+                      # first toast — bursty load (compiles) never notifies
 WARN_REPEAT = 900     # re-notify a persisting warning every 15 min
 CRIT_REPEAT = 600     # re-notify a persisting critical every 10 min
-OVERHEAT_MARGIN = 5   # fullscreen: temp critical only fires past crit+this
+OVERHEAT_MARGIN = 5   # gaming: temp critical only fires past crit+this
 
 LABELS = {"cpu": "CPU usage", "memory": "RAM", "temperature#cpu": "CPU temp",
           "temperature#gpu": "GPU temp", "custom/spark-cpu": "CPU usage",
@@ -162,6 +164,33 @@ def fullscreen_active():
     return walk(tree)
 
 
+GAME_PATTERNS = ("/steamapps/common/", "SteamAppId=", "gamescope",
+                 "gamemoderun")
+
+
+def steam_game_active(procdir="/proc"):
+    """True while a Steam/Proton game (or a gamescope/gamemoderun wrapper) runs.
+
+    Cmdline scan only: native and Proton/wine game processes both carry a
+    steamapps/common/ library path in argv, the Steam client itself does not —
+    so the client idling in the background never counts. Catches windowed
+    games the fullscreen check misses.
+    """
+    try:
+        pids = [p for p in os.listdir(procdir) if p.isdigit()]
+    except OSError:
+        return False
+    for pid in pids:
+        try:
+            with open(os.path.join(procdir, pid, "cmdline"), "rb") as f:
+                cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if any(pat in cmd for pat in GAME_PATTERNS):
+            return True
+    return False
+
+
 class SensorState:
     """Per-sensor alert bookkeeping (see evaluate())."""
 
@@ -194,7 +223,7 @@ def alert_body(s, value, tier):
         value, unit, NAMES[tier], bound, unit)
 
 
-def evaluate(s, st, value, now_ts, fullscreen):
+def evaluate(s, st, value, now_ts, gaming):
     """Advance one sensor one sample. Returns toasts to send.
 
     Pure apart from st mutation — the main loop just forwards the returned
@@ -225,7 +254,7 @@ def evaluate(s, st, value, now_ts, fullscreen):
     if now_ts - st.above_since < SUSTAIN:
         return actions  # transient — say nothing
 
-    if fullscreen:
+    if gaming:
         # games: high usage/temps are the expected steady state
         if tier == 1:
             return actions
@@ -295,10 +324,11 @@ def main():
     while True:
         values, prev_cpu = read_all(sensors, prev_cpu)
         now_ts = time.time()
-        fullscreen = fullscreen_active()
+        # fullscreen first — the (swaymsg) hit skips the /proc scan
+        gaming = fullscreen_active() or steam_game_active()
         for s in sensors:
             for urgency, title, body in evaluate(
-                    s, states[s["key"]], values[s["key"]], now_ts, fullscreen):
+                    s, states[s["key"]], values[s["key"]], now_ts, gaming):
                 if dry:
                     print("[dry-run] would notify (%s): %s: %s"
                           % (urgency, title, body), flush=True)
