@@ -783,7 +783,7 @@ install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
   mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target sway-session-save.service sway-session-save.timer \
-  waybar-alerts.service ssh-agent.service llama-router.service \
+  waybar-alerts.service yk-pin-watch.service ssh-agent.service llama-router.service \
   hermes-proxy.service acme-renew.service acme-renew.timer; do
   dst="$USYS/$f"
   [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
@@ -796,9 +796,9 @@ UENVDST="$UENVDIR/ssh-agent-sock.conf"
 [[ -e $UENVDST && ! -L $UENVDST ]] && mv "$UENVDST" "$UENVDST.pre-symlink"
 ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/ssh-agent-sock.conf" "$UENVDST"
 if pacman -Q pacman-contrib >/dev/null 2>&1; then
-  enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service
+  enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service yk-pin-watch.service ssh-agent.service
 else
-  warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service ssh-agent.service"
+  warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service yk-pin-watch.service ssh-agent.service"
 fi
 # Periodic sway window snapshot (session restore across reboots). Only
 # meaningful inside a sway session: the timer is bound to sway-session.target
@@ -903,6 +903,13 @@ vm.dirty_background_ratio = 10
 # Increase inotify watches for large projects (IDEs, file watchers)
 fs.inotify.max_user_watches = 524288
 fs.inotify.max_user_instances = 1024
+# Multi-homed host (2 wired + wifi): an interface answers ARP only for
+# addresses it actually holds. Without this, a second interface on the same
+# L2 answers probes for the first one's address and NM's duplicate-address
+# detection declares a false conflict, tearing the interface's routes down
+# (seen 2026-12-30: wifi answered for enp79s0's 10.0.0.13, default route flap)
+net.ipv4.conf.all.arp_ignore = 1
+net.ipv4.conf.default.arp_ignore = 1
 EOF
 sysctl --system > /dev/null 2>&1
 

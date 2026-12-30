@@ -1,0 +1,19 @@
+[Unit]
+Description=YubiKey PIN watcher — auto-launch the PIN window when biometrics block
+# Ordering only: start with the session. Harmless without one — ykman finds
+# no key and the loop idles at its unplugged cadence. WAYLAND_DISPLAY (for
+# the PIN window's foot) arrives via the sway config's import-environment
+# exec line.
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/bin/arch/waybar-yubikey watch
+Restart=on-failure
+RestartSec=10
+# The user manager's bus — explicit so notify-send never autolaunches a bus
+# mako isn't listening on.
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+
+[Install]
+WantedBy=graphical-session.target

@@ -90,8 +90,14 @@ Two things people conflate:
 
 - **Bar monitoring (sway/waybar)**: `bin/arch/waybar-yubikey` (dot-files, already
   wired in `.config/waybar/config`). Always-on 🔑; dimmed when unplugged;
-  🔐 + one sticky notification while biometrics are blocked; click opens the
-  PIN window (3 tries) — only from the blocked state, only the PIN window.
+  🔐 + one sticky notification while biometrics are blocked, and the PIN
+  window opens itself the moment the blocked state is detected (systemd
+  user `yk-pin-watch.service`, ~5s probes; 5-min cooldown after a window
+  closed without a good PIN so it can't nag). A bar click opens/focuses the
+  window manually and bypasses the cooldown. The window is big and floating
+  (sway `for_window` rule for `app_id="yubikey-pin"`); PIN entry is hidden
+  by ykman's own prompt — `ykman fido access verify-pin` (3 wrong PINs
+  closes it).
 - **sudo recovery choreography**: blocked key → `ykman fido access
   verify-pin` (or the bar click) → working again; the PAM module itself
   never blocks sudo — worst case is the password (root shell stays a
@@ -140,6 +146,12 @@ Two things people conflate:
 - **Wrong-finger runs** burn the 3-strike biometrics budget fast — then all
   scans fail instantly until the PIN is verified. `ykman fido info` says
   "blocked until PIN is verified" when this is your state.
+- **`ConnectionFailure: Wrong channel` tracebacks** = two processes opened
+  the key mid-exchange (a poller colliding with a scan or a PIN flow). The
+  contention discipline in `bin/arch/waybar-yubikey` handles this: probes
+  stand down whenever anything holds the key's hidraw node (`fuser` on the
+  sysfs-resolved node), and the PIN window retries HID failures free — they
+  never register on the key, so no attempt budget is ever burned.
 - **pamu2fcfg timeout** (`FIDO_ERR_USER_ACTION_TIMEOUT`) = you didn't
   complete the touch/scan inside ~30s. Nothing was written; re-run.
 - **`-V` belongs on both sides**: register with `pamu2fcfg -V` (mirrors

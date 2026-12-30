@@ -194,6 +194,7 @@ are the `exec` targets in `bin/arch/`.
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |
 | `keepawake` | `custom/keepawake` | ⚡/🌙 idle-inhibit toggle (screensaver + lock + DPMS); resets on logout/reboot |
 | `waybar-alerts` | (systemd user `waybar-alerts.service`) | Toasts when spark alert states hold ~5 min; mutes usage alerts while a fullscreen window or Steam game is up |
+| `waybar-yubikey` + `yubikey-pin-watch.service` | `custom/yubikey` | 🔒/🔑/🔐 fingerprint-sudo state, contention-aware (probes stand down whenever anything holds the key's hidraw node, so no crossed-channel ykman tracebacks). Entering the blocked state auto-opens a big floating PIN window (`ykman fido access verify-pin`, entry hidden; ~5s detection; 5-min cooldown after a closed window; bar click opens/focuses it, bypassing the cooldown) |
 
 Waybar configs are JSONC — validate by stripping `//` lines before
 `json.loads`.

@@ -8,12 +8,26 @@
 #   🔐 class=blocked  the key's 3-failed-scans throttle is active ("blocked
 #                     until PIN is verified") — entering that state sends
 #                     ONE sticky mako notification (dismiss at will; marker
-#                     in ~/.local/state/yubikey-blocked prevents re-spam),
-#                     and a click opens a foot window running
-#                     `ykman fido access verify-pin` (3 wrong PINs closes it)
+#                     in ~/.local/state/yubikey-blocked) and the PIN window
+#                     opens AUTOMATICALLY (watch mode, below). A bar click
+#                     opens/focuses it too. The window runs
+#                     `ykman fido access verify-pin` — ykman prompts for
+#                     the PIN with input hidden; 3 wrong PINs closes it.
 #
-# Clicks on healthy/off states don't open the PIN window — they show a
-# short toast with the live state instead, so the button always responds.
+# Click on ANY state opens/focuses the PIN window: an explicit click is
+# user intent, and verifying the PIN while healthy is harmless (it just
+# resets the retry counter). No probe runs first — the window answers
+# instantly, and if the key is away ykman's error says so visibly.
+#
+# Contention discipline (why probes never "flap" and never cross channels):
+#   - Probe failures are NEVER treated as "unplugged" while the key was
+#     seen recently (30s debounce): a probe colliding with a scan/PAM flow
+#     must not burn a state change — that churn is what re-spammed the
+#     sticky notification on every failed scan.
+#   - keyinfo stands down when ANY process holds the key's hidraw node
+#     (pam_u2f during a sudo prompt, another ykman, the PIN window's own
+#     ykman). Opening the device mid-exchange is what produced ykman's
+#     "ConnectionFailure: Wrong channel" tracebacks.
 #
 # Poll budget: ykman is a Python app (~0.5-1s) and the interval is 60s —
 # the always-visible design means it polls even when the key is away; that
@@ -22,9 +36,18 @@
 # away instead of sitting stale until the next poll. ykman's stderr (its
 # human "ERROR: Unable to list devices" line) is dropped.
 #
+# watch mode: systemd --user unit yk-pin-watch.service (arch/systemd/user/,
+# enabled by post-install) polls the key every ~5s (30s while unplugged —
+# the blocked state can only appear while the key is in use, so a tight
+# cadence only matters when it is present) and launches the PIN window the
+# moment the blocked state appears — no bar click needed. Windows launched
+# this way are deduped (sway tree: app_id=yubikey-pin) and cooldown-limited
+# (see launch_pin_window) so a closed window is not re-popped forever.
+#
 # Usage: waybar-yubikey status     emit waybar JSON (module exec)
-#        waybar-yubikey verify     click handler: state-aware (PIN window
-#                                  only in the blocked state)
+#        waybar-yubikey verify     click handler: open/focus the PIN window
+#        waybar-yubikey watch      systemd unit loop: auto-launch the PIN
+#                                  window when biometrics block
 #        waybar-yubikey pin-window internal: runs inside the foot window
 set -u
 
@@ -32,19 +55,59 @@ MARK="$HOME/.local/state/yubikey-blocked"
 WAYBAR_SIGNAL=10   # waybar custom module "signal": 10 → pkill -RTMIN+10 waybar
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 LAST_OK="$RUNTIME/yubikey-last-ok"   # mtime = last probe that SAW the key
+PIN_PID="$RUNTIME/yubikey-pin-window.pid"    # launcher's foot client pid
+                                             # (trap cleanup only — foot
+                                             # clients exit at once in
+                                             # server mode, so this is NOT
+                                             # a liveness signal)
+PIN_LAST="$RUNTIME/yubikey-pin-window.last"  # mtime = last PIN-window exit
+COOLDOWN=300                                  # s between AUTO launches
+PRESENCE_DEBOUNCE=30                          # s a fresh LAST_OK survives a
+                                              # failed probe before the key
+                                              # counts as unplugged
+FOOT_FONT='JetBrainsMono Nerd Font:size=18'
+FOOT_SIZE='70x12'                             # big on purpose — PIN entry
+
+last_ok_age() {   # seconds since the last probe saw the key; huge if never
+    if [[ -e $LAST_OK ]]; then
+        echo $(( $(date +%s) - $(stat -c %Y "$LAST_OK") ))
+    else
+        echo 999999
+    fi
+}
+
+yk_hidraw() {   # the key's /dev/hidraw node, "" when the key is absent
+    local d
+    for d in /sys/class/hidraw/*/device/uevent; do
+        if grep -q 'HID_NAME=.*YubiKey' "$d" 2>/dev/null; then
+            printf '/dev/%s\n' "${d#/sys/class/hidraw/}"
+            return
+        fi
+    done
+}
 
 keyinfo() {          # echoes ykman's info block, "" when nothing responds
-    local _out="" attempt tries=2
+    local _out="" attempt tries=2 node
     # One probe failure is NOT "unplugged": a just-replugged key is invisible
     # to ykman for a few seconds while udev settles, and a key busy right
     # after a PIN verification or a fingerprint use can miss a probe too.
     # When the last probe SAW the key (LAST_OK fresh), retry a third time
-    # before giving the poll an empty block (renders as the dimmed off
-    # state) — a present key misreported as unplugged is the worst claim
-    # this module can make. Genuinely absent keys keep the cheap 2-try
-    # budget (LAST_OK stale after 300s / rm'd on a miss).
-    if [[ -e $LAST_OK && $(( $(date +%s) - $(stat -c %Y "$LAST_OK") )) -lt 300 ]]; then
+    # before giving the poll an empty block — a present key misreported as
+    # unplugged is the worst claim this module can make. Genuinely absent
+    # keys keep the cheap 2-try budget (LAST_OK stale after 300s / rm'd on
+    # a miss).
+    if (( $(last_ok_age) < 300 )); then
         tries=3
+    fi
+    # Never fight for the device. Anyone holding the key's hidraw node —
+    # pam_u2f mid-sudo-prompt, another ykman, the PIN window — owns it; a
+    # probe that opens the device mid-exchange corrupts BOTH flows (ykman's
+    # "ConnectionFailure: Wrong channel"). Standing down costs one poll; the
+    # debounce keeps the bar/notification state stable through the blip.
+    node="$(yk_hidraw)"
+    if [[ -z $node ]] || fuser -s "$node" 2>/dev/null; then
+        printf '\n'
+        return
     fi
     for ((attempt = 1; attempt <= tries; attempt++)); do
         if _out="$(ykman fido info 2>/dev/null)" && [[ $_out == *'AAGUID:'* ]]; then
@@ -55,14 +118,16 @@ keyinfo() {          # echoes ykman's info block, "" when nothing responds
         ((attempt < tries)) && sleep 2
         _out=""
     done
-    rm -f "$LAST_OK" 2>/dev/null
+    # NOTE: do NOT delete LAST_OK here — its age is the presence signal the
+    # 30s debounce in status/watch reads. The retry budget decays on its own
+    # via the age check above, so deletion buys nothing and blinds callers.
     printf '\n'
 }
 
 notify_block() {
     mkdir -p -- "${MARK%/*}"
     notify-send -t 0 -u normal 'YubiKey fingerprint blocked' \
-        'Too many failed scans — click the 🔐 in waybar to enter your PIN (ykman fido access verify-pin works too).'
+        'Too many failed scans — a PIN window just opened (or click the 🔐 in waybar).'
     touch "$MARK"
 }
 
@@ -71,40 +136,127 @@ fp_status() {        # the "Fingerprints:" line, trimmed (ykman output is
     grep -F 'Fingerprints:' <<<"$1" | sed -e 's/^Fingerprints:[[:space:]]*//'
 }
 
+window_open() {      # a PIN window visible right now? foot clients exit
+                     # instantly in server mode, so the pid file can't be
+                     # the liveness signal — ask sway instead.
+    swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "yubikey-pin"'
+}
+
+launch_pin_window() {    # $1 = force is obsolete — clicks always open.
+                         # Kept for call-compat; cooldown gates AUTO only.
+    if window_open; then
+        swaymsg '[app_id=yubikey-pin] focus' >/dev/null 2>&1
+        return 0
+    fi
+    # Cooldown gates only AUTO launches: a window closed without a good PIN
+    # (3 wrong tries or closed by hand) must not re-pop every watch cycle.
+    if [[ ${1:-} != force && -e $PIN_LAST ]] \
+       && (( $(date +%s) - $(stat -c %Y "$PIN_LAST") < COOLDOWN )); then
+        return 0
+    fi
+    # Backgrounded, not exec'd: callers (waybar module child, watcher) exit
+    # right away and foot re-parents to init with the session env intact.
+    foot -a yubikey-pin -T 'YubiKey — verify PIN' \
+        -f "$FOOT_FONT" -W "$FOOT_SIZE" "$0" pin-window >/dev/null 2>&1
+    echo $! >"$PIN_PID"
+}
+
 status() {
     # machines without the yk tooling hide the module (hide-empty-text)
     command -v ykman >/dev/null 2>&1 || exit 0
     local info
     info="$(keyinfo)"
-    if [[ $info != *'AAGUID:'* ]]; then          # no key on the host
-        rm -f "$MARK"
-        printf '{"text":"🔒","class":"off","tooltip":"YubiKey not plugged in — sudo falls back to your password"}\n'
+    if [[ $info != *'AAGUID:'* ]]; then
+        # Failed probe: while the key was seen recently this is a blip (a
+        # scan or PAM flow held the device) — keep the marker and the last
+        # state; do NOT clear it, that churn re-spams the notification.
+        if (( $(last_ok_age) < PRESENCE_DEBOUNCE )); then
+            if [[ -e $MARK ]]; then
+                printf '{"text":"🔐","class":"blocked","tooltip":"Fingerprints blocked after repeated failures — click to verify your PIN"}\n'
+            else
+                printf '{"text":"🔑","class":"ok","tooltip":"YubiKey"}\n'
+            fi
+        else
+            rm -f "$MARK"                        # genuinely unplugged
+            printf '{"text":"🔒","class":"off","tooltip":"YubiKey not plugged in — sudo falls back to your password"}\n'
+        fi
     elif [[ $info == *'blocked until PIN is verified'* ]]; then
         [[ -e $MARK ]] || notify_block
         printf '{"text":"🔐","class":"blocked","tooltip":"Fingerprints blocked after repeated failures — click to verify your PIN"}\n'
     else                                          # key present, healthy
-        rm -f "$MARK"
+        rm -f "$MARK"                             # episode resolved
         printf '{"text":"🔑","class":"ok","tooltip":"YubiKey biometrics: %s"}\n' "$(fp_status "$info")"
     fi
 }
 
-verify() {
-    local info
-    info="$(keyinfo)"
-    if [[ $info != *'AAGUID:'* ]]; then
-        notify-send -t 2500 'YubiKey' 'Not plugged in — sudo falls back to your password.'
-    elif [[ $info == *'blocked until PIN is verified'* ]]; then
-        exec foot --app-id=yubikey-pin --title='YubiKey — verify PIN' "$0" pin-window
-    else
-        notify-send -t 2500 'YubiKey' "Biometrics fine — $(fp_status "$info")"
-    fi
+verify() {   # bar click: open/focus the PIN window immediately, no probe,
+             # no state gate — the window answers instantly and ykman's own
+             # error says it plainly if the key is away.
+    launch_pin_window force
+}
+
+watch() {   # systemd --user unit: probe the key, auto-launch the PIN window
+    while true; do
+        # Back off while a PIN flow owns the key: a live PIN window or any
+        # `ykman fido` process. Probing mid-CTAP is what produces ykman's
+        # confusing HID tracebacks for the user.
+        if window_open || pgrep -f 'ykman fido' >/dev/null 2>&1; then
+            sleep 2
+            continue
+        fi
+        local info
+        info="$(keyinfo)"
+        if [[ $info != *'AAGUID:'* ]]; then
+            # Failed probe ≠ unplugged (see status): a blip changes nothing;
+            # only a sustained absence clears the marker.
+            if (( $(last_ok_age) < PRESENCE_DEBOUNCE )); then
+                sleep 2
+            else
+                rm -f "$MARK"                  # genuinely unplugged
+                sleep 30                       # nothing to watch while absent
+            fi
+        elif [[ $info == *'blocked until PIN is verified'* ]]; then
+            notify_block                   # marker-deduped, same as the bar
+            launch_pin_window
+            sleep 5
+        else
+            rm -f "$MARK"
+            sleep 5
+        fi
+    done
 }
 
 pinwindow() {
-    printf 'ykman will ask for your FIDO PIN. Three wrong tries closes this window.\n\n'
-    local tries=0
-    until ykman fido access verify-pin; do
-        tries=$((tries + 1))
+    # Record the exit (good or bad) so the watcher's cooldown counts from
+    # the moment the window closed, and clean up the launcher's pid file.
+    # ERRF must be a GLOBAL, not a local: the EXIT trap below evaluates
+    # after this function's scope is gone (locals die, globals survive).
+    ERRF="$(mktemp)"
+    trap 'touch "$PIN_LAST" 2>/dev/null; rm -f "$PIN_PID" "$ERRF"' EXIT
+    printf 'ykman will ask for your FIDO PIN (entry hidden). Three wrong tries closes this window.\n\n'
+    local tries=0 transient=0 rc
+    while :; do
+        ykman fido access verify-pin 2>"$ERRF"
+        rc=$?
+        if (( rc == 0 )); then
+            break                              # success path below
+        fi
+        # A raw python traceback from the HID layer means the device was
+        # crossed mid-exchange (another holder, or the user's own scan) —
+        # contention, not a wrong PIN. Never burn a wrong-PIN try on it:
+        # the key itself did not register an attempt, so this retry is free.
+        if grep -q 'Traceback (most recent call last)\|ConnectionFailure\|Wrong channel' "$ERRF"; then
+            if (( transient >= 10 )); then
+                printf 'Device kept fighting for attention — giving up. Error:\n'
+                tail -5 "$ERRF"
+                exit 1
+            fi
+            ((transient += 1))
+            printf 'Device busy (something else touched it) — retrying…\n'
+            sleep 1
+            continue
+        fi
+        ((tries += 1))
         if [[ $tries -ge 3 ]]; then
             printf 'Three failed PIN attempts — closing. Click the bar icon again when ready.\n'
             exit 1
@@ -113,14 +265,15 @@ pinwindow() {
     done
     rm -f "$MARK"
     notify-send -t 4000 'YubiKey' 'Biometrics unblocked ✓'
-    # waybar only re-polls every 60s — refresh the module immediately so
-    # the bar does not sit on a stale locked/off icon after a good PIN.
+    # waybar only re-polls every 60s — the poke flips the bar icon right away
+    # so it does not sit on a stale locked/off icon after a good PIN.
     pkill -RTMIN+"$WAYBAR_SIGNAL" -x waybar 2>/dev/null || true
 }
 
 case ${1:-status} in
     status) status ;;
     verify) verify ;;
+    watch) watch ;;
     pin-window) pinwindow ;;
-    *) echo "usage: $0 [status|verify|pin-window]" >&2; exit 2 ;;
+    *) echo "usage: $0 [status|verify|watch|pin-window]" >&2; exit 2 ;;
 esac
