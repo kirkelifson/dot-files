@@ -5,7 +5,8 @@
 #   uv (pipx/install script), pnpm (corepack), golangci-lint (go install),
 #   actionlint (go install), ast-grep (cargo), oha (cargo), tlrc (tealdeer
 #   below covers tldr), aws-vault (release binary), dive, lazydocker,
-#   minikube, terraform-docs, tfsec, ollama, curlie, bandwhich, urh
+#   minikube, terraform-docs, trivy, curlie, bandwhich, urh
+#   (ollama dropped 2026-12-30 — llama.cpp is the local runtime everywhere)
 
 # Core CLI tools
 coreutils

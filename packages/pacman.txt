@@ -2,8 +2,9 @@
 # Install with: grep -v '^#' packages-pacman.txt | grep -v '^$' | sudo pacman -S --needed -
 # Official repos only (no AUR). Omarchy already ships many of these; --needed skips them.
 # Names verified against pacman -Si. Brewfile parity notes:
-#   coursier, terraform-docs, tfsec, tlrc, internetarchive are NOT in official
+#   coursier, terraform-docs, tlrc, internetarchive are NOT in official
 #   repos (AUR only or retired) — tldr is covered by tealdeer below.
+#   (tfsec replaced by trivy 2026-12-30; trivy IS packaged in extra.)
 
 # Core CLI tools
 coreutils
@@ -180,8 +181,9 @@ dive
 lazydocker
 minikube
 
-# Infrastructure (awscli/terraform-docs/tfsec have no official Arch package —
-# brew on macOS, pip/cargo elsewhere; aws-vault IS packaged)
+# Infrastructure (awscli/terraform-docs have no official Arch package —
+# brew on macOS, pip/cargo elsewhere; trivy IS packaged, see parity note
+# above; aws-vault IS packaged)
 aws-cli
 aws-vault
 

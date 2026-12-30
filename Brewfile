@@ -99,7 +99,7 @@ brew "awscli"
 brew "aws-vault"        # AWS credential management
 brew "terraform-docs"
 brew "tfenv"            # Terraform version manager
-brew "tfsec"            # Terraform security scanner
+brew "trivy"            # IaC/container security scanner (tfsec successor, `trivy config`)
 brew "direnv"           # Per-directory environment variables
 brew "podman"           # Container engine (Docker alternative)
 brew "dive"             # Docker image layer explorer
@@ -123,7 +123,8 @@ brew "yt-dlp"           # Video downloader
 brew "graphviz"         # Graph visualization (dot)
 
 # --- AI / LLM ---
-brew "ollama"           # Local LLM runner
+# (ollama removed 2026-12-30 — llama.cpp is the local runtime everywhere;
+#  llama-pull hits ollama's HTTP registry, no client needed)
 cask "antigravity-cli"   # Google Antigravity CLI
 cask "claude-code"       # Anthropic Claude Code CLI (stable channel; brew upgrade to update)
 brew "opencode"          # AI coding agent (uses LM Studio via opencode.json)
