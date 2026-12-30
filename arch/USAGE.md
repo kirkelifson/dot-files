@@ -257,6 +257,7 @@ Moonlight is the only path. Override the TV's mDNS friendly name with
 | `tv stats` | Focus the TV's btm dashboard (`tv:stats`), launching it on the TV output when extended but missing — the `$mod+0` binding |
 | `tv ws <name>` | Context-sensitive TV workspace: from the desktop, move the focused window there (created + bound to the TV output on first use, so it always appears on the TV); from the TV, switch to it — the `$mod+Ctrl+1..9` bindings |
 | `tv yt <name\|url\|id>...` | Wake the TV if the cast endpoint is asleep, open YouTube on it, play the first stream and queue the rest. Names resolve from `bin/tv-streams` (the NSF 24/7 cams: spacecoast, starbase, mcgregor); URLs and raw video ids work too. Casting is pychromecast over the Cast protocol (pacman `python-pychromecast`, or a self-bootstrapped venv in `~/.cache/tv/castenv`) — nothing to pair, works while Moonlight is idle |
+| `lock-screen` | Lock the session from anywhere (Discord / Hermes mobile / cron / SSH) — funnels into the guarded Mod+Shift+L path; say `lock` to the agent on any surface and it runs this |
 
 Extend writes an `output_name = ...` line into the host-local
 `~/.config/sunshine/sunshine.conf` and restarts the unit (sunshine 2026.914

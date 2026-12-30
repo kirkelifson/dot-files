@@ -1,0 +1,6 @@
+#!/bin/sh
+# lock-screen — lock the sway session from anywhere (Discord, Hermes mobile,
+# cron, SSH): funnels into the same guarded, env-proof path as Mod+Shift+L
+# (screensaver start-force: sign-in view immediately, no-ops if already
+# locked, survives callers without WAYLAND_DISPLAY via the user manager).
+exec "$HOME/.config/sway/scripts/screensaver" start-force
