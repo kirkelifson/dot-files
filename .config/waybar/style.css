@@ -131,6 +131,20 @@ window#waybar {
     color: #cc6655;
 }
 
+/* wifi (bin/arch/waybar-wifi): radio-off is the resting state (muted label,
+   Wi-Fi is opt-in), empty = on but not connected, connected = SSID + glyph */
+#custom-wifi.off {
+    color: #888890;
+}
+
+#custom-wifi.empty {
+    color: #99999f;
+}
+
+#custom-wifi.connected {
+    color: #88bb88;
+}
+
 #clock {
     color: #50b4b4;
     font-weight: bold;

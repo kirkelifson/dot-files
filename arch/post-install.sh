@@ -749,6 +749,20 @@ else
   echo "  No Bluetooth adapter detected — service left off"
 fi
 
+step "Wi-Fi: radio off by default (opt-in via the waybar wifi module)"
+# The motherboard Wi-Fi comes up with NetworkManager managing it and — with
+# any saved profile — auto-joining at boot. This desktop treats Wi-Fi as
+# opt-in: NM persists the radio state, so one `off` here (idempotent on
+# re-runs) keeps it dark until the waybar wifi module (bin/arch/waybar-wifi,
+# click → enable + pick a network) turns it on. Ethernet is unaffected.
+if ls /sys/class/net/wl* >/dev/null 2>&1; then
+  nmcli radio wifi off 2>/dev/null \
+    || warn "could not set the Wi-Fi radio off — run: nmcli radio wifi off"
+  echo "  Wi-Fi radio off (networks stay one click away in waybar)"
+else
+  echo "  No Wi-Fi device detected — skipped"
+fi
+
 step "fwupd: firmware update metadata refresh (NVMe/GPU/motherboard)"
 if pacman -Q fwupd >/dev/null 2>&1; then
   rc=0

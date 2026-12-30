@@ -166,6 +166,33 @@ for svc in NetworkManager sddm; do
 done
 have bluetoothctl && { systemctl is-active --quiet bluetooth && ok "bluetooth running" || warn "bluetooth service off"; } || warn "bluez not installed"
 
+hdr "Wi-Fi"
+WIFIDEV=""
+for _d in /sys/class/net/wl*; do
+  [[ -e $_d ]] && { WIFIDEV=${_d##*/}; break; }
+done
+if [[ -n $WIFIDEV ]]; then
+  WDRV=$(sed -n 's/^DRIVER=//p' "/sys/class/net/$WIFIDEV/device/uevent" 2>/dev/null | head -1)
+  ok "Wi-Fi device: $WIFIDEV (driver: ${WDRV:-unknown})"
+  if [[ -n $WDRV && -d /sys/module/$WDRV ]]; then
+    ok "driver module loaded: $WDRV"
+  else
+    warn "driver module $WDRV not loaded — check linux-firmware / dmesg"
+  fi
+  if rfkill list wifi 2>/dev/null | grep -q 'blocked: yes'; then
+    warn "Wi-Fi rfkill-blocked (run: rfkill unblock wifi)"
+  else
+    ok "not rfkill-blocked"
+  fi
+  if nmcli -t -f WIFI radio 2>/dev/null | grep -q disabled; then
+    ok "radio off by default (opt-in — the waybar wifi module enables it)"
+  else
+    warn "radio enabled — kit default is off (nmcli radio wifi off)"
+  fi
+else
+  warn "no Wi-Fi device (fine if this machine has none)"
+fi
+
 hdr "SSH (port 8631, pubkey auth)"
 systemctl is-active --quiet sshd && ok "sshd running" || bad "sshd not running (systemctl enable --now sshd)"
 LISTEN=$(ss -tln 2>/dev/null | awk '/:8631 /{print $4; exit}')

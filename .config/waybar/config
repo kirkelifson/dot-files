@@ -27,6 +27,7 @@
         "custom/media",
         "pulseaudio",
         "custom/bluetooth",
+        "custom/wifi",
         "custom/net-rate",
         "custom/net-health",
         "custom/spark-cpu",
@@ -58,15 +59,17 @@
     },
 
     "custom/spark-cpu": {
-        // usage history chart on hover (bin/arch/waybar-spark); "!" marks alert
-        // states. Threshold keys are NOT waybar options — they are the single
-        // source of truth read by waybar-spark (class + "!") and
-        // bin/arch/waybar-alerts (notifications)
+        // usage readout + 5-min rolling averages on hover (bin/arch/waybar-spark).
+        // The alert class/"!" tracks the SUSTAINED 5-min rolling average, not
+        // the instant value — bursts never trip it — and is muted while a
+        // Steam game runs. Threshold keys are NOT waybar options — they are
+        // the single source of truth read by waybar-spark (class + "!") and
+        // bin/arch/waybar-alerts (notifications, 5-min sustain gate)
         "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-spark\" cpu'",
         "return-type": "json",
         "format": "{text}",
         "states": {
-            "warning": 85,
+            "warning": 75,
             "critical": 90
         }
     },
@@ -122,6 +125,25 @@
         "signal": 7,
         "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'",
         "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'"
+    },
+
+    // Wi-Fi (bin/arch/waybar-wifi): SSID + signal-strength glyph when
+    // connected; radio-off is the resting state (Wi-Fi is opt-in — NM's radio
+    // is off by default, post-install.sh sets it). Hover = full connection
+    // details. Click/right-click = the fzf picker window (opens instantly on
+    // the cached scan list, auto-refreshes when the rescan lands; enables the
+    // radio, prompts for a PSK when needed). signal 5 → instant refresh after menu
+    // actions; interval is the slow fallback poll. Emits nothing on machines
+    // without Wi-Fi (hide-empty-text).
+    "custom/wifi": {
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-wifi\"'",
+        "return-type": "json",
+        "format": "{text}",
+        "interval": 10,
+        "signal": 5,
+        "hide-empty-text": true,
+        "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-wifi\" menu'",
+        "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-wifi\" menu'"
     },
 
     "custom/net-rate": {

@@ -1,0 +1,406 @@
+#!/usr/bin/python3
+"""waybar-wifi: Wi-Fi status renderer + network picker for waybar's custom/wifi.
+
+Run-once renderer (the module config owns the poll interval; run-once +
+`interval` is the required shape — a never-exiting exec with `interval`
+renders blank). Emits {text, class, tooltip} JSON: SSID + a signal-strength
+glyph when connected, dimmed glyphs for radio-off / on-but-disconnected.
+Emits nothing on machines with no Wi-Fi device (module hide-empty-text
+hides the module there).
+
+Wi-Fi is opt-in on this desktop: NetworkManager's radio is OFF at boot
+(post-install.sh sets it once and NM persists the radio state), so the kit
+never auto-joins a wireless network. `menu` — the module's click action —
+turns the radio on, rescans, lists networks in an fzf-in-foot picker (opens
+instantly on the cached scan list; a load:reload swaps in fresh results when
+the rescan lands — the status header line shows the scan state) and prompts
+when the network needs one. Menu actions end with
+`pkill -RTMIN+5 -x waybar`; the module config carries "signal": 5 for the
+instant refresh (interval is the slow fallback poll).
+"""
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+# waybar module "signal": 5 — pkill -RTMIN+5 refreshes the module instantly
+SIGNAL = 5
+
+# app_id of the fzf picker's foot window (sway for_window rule floats+centers
+# it; menu() focuses an existing window instead of spawning a second one)
+PICKER_APP_ID = "wifi-picker"
+
+# signal-% floor -> nf-md wifi_strength glyph (U+F0928 = 4 bars … U+F091C =
+# empty). JetBrainsMono Nerd Font Mono coverage verified via fc-match charset.
+STRENGTH_ICONS = ((80, "\U000F0928"), (60, "\U000F0925"), (40, "\U000F0922"),
+                  (20, "\U000F091F"), (0, "\U000F091C"))
+OFF_ICON = "\U000F092D"      # wifi_strength_off — radio disabled
+NO_CONN_ICON = "\U000F091C"  # empty bars — radio on, not connected
+
+
+def run(*args, timeout=30):
+    """args -> (rc, stdout, stderr). Never raises: a missing/blocked nmcli
+    or wofi reads as failure, not a crash."""
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return 1, "", ""
+
+
+def split_terse(line):
+    """nmcli -t escapes ':' as '\\:' and '\\' as '\\\\' — split on real
+    colons only (SSIDs may contain any character)."""
+    fields, cur, esc = [], [], False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            fields.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    fields.append("".join(cur))
+    return fields
+
+
+def terse(*args, timeout=30):
+    """`nmcli -t <args>` -> list of field lists ([] on any failure)."""
+    rc, out, _ = run("nmcli", "-t", *args, timeout=timeout)
+    if rc != 0:
+        return []
+    return [split_terse(l) for l in out.splitlines() if l.strip()]
+
+
+def wifi_dev():
+    """First Wi-Fi device: {dev, state, profile} or None (no hardware)."""
+    for f in terse("-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"):
+        if len(f) >= 3 and f[1] == "wifi":
+            return {"dev": f[0], "state": f[2],
+                    "profile": f[3] if len(f) > 3 else ""}
+    return None
+
+
+def radio():
+    f = terse("-f", "WIFI", "radio")
+    return f[0][0] if f and f[0] else ""
+
+
+def driver(dev):
+    try:
+        with open(f"/sys/class/net/{dev}/device/uevent") as fh:
+            for line in fh:
+                if line.startswith("DRIVER="):
+                    return line.strip().split("=", 1)[1]
+    except OSError:
+        pass
+    return ""
+
+
+def active_row(dev):
+    """Active AP from the last scan: {ssid,bssid,chan,freq,rate,signal,sec}."""
+    for f in terse("-f", "ACTIVE,SSID,BSSID,MODE,CHAN,FREQ,RATE,SIGNAL,SECURITY",
+                   "dev", "wifi", "list", "ifname", dev, timeout=20):
+        if len(f) >= 9 and f[0] == "yes":
+            return {"ssid": f[1], "bssid": f[2], "chan": f[4], "freq": f[5],
+                    "rate": f[6], "signal": f[7], "sec": f[8]}
+    return {}
+
+
+def dev_show(dev):
+    """`nmcli -t -f GENERAL,IP4,IP6 dev show` -> {key: [values]} with the
+    [N] suffixes stripped (DNS servers / addresses accumulate)."""
+    d = {}
+    for f in terse("-f", "GENERAL,IP4,IP6", "dev", "show", dev):
+        if len(f) >= 2:
+            key = re.sub(r"\[\d+\]$", "", f[0])
+            d.setdefault(key, []).append(f[1])
+    return d
+
+
+def strength_icon(sig):
+    if sig is None:
+        return NO_CONN_ICON
+    for floor, icon in STRENGTH_ICONS:
+        if sig >= floor:
+            return icon
+    return STRENGTH_ICONS[-1][1]
+
+
+def strength_word(sig):
+    if sig >= 80:
+        return "excellent"
+    if sig >= 60:
+        return "good"
+    if sig >= 40:
+        return "fair"
+    if sig >= 20:
+        return "weak"
+    return "very weak"
+
+
+def emit(obj):
+    print(json.dumps(obj))
+
+
+def status():
+    w = wifi_dev()
+    if not w:
+        return  # no Wi-Fi hardware: nothing emitted, hide-empty-text hides us
+    dev = w["dev"]
+    if radio() != "enabled":
+        emit({"text": f"{OFF_ICON} wifi", "class": "off",
+              "tooltip": "Wi-Fi radio off (default — Wi-Fi is opt-in here)\n"
+                         "click: enable + pick a network"})
+        return
+    if w["state"] != "connected":
+        emit({"text": f"{NO_CONN_ICON} wifi", "class": "empty",
+              "tooltip": "Wi-Fi on, not connected\nclick: pick a network"})
+        return
+
+    row = active_row(dev)
+    gen = dev_show(dev)
+    ssid = row.get("ssid") or (gen.get("GENERAL.CONNECTION") or [""])[0] or w["profile"]
+    sig = None
+    if (row.get("signal") or "").isdigit():
+        sig = int(row["signal"])
+    esc_ssid = html.escape(ssid, quote=False)
+
+    lines = [f"<b>{esc_ssid}</b>"]
+    if sig is not None:
+        lines.append(f"signal {sig}% ({strength_word(sig)})")
+    if row:
+        freq_mhz = re.sub(r"\s*mhz\b", "", row.get("freq", ""), flags=re.I).strip()
+        band = ""
+        if freq_mhz.isdigit():
+            band = f", {int(freq_mhz) // 1000} GHz band"
+        lines.append(f"channel {row['chan']} · {row.get('freq', '')}{band}")
+        sec = row.get("sec", "")
+        lines.append(f"BSSID {row['bssid']} · "
+                     f"{'open' if sec in ('', '--') else sec}")
+        lines.append(f"link rate {row.get('rate', '?')}")
+    drv = driver(dev)
+    if drv:
+        lines.append(f"{drv} · {dev}")
+    ip4 = gen.get("IP4.ADDRESS", [])
+    if ip4:
+        lines.append(f"IP {'  '.join(ip4)}")
+    gw = gen.get("IP4.GATEWAY", [])
+    if gw:
+        lines.append(f"gateway {'  '.join(gw)}")
+    dns = gen.get("IP4.DNS", [])
+    if dns:
+        lines.append(f"DNS {'  '.join(dns)}")
+    ip6 = gen.get("IP6.ADDRESS", [])
+    if ip6:
+        lines.append(f"IPv6 {'  '.join(ip6)}")
+    state = (gen.get("GENERAL.STATE") or [""])[0]
+    if state:
+        lines.append(f"state {state}")
+    lines.append("—")
+    lines.append("click: network picker (switch · disconnect · radio off)")
+    emit({"text": f"{strength_icon(sig)} {esc_ssid}".rstrip(),
+          "class": "connected", "tooltip": "\n".join(lines)})
+
+
+def pkill_refresh():
+    subprocess.run(["pkill", f"-RTMIN+{SIGNAL}", "-x", "waybar"],
+                   capture_output=True)
+
+
+def notify(title, body):
+    run("notify-send", "-a", "waybar", title, body, timeout=10)
+
+
+def scan(dev):
+    """Visible APs deduped by SSID (strongest signal wins), strongest first."""
+    seen = {}
+    for f in terse("-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list",
+                   "ifname", dev, timeout=20):
+        if len(f) < 3 or not f[0].strip():
+            continue  # skip empty/hidden SSIDs (connect by name won't work)
+        ssid, s, sec = f[0], f[1], f[2]
+        sig = int(s) if s.isdigit() else 0
+        if ssid not in seen or sig > seen[ssid][1]:
+            seen[ssid] = (ssid, sig, sec)
+    return sorted(seen.values(), key=lambda r: -r[1])
+
+
+def parse_choice(choice):
+    ssid = re.sub(r"^●\s*", "", choice)
+    return re.sub(r"\s*\(\d+%.*\)$", "", ssid).strip()
+
+
+def connect(dev, ssid):
+    rc, out, err = run("nmcli", "dev", "wifi", "connect", ssid, timeout=90)
+    if rc != 0:
+        psk = wofi_dmenu([], f"password: {ssid}", password=True)
+        if not psk:
+            notify("Wi-Fi", f"cancelled — not connecting to {ssid}")
+            return
+        rc, out, err = run("nmcli", "dev", "wifi", "connect", ssid,
+                           "password", psk, timeout=90)
+        if rc != 0:
+            tail = (err or out).strip().splitlines()
+            notify("Wi-Fi", f"connect to {ssid} failed: "
+                            f"{tail[-1] if tail else 'unknown error'}")
+
+
+def entry_lines(dev, status):
+    """fzf input: status header (line 1, rendered via --header-lines), then
+    networks strongest-first. Control actions are NOT list entries — they
+    live in fzf's static --header with become() keybinds, so they can't be
+    filtered into or picked by accident."""
+    w = wifi_dev()
+    rows = scan(dev)
+    active_ssid = active_row(dev).get("ssid") or ""
+    lines = [status]
+    for ssid, sig, sec in rows:
+        mark = "● " if ssid == active_ssid else ""
+        lock = f" \U000F0926" if sec not in ("", "--") else ""
+        lines.append(f"{mark}{ssid}  ({sig}%{lock})")
+    return lines
+
+
+def ask_psk(ssid):
+    """PSK prompt IN this terminal (foot window) with echo off — replaces the
+    old wofi popup: one window for the whole flow, no second grab, and it
+    can't mangle input. Returns '' on empty/Ctrl-D."""
+    import termios
+    fd = sys.stdin.fileno()
+    try:
+        old = termios.tcgetattr(fd)
+    except termios.error:
+        return ""
+    print(f"password for '{ssid}' (input hidden, 8-63 chars): ",
+          end="", flush=True)
+    try:
+        masked = list(old)
+        masked[3] &= ~termios.ECHO
+        termios.tcsetattr(fd, termios.TCSADRAIN, masked)
+        psk = sys.stdin.readline().rstrip("\r\n")
+    except (termios.error, OSError):
+        psk = ""
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    print()
+    return psk
+
+
+def connect(dev, ssid):
+    """Connect with visible inline progress/errors — the picker window is the
+    error surface (toasts alone were too easy to miss)."""
+    rc, out, err = run("nmcli", "dev", "wifi", "connect", ssid, timeout=90)
+    if rc != 0:
+        psk = ask_psk(ssid)
+        if not psk:
+            print("cancelled — not connecting", flush=True)
+            time.sleep(1.5)
+            return
+        if not 8 <= len(psk) <= 63:
+            print(f"cancelled — WPA PSK must be 8-63 characters "
+                  f"(got {len(psk)}); NM rejects anything shorter",
+                  flush=True)
+            time.sleep(2.5)
+            return
+        rc, out, err = run("nmcli", "dev", "wifi", "connect", ssid,
+                           "password", psk, timeout=90)
+    if rc == 0:
+        print(f"connected to {ssid}", flush=True)
+        time.sleep(1)
+        return
+    tail = (err or out).strip().splitlines()
+    msg = tail[-1] if tail else "unknown error"
+    print(f"FAILED: {msg}", flush=True)
+    print("window stays open 4s so you can read this", flush=True)
+    notify("Wi-Fi", f"connect to {ssid} failed: {msg}")
+    time.sleep(4)
+
+
+def picker():
+    """Runs INSIDE the foot window (menu spawns it). Opens fzf instantly on
+    the cached scan list with a 'scanning' header; fzf's load:reload replaces
+    the list with fresh results when the rescan lands (~2.5s). Control
+    actions are header hints with become() keybinds, never list entries.
+    Verified in pty probes: cached entries paint immediately, reload swaps
+    the list, Enter returns the selection, become() returns its payload."""
+    w = wifi_dev()
+    if not w:
+        print("no Wi-Fi device found", flush=True)
+        time.sleep(2)
+        return
+    dev = w["dev"]
+    if radio() != "enabled":
+        run("nmcli", "radio", "wifi", "on", timeout=15)
+
+    reload_cmd = f"$HOME/bin/arch/waybar-wifi fresh {dev}"
+    fzf = subprocess.Popen(
+        ["fzf", "--header-lines", "1", "--prompt", "wifi> ",
+         "--header", "enter connect · ctrl-d disconnect · "
+                     "ctrl-o Wi-Fi off · esc close",
+         "--bind", "ctrl-d:become(echo __disconnect__)",
+         "--bind", "ctrl-o:become(echo __wifioff__)",
+         "--bind", f"load:reload({reload_cmd})"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fzf.stdin.write("\n".join(entry_lines(dev, "wifi: scanning…")) + "\n")
+    fzf.stdin.close()
+    choice = (fzf.stdout.readline() or "").strip()
+    fzf.wait()
+    if not choice:
+        return  # esc / empty filter — nothing selected
+    if choice == "__disconnect__":
+        print(f"disconnecting {dev}…", flush=True)
+        run("nmcli", "dev", "disconnect", dev, timeout=30)
+    elif choice == "__wifioff__":
+        print("turning Wi-Fi off…", flush=True)
+        run("nmcli", "radio", "wifi", "off", timeout=15)
+    else:
+        connect(dev, parse_choice(choice))
+    pkill_refresh()
+
+
+def fresh(dev):
+    """reload target for the open fzf picker: trigger a rescan, wait for the
+    results, print the refreshed list (status line first)."""
+    run("nmcli", "dev", "wifi", "rescan", "ifname", dev, timeout=15)
+    time.sleep(2.2)
+    w = wifi_dev()
+    if w and w["state"] == "connected":
+        cur = active_row(dev).get("ssid") or w["profile"]
+        status = f"wifi: connected to {cur}"
+    else:
+        status = f"wifi: {len(scan(dev))} networks"
+    print("\n".join(entry_lines(dev, status)))
+
+
+def menu():
+    """Click action: focus the picker window if one is open, else spawn it
+    (fzf in a floating foot window — same idiom as the launcher)."""
+    if not wifi_dev():
+        notify("Wi-Fi", "no Wi-Fi device found")
+        return
+    script = os.path.abspath(__file__)
+    run("sh", "-c",
+        f'swaymsg "[app_id={PICKER_APP_ID}]" focus >/dev/null 2>&1 || '
+        f'exec foot --app-id={PICKER_APP_ID} '
+        f'-f "JetBrainsMono Nerd Font Mono:size=13" '
+        f'python3 "{script}" picker')
+    pkill_refresh()
+
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if argv and argv[0] == "menu":
+        menu()
+    elif argv and argv[0] == "picker":
+        picker()
+    elif argv and argv[0] == "fresh":
+        fresh(argv[1] if len(argv) > 1 else (wifi_dev() or {"dev": ""})["dev"])
+    else:
+        status()

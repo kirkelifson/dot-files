@@ -182,9 +182,10 @@ are the `exec` targets in `bin/arch/`.
 
 | Helper | Module | Purpose |
 |---|---|---|
-| `waybar-spark` | `custom/spark-*` | Rolling hover charts for CPU/temp/GPU/mem; alert classes feed `waybar-alerts` |
+| `waybar-spark` | `custom/spark-*` | Rolling hover charts for temp/GPU/mem; CPU shows 5-min rolling averages and its alert class gates on the sustained average (Steam games mute it). Alert classes feed `waybar-alerts` |
 | `waybar-net-rate` | `custom/net-rate` | Fixed-width live throughput |
 | `waybar-net-health` | `custom/net-health` | Gateway latency + packet loss quality check |
+| `waybar-wifi` | `custom/wifi` | Wi-Fi is opt-in: radio off by default (NM persists it; off state = muted `wifi` label). Connected = SSID + signal-strength glyph, hover = full details (channel, BSSID, security, link rate, IPs). Click = fzf picker window (floating `wifi-picker` foot window): opens instantly on the cached scan list with a `scanning…` status header, auto-refreshes when the rescan lands. Controls are header keybinds, not list entries: enter connect · ctrl-d disconnect · ctrl-o Wi-Fi off. PSK prompt is in-window (echo off, 8-63 validated); connect errors print inline in the window, not just as a toast. Hidden on machines without Wi-Fi |
 | `waybar-bluetooth` + `waybar-bluetooth-menu` | `custom/bluetooth` | Device icons; click = connect/disconnect/scan/pair menu |
 | `waybar-media` | `custom/media` | Now-playing prefers the active `yt-menu` playlist, then other players via MPRIS or PipeWire. rinse.fm streams are resolved against the station's schedule API so the bar tracks DJ changes (the player tab's media-session title goes stale). SomaFM supplies its own track metadata. Left-click pauses or resumes the displayed player when controllable; right-click lists sources. |
 | `waybar-media-menu` | (media module right-click) | Lists the same sources, including paused players and resumable SomaFM and rinse.fm (a stopped rinse stream stays playable ~1 h — its play action reopens the channel page). Rows without a control connection are display-only. |
@@ -192,7 +193,7 @@ are the `exec` targets in `bin/arch/`.
 | `waybar-calendar` | `clock` click | Month-calendar popup |
 | `waybar-nightlight` | `custom/nightlight` | Blue-light filter button (shares state with `toggle-nightlight`) |
 | `keepawake` | `custom/keepawake` | ⚡/🌙 idle-inhibit toggle (screensaver + lock + DPMS); resets on logout/reboot |
-| `waybar-alerts` | (systemd user `waybar-alerts.service`) | Toasts when spark alert states persist |
+| `waybar-alerts` | (systemd user `waybar-alerts.service`) | Toasts when spark alert states hold ~5 min; mutes usage alerts while a fullscreen window or Steam game is up |
 
 Waybar configs are JSONC — validate by stripping `//` lines before
 `json.loads`.
@@ -224,7 +225,7 @@ Moonlight included):
 
 | Command | What it does |
 |---|---|
-| `sunshine-prep connect` | Wakes the DPMS-off display; snapshots the listening state (default sink + per-sink mutes) for the session |
+| `sunshine-prep connect` | Wakes the DPMS-off display; snapshots the listening state (default sink + per-sink mutes) for the session; guards the default sink — Sunshine swaps it onto its virtual sink at every client connect, the guard flips it straight back (desk audio never leaves; mute the stream at the client) |
 | `sunshine-prep disconnect` | Restores that snapshot (default sink + mutes — audio comes home to the host), pauses all MPRIS players when *disconnect silence* is on, then locks the session |
 | `sunshine-prep quiet on\|off\|toggle\|status` | The disconnect-silence option — sticky across reboots (marker in `~/.local/state/`). See the script header for the what-no-MPRIS caveat |
 
@@ -235,6 +236,27 @@ For an existing install, `post-install.sh` migrates the old `sunshine-prep`
 paths without replacing other prep commands. If updating only the checkout,
 change the saved connect and disconnect commands in Sunshine to use
 `~/bin/arch/sunshine-prep`, then restart Sunshine.
+
+### TV (Google TV on the LAN)
+
+`bin/tv` drives the living-room Google TV (Moonlight Android TV app from the
+Play Store, paired once via the PIN at Sunshine's web UI). The Cast protocol
+has no Linux desktop-mirroring sender and Google TV does not speak Miracast —
+Moonlight is the only path. Override the TV's mDNS friendly name with
+`$TV_NAME` (default `Den TV`).
+
+| Command | What it does |
+|---|---|
+| `tv status` | Sunshine state, capture target, headless outputs, TV mDNS presence |
+| `tv wake` | Wake-on-LAN the TV (TCL standby is shallow; ~15-20 s) |
+| `tv mirror` | Restore default capture (the real monitor) and wake the TV — Moonlight shows the whole desktop |
+| `tv extend [WxH@R] [ws...]` | Add/reuse a headless sway output (default `3840x2160@60Hz`) beside the monitor, aim Sunshine's capture at it, and bind the named workspaces to it — the TV shows ONLY that output, a second screen with its own workspace series |
+| `tv off` | Unplug headless outputs and restore default capture |
+
+Extend writes an `output_name = ...` line into the host-local
+`~/.config/sunshine/sunshine.conf` and restarts the unit (sunshine 2026.914
+has no env override for config keys; restarting drops any active Moonlight
+session, so switch modes between sessions).
 
 ## tmux tooling
 

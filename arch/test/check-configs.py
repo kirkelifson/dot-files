@@ -132,6 +132,15 @@ if os.path.exists(sway_cfg):
     check('swaymsg -t subscribe' in sc and 'sway-session" save' in sc,
           "sway shutdown-event subscriber saves the window snapshot")
 
+# waybar wifi module: script shipped AND wired in the bar config — either one
+# alone ships a module that silently renders nothing
+check(os.path.exists(f"{repo}/bin/arch/waybar-wifi"), "bin/arch/waybar-wifi exists")
+waybar_cfg = f"{repo}/.config/waybar/config"
+check(os.path.exists(waybar_cfg), ".config/waybar/config exists")
+if os.path.exists(waybar_cfg):
+    check("arch/waybar-wifi" in open(waybar_cfg).read(),
+          "waybar config wires the wifi module (custom/wifi)")
+
 # autostart.sh size query must be disk-only (-d): without it, lsblk lists
 # partitions too and int() chokes on multi-line output (real bug, fixed 2026-11)
 autostart = f"{repo}/arch/iso/airootfs/root/autostart.sh"
