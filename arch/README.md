@@ -292,25 +292,33 @@ arch/
 ├── README.md                  ← this file (design §1–§9, §11–§13; kit in §10)
 ├── USAGE.md                   ← daily tools/scripts: desktop session, waybar helpers, audio, streaming, tmux, fish, maintenance
 ├── KEYBOARD.md                ← every keyboard shortcut, grouped by layer (sway/tmux/fish/nvim)
-├── SUGGESTIONS.md             ← open improvement ideas
+├── SUGGESTIONS.md             ← open improvement ideas (canonical registry; "SUGGESTIONS #N" refs)
+├── HERMES-RESTORE.md          ← Hermes gateway backup/restore runbook
+├── HERMES-DISCORD.md          ← Hermes Discord integration notes
 ├── build-iso.sh               ← build the ISO in Docker (no Arch install needed)
 ├── find-usb.sh                ← list USB/removable disks to find the device id
 ├── flash-usb.sh               ← write the built ISO to the device YOU pass in
-├── post-install.sh            ← run on the INSTALLED system (sudo): GPU/gaming/dotfiles/sshd/sddm/sway/streaming/update-nudge
+├── aur-build.sh               ← build + install AUR packages (recursive deps, PGP-aware)
+├── post-install.sh            ← run on the INSTALLED system (sudo): GPU/gaming/dotfiles/sshd/nftables/sddm/sway/streaming/update-nudge
 ├── setup-hermes-gateway.sh    ← opt-in Hermes gateway as a systemd user service over SSH
 ├── local-drives               ← data drive automount from /etc/dot-files/drives.tsv (host-local, never committed; opt-in after first apply)
 ├── verify-install.sh          ← run as your user after install: health check
 ├── ssh/authorized_keys        ← pubkey-only sshd (host-local copy, never symlinked)
+├── systemd/                   ← system + user units (timers, hermes TLS bridge, etc.)
+├── llama/                     ← llama.cpp runtime: models.txt (pull manifest) + models.ini (serving presets)
+├── starlink-tui/              ← Rust TUI for the Starlink dish status
 ├── wallust/
 │   ├── wallust.toml           ← wallpaper palette extraction (feeds waylust theming)
 │   └── templates/colors.json  ← palette dumped as JSON for arch/sway/scripts/waylust
 ├── sway/
 │   ├── config                 ← sway WM config (keybinds, autostart, 4K144 VRR)
 │   ├── foot.ini               ← terminal config
+│   ├── wallpapers/            ← default wallpapers (host-local state overrides)
 │   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers, waylust
 ├── archinstall/
 │   ├── user_configuration.json   ← unattended archinstall 4.x config (disk layout, packages, services)
-│   └── user_credentials.json     ← CREATE THIS (never commit): {"users": [{"username": "kirk", "!password": "...", "sudo": true}]}
+│   └── user_credentials.json     ← CREATE THIS (never commit): {"users": [{"username": "xtc", "!password": "...", "sudo": true}]}
+├── test/                      ← LOCAL-ONLY test harness (never runs in CI; scripts self-guard) — see test/README.md
 └── iso/                       ← custom archiso profile
     ├── profiledef.sh
     ├── packages.x86_64           ← packages on the LIVE ISO only

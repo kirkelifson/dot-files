@@ -126,8 +126,8 @@ into the register at the bottom instead of being renumbered.
 
 ## Machine-state gaps — working here, not automated
 
-23. **Hermes Agent is still half-invisible to the kit.** post-install never
-    mentions hermes. Current state: the gateway is installed by
+23. **Hermes Agent is still half-invisible to the kit.** Current state: the
+    gateway is installed by
     arch/setup-hermes-gateway.sh (`hermes gateway install` writes and owns
     hermes-gateway.service — no ports or paths baked in; the web UI is the
     gateway webapp, configured by webapp.port/webapp.host in
@@ -150,6 +150,25 @@ into the register at the bottom instead of being renumbered.
     a small borg (or plain rsync) timer pushing ~/dot-files, ~/.pi,
     ~/.config and chosen data dirs to the share. Decide the scope before
     automating so it doesn't grow into a whole-system sync project.
+
+## Repo-wide (merged from the retired root SUGGESTIONS.md, 2026-12-30)
+
+35. **SSH config template** — add a base `~/.ssh/config` to the repo with
+    common settings: keepalive intervals, connection multiplexing
+    (`ControlMaster`), agent forwarding defaults; install links or merges it.
+36. **`gitconfig` lacks `includeIf` for machine-specific identity** —
+    `.gitconfig` hardcodes the personal email. Add an
+    `[includeIf "gitdir:~/work/"]` block pointing at an uncommitted
+    `~/.gitconfig-work` with a different `user.email`; install could template it.
+37. **`gui-env.sh` hardcodes `/opt/homebrew`** — breaks on Intel Macs; derive
+    the prefix (`brew --prefix` with a fallback) instead.
+38. **PATH/env triplicated** across fish config, gui-env.sh, and `install`,
+    kept in sync by hand — add a drift self-check (e.g. gui-env.sh warns when
+    its list disagrees with a marker in `config.fish`).
+39. **Pin GitHub Actions to commit SHAs** — actions are pinned by major tag
+    (`actions/checkout@v5`); tags are mutable. Pin to full SHAs
+    (Dependabot can keep them updated). Version pins landed 2026-12-30
+    (gitleaks v3, checkout v5, actionlint release + checksums).
 
 ## Done register (numbers kept for cross-references)
 
