@@ -651,6 +651,14 @@ step "PipeWire user units (no preset ships them — a fresh install had no sound
 # enable --now is idempotent, so this is safe on every re-run.
 enable_user_unit pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
   wireplumber.service p11-kit-server.socket
+# BT audio A2DP-only drop-in: pins bluez5.roles so HSP/HFP (headset) profiles
+# are never created and no app can drop a BT headset to mic quality. Applies
+# on wireplumber restart / next login.
+WP_DROPIN_DIR="/home/$TARGET_USER/.config/wireplumber/wireplumber.conf.d"
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "$WP_DROPIN_DIR"
+WP_DROPIN="$WP_DROPIN_DIR/51-bt-a2dp-only.conf"
+[[ -e $WP_DROPIN && ! -L $WP_DROPIN ]] && mv "$WP_DROPIN" "$WP_DROPIN.pre-symlink"
+ln -sfn "/home/$TARGET_USER/dot-files/arch/wireplumber/51-bt-a2dp-only.conf" "$WP_DROPIN"
 # Global prep commands: wake the display when a Moonlight client connects;
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
 # shows the swaylock sign-in view immediately and no-ops when swaylock is
