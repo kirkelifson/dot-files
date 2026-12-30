@@ -208,6 +208,7 @@ Waybar configs are JSONC — validate by stripping `//` lines before
 | Script | What it does |
 |---|---|
 | `audio-dev` | Cycle or set the default sink/source through WirePlumber (persists across reboots); waybar VOL right = output device, middle = input source |
+| `bt-audio-switch` + `bt-audio-switch.service` | Auto-switches the default output when a Bluetooth sink connects/disconnects; on disconnect it returns to the LAST non-Bluetooth sink in use — including a manual DAC pick made mid-session. State: `~/.local/state/bt-audio-switch/last-wired` |
 | `somafm` | SomaFM player CLI: `somafm toggle|stop|vol ±N|watch`, `somafm channel <id>` |
 | `cava-spectrogram` | Scrolling heat-map spectrogram (feeds from `cava` raw output); `cspec` alias, `$mod+x` opens it in its own foot window |
 | `keepawake` | ⚡/🌙 idle-inhibit toggle. ⚠️ While ON, the AUTO screensaver, auto-lock and DPMS-off chain are inhibited (a manual lock still blanks the screen after 10 min for burn-in protection) — the machine stays unlocked indefinitely; switch it off before walking away. Resets on logout/reboot |

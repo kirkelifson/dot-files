@@ -1,0 +1,270 @@
+#!/usr/bin/python3
+"""bt-audio-switch — default audio output follows Bluetooth devices.
+
+When a Bluetooth sink appears (headphones power on / reconnect) the default
+output moves to it and live streams move along; when it vanishes the default
+— and the live streams — return to the LAST non-Bluetooth sink that was in
+use, including a manual pick made while the headphones were connected
+(switch to the FiiO DAC mid-session and the DAC becomes the return target).
+
+Streams are rescued on the bluetoothctl "Connected: no" EVENT, not the next
+poll: moving a sink-input between sinks is seamless (the client never sees
+it), so players keep playing instead of hitting their device-removal path —
+Firefox's cubeb pauses/fails to rebind when its device dies mid-stream
+(bugzilla 2009171); a pre-teardown move sidesteps that entirely. The 2 s
+poll stays as the backstop for missed events.
+
+Runs as a long-lived loop (bt-audio-switch.service, journal holds the
+switch log). Flags: --once for a single check, --dry to print instead of
+switching. Last-used state: ~/.local/state/bt-audio-switch/last-wired.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+POLL_S = 2
+BT_PREFIX = "bluez_output."
+RUNTIME = {"XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR",
+                                             f"/run/user/{os.getuid()}")}
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+    "bt-audio-switch")
+STATE_FILE = os.path.join(STATE_DIR, "last-wired")
+
+# fallback (last-wired sink) is read by the event thread and written by the
+# poll loop — one lock, one dict.
+STATE = {"fallback": "", "dry": False}
+LOCK = threading.Lock()
+
+
+def pulse(*args):
+    return subprocess.run(["pactl", *args], capture_output=True, text=True,
+                          env=dict(os.environ, **RUNTIME), timeout=10)
+
+
+def sink_names():
+    r = pulse("list", "short", "sinks")
+    if r.returncode != 0:
+        return None  # pipewire-pulse not up yet — caller retries
+    return [line.split("\t")[1] for line in r.stdout.splitlines()
+            if line.split("\t")[1:2]]
+
+
+def sink_descriptions():
+    """{sink name: description} from full `pactl list sinks` (toast text)."""
+    r = pulse("list", "sinks")
+    out = {}
+    if r.returncode == 0:
+        name = desc = None
+        for line in r.stdout.splitlines():
+            if line.startswith("Sink #"):
+                name = desc = None
+            elif line.strip().startswith("Name:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.strip().startswith("Description:"):
+                desc = line.split(":", 1)[1].strip()
+            if name and desc:
+                out[name] = desc
+                name = desc = None
+    return out
+
+
+def default_sink():
+    r = pulse("get-default-sink")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def notify(title, body):
+    try:
+        subprocess.Popen(["notify-send", "-t", "2000", "-a", "audio",
+                          title, body],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        pass
+
+
+def move_streams(from_sinks, to_sink, dry, why):
+    """Seamlessly retarget every sink-input on from_sinks to to_sink."""
+    if dry:
+        return
+    idx = {}
+    r = pulse("list", "short", "sinks")
+    for line in r.stdout.splitlines():
+        cols = line.split("\t")
+        if len(cols) >= 2:
+            idx[cols[1]] = cols[0]
+    if to_sink not in idx:
+        return
+    r = pulse("-f", "json", "list", "sink-inputs")
+    if r.returncode != 0:
+        return
+    try:
+        rows = json.loads(r.stdout)
+    except ValueError:
+        return
+    moved = 0
+    for row in rows:
+        sink_idx = str(row.get("sink"))
+        in_from = next((n for n in from_sinks if idx.get(n) == sink_idx), None)
+        if in_from is None or sink_idx == idx.get(to_sink):
+            continue
+        stream = (row.get("properties") or {}).get("application.name", "?")
+        res = pulse("move-sink-input", str(row.get("index")), to_sink)
+        if res.returncode == 0:
+            moved += 1
+            print(f"stream '{stream}' -> {to_sink} ({why})")
+        else:
+            print(f"bt-audio-switch: move {stream} failed: "
+                  f"{res.stderr.strip()}", file=sys.stderr)
+    if moved:
+        return
+
+
+def set_default(name, dry):
+    if dry:
+        print(f"[dry] default -> {name}")
+        return True
+    r = pulse("set-default-sink", name)
+    if r.returncode != 0:
+        print(f"bt-audio-switch: set-default {name} failed: "
+              f"{r.stderr.strip()}", file=sys.stderr)
+        return False
+    if default_sink() != name:  # verify it stuck (audio-dev's rule)
+        print(f"bt-audio-switch: set-default did not stick ({name})",
+              file=sys.stderr)
+        return False
+    return True
+
+
+def load_fallback():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def save_fallback(name):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(name + "\n")
+    os.replace(tmp, STATE_FILE)
+
+
+def disconnect_event(dry):
+    """bluetoothctl says a device dropped: rescue streams + default NOW,
+    before pipewire tears the sink node down (players like Firefox pause on
+    device removal; a pre-teardown stream move is invisible to them)."""
+    with LOCK:
+        fallback = STATE["fallback"]
+    names = sink_names() or []
+    bt = [n for n in names if n.startswith(BT_PREFIX)]
+    if bt and fallback in names:
+        move_streams(bt, fallback, dry, "bt dropped")
+        if set_default(fallback, dry):
+            desc = sink_descriptions()
+            print(f"default -> {desc.get(fallback, fallback)} (disconnected)")
+            notify("output ▸ " + desc.get(fallback, fallback),
+                   "Bluetooth device disconnected")
+
+
+def watch_events(dry):
+    """Read bluetoothctl's live output for Connected: no (and any other
+    drop signal); restart the reader if it ever dies. bluetoothctl is a
+    REPL — under a systemd unit stdin is /dev/null and it exits on EOF
+    instantly, so hold a pipe open on its stdin to keep it listening."""
+    pat = re.compile(r"\[CHG\] Device ([0-9A-Fa-f:]{17}) Connected: no")
+    while True:
+        try:
+            p = subprocess.Popen(["bluetoothctl"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True,
+                                 env=dict(os.environ, **RUNTIME))
+            for line in p.stdout:
+                if pat.search(line):
+                    disconnect_event(dry)
+            p.wait()
+            p.stdin.close()
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"bt-audio-switch: event watcher: {e}", file=sys.stderr)
+        time.sleep(5)
+
+
+def tick(prev_bt_names, fallback, dry):
+    """One poll. Returns (new prev_bt_names, fallback)."""
+    names = sink_names()
+    if names is None:
+        return prev_bt_names, fallback
+    bt = [n for n in names if n.startswith(BT_PREFIX)]
+    default = default_sink()
+    if not default or default.startswith("@"):
+        # @DEFAULT_SINK@ etc.: pulse's placeholder while the server is
+        # mid-restart — recording it as a return target would poison
+        # last-wired, so skip the tick entirely.
+        return prev_bt_names, fallback
+    desc = sink_descriptions()
+    label = desc.get(default, default)
+    bt_is_default = default.startswith(BT_PREFIX)
+    first_run = prev_bt_names is None
+
+    if bt and (first_run or not prev_bt_names) and not bt_is_default:
+        # rising edge (or startup with BT already on): move to headphones,
+        # taking the live streams on the previous default along
+        if not bt_is_default:
+            fallback = default
+            save_fallback(fallback)
+        target = next((n for n in bt if n not in (prev_bt_names or ())), bt[0])
+        if set_default(target, dry):
+            move_streams([fallback] if fallback in names else [], target,
+                         dry, "bt connected")
+            tdesc = desc.get(target, target)
+            print(f"default -> {tdesc} (connected)")
+            notify("output ▸ " + tdesc, "Bluetooth device connected")
+    elif not bt and (not first_run and prev_bt_names):
+        # falling edge (event thread usually got here first): back to the
+        # last non-Bluetooth sink in use
+        if fallback and fallback in names and fallback != default:
+            move_streams([n for n in prev_bt_names], fallback, dry,
+                         "bt dropped")
+            if set_default(fallback, dry):
+                print(f"default -> {desc.get(fallback, fallback)} "
+                      "(disconnected)")
+                notify("output ▸ " + desc.get(fallback, fallback),
+                       "Bluetooth device disconnected")
+        elif not fallback:
+            fallback = default  # nothing known — adopt the current pick
+            save_fallback(fallback)
+    elif not bt_is_default and default != fallback:
+        # manual switch (or BT connected but user moved off it): new return
+        # target — this is what makes a mid-session DAC pick stick.
+        fallback = default
+        save_fallback(fallback)
+        print(f"last-wired -> {label}")
+
+    with LOCK:
+        STATE["fallback"] = fallback
+    return set(bt), fallback
+
+
+def main():
+    dry = "--dry" in sys.argv
+    once = "--once" in sys.argv
+    prev, fallback = None, load_fallback()
+    with LOCK:
+        STATE["fallback"], STATE["dry"] = fallback, dry
+    if not once:
+        threading.Thread(target=watch_events, args=(dry,), daemon=True).start()
+    while True:
+        prev, fallback = tick(prev, fallback, dry)
+        if once:
+            return 0
+        time.sleep(POLL_S)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

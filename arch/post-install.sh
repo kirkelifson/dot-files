@@ -916,7 +916,7 @@ for f in check-updates check-updates-notify check-updates.service check-updates.
   mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target sway-session-save.service sway-session-save.timer \
   waybar-alerts.service yk-pin-watch.service ssh-agent.service llama-router.service \
-  hermes-proxy.service acme-renew.service acme-renew.timer; do
+  hermes-proxy.service acme-renew.service acme-renew.timer bt-audio-switch.service; do
   dst="$USYS/$f"
   link_managed "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
 done
@@ -930,6 +930,11 @@ if pacman -Q pacman-contrib >/dev/null 2>&1; then
 else
   warn "pacman-contrib missing — install it, then: systemctl --user enable --now check-updates.timer mem-watch.timer waybar-alerts.service yk-pin-watch.service ssh-agent.service"
 fi
+# bt-audio-switch: default output follows Bluetooth headphones on/off and
+# returns to the last-wired sink. Needs only pipewire-pulse (socket-activated
+# on first use) — no pacman-contrib gate.
+enable_user_unit bt-audio-switch.service
+
 # Periodic sway window snapshot (session restore across reboots). Only
 # meaningful inside a sway session: the timer is bound to sway-session.target
 # and the save needs SWAYSOCK from the imported session environment.
