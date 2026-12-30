@@ -15,7 +15,6 @@ KIT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null \
   && pwd -P)"
 
 REPO_URL="https://github.com/kirkelifson/dot-files.git"
-GAMING_LIST_URL="https://raw.githubusercontent.com/kirkelifson/dot-files/master/packages/pacman-gaming.txt"
 # Sunshine (Moonlight stream host): upstream pulled its packages from the
 # official repos/AUR ecosystem, so the supported Arch path is their prebuilt
 # release asset. Pinned tag + SHA256 — bump BOTH together when upgrading
@@ -170,6 +169,7 @@ missing=()
 [[ -f arch/sway/foot.ini ]] || missing+=("arch/sway/foot.ini — foot terminal config")
 ls arch/sway/scripts/shot-* >/dev/null 2>&1 || missing+=("arch/sway/scripts/shot-* — screenshot scripts")
 [[ -f packages/pacman.txt ]] || missing+=("packages/pacman.txt — installed-system package list")
+[[ -f packages/pacman-gaming.txt ]] || missing+=("packages/pacman-gaming.txt — gaming package list")
 if (( ${#missing[@]} )); then
   echo "error: post-install preflight failed — ${#missing[@]} required file(s) missing from $PWD:" >&2
   printf '  - %s\n' "${missing[@]}" >&2
@@ -180,11 +180,7 @@ fi
 pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman.txt | grep -v '^$')
 
 step "Gaming packages"
-if [[ -f packages/pacman-gaming.txt ]]; then
-  pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman-gaming.txt | grep -v '^$')
-else
-  curl -fsSL "$GAMING_LIST_URL" | pacman -S --needed --noconfirm --ask 4 -
-fi
+pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman-gaming.txt | grep -v '^$')
 
 step "zram (zram-generator, zstd, 32 GB)"
 cat > /etc/systemd/zram-generator.conf <<'EOF'
