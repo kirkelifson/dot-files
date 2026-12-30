@@ -31,7 +31,7 @@ lsmod | grep -q '^amdgpu ' && ok "amdgpu kernel module loaded" || bad "amdgpu mo
 if have vulkaninfo; then
   vulkaninfo --summary 2>/dev/null | grep -qi 'radv' && ok "Vulkan ICD: RADV (AMD) present" \
     || bad "No RADV Vulkan ICD — check vulkan-radeon and lib32-vulkan-radeon"
-  vulkaninfo --summary 2>/dev/null | grep -qi 'nvidia' && warn "NVIDIA ICD also present — leftover from the 2080 Ti (post-install.sh removes it; now: pacman -Rns nvidia-utils lib32-nvidia-utils)" || true
+  vulkaninfo --summary 2>/dev/null | grep -qi 'nvidia' && warn "NVIDIA ICD also present — if no NVIDIA GPU is expected: pacman -Rns nvidia-utils lib32-nvidia-utils" || true
 else
   warn "vulkaninfo missing (vulkan-tools)"
 fi

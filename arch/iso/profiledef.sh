@@ -43,16 +43,7 @@ file_permissions=(
 
 # NOTE: archinstall JSON configs are bundled as plain airootfs files in
 # airootfs/root/archinstall-config/ (build-iso.sh syncs them from
-# ../archinstall/). mkarchiso never calls profiledef's old
-# _customize_airootfs hook, so that mechanism does nothing.
+# ../archinstall/). mkarchiso never called profiledef's old
+# _customize_airootfs/_customize_bootstrap hooks, so that mechanism
+# did nothing — the dead functions were removed 2026-12-30.
 
-_customize_airootfs() {
-  # Bundle the archinstall JSON configs where autostart.sh expects them.
-  mkdir -p "${work_dir}/${arch}/airootfs/root/archinstall-config"
-  cp "$(dirname "${BASH_SOURCE[0]}")/../archinstall/"*.json \
-     "${work_dir}/${arch}/airootfs/root/archinstall-config/"
-}
-
-_customize_bootstrap() {
-  :
-}

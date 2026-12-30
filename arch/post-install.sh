@@ -370,7 +370,8 @@ else
 fi
 # User keypair for outbound ssh / the agent: ed25519 (elliptic) plus the
 # post-quantum hybrid ML-DSA-44+Ed25519 (mainline OpenSSH has no pure PQ
-# signature key; this is the PQ option as of 10.1). Gated on absence so a
+# signature key; experimental in 10.4, enabled by default from 10.6, and
+# preferred in 10.7). Gated on absence so a
 # re-run never clobbers existing keys. No passphrase: nothing here prompts.
 install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 700 "/home/$TARGET_USER/.ssh"
 KEY_COMMENT="$TARGET_USER@$(hostname -s)"

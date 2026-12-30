@@ -387,7 +387,8 @@ Boot via F12 on the Gigabyte board.
   package list from them at build time (single source of truth). The list
   in `user_configuration.json` is only a fallback for manual archinstall.
 - Change username: also edit `archinstall/user_configuration.json` → `users`
-  AND `post-install.sh`'s `/home/kirk` paths.
+  AND `archinstall/user_credentials.json` (post-install.sh itself is
+  username-neutral — everything goes through `$TARGET_USER`).
 
 ### Caveats
 
