@@ -121,10 +121,10 @@ window#waybar {
     border-left: 1px solid rgba(100, 100, 100, 0.3);
 }
 
-/* bluetooth (bin/arch/waybar-bluetooth): muted with nothing connected, lit-up
-   device icons while connected */
+/* bluetooth (bin/arch/waybar-bluetooth): same visual language as wifi —
+   muted glyph+label when idle, lit-up device icons while connected */
 #custom-bluetooth.empty {
-    color: #666670;
+    color: #99999f;
 }
 
 #custom-bluetooth.connected {
@@ -132,7 +132,7 @@ window#waybar {
 }
 
 #custom-bluetooth.off {
-    color: #cc6655;
+    color: #888890;
 }
 
 /* wifi (bin/arch/waybar-wifi): radio-off is the resting state (muted label,
@@ -191,9 +191,15 @@ window#waybar {
     color: #cccc77;
 }
 
-/* now-playing (bin/arch/waybar-media): glyph + track title, no app name */
+/* now-playing (bin/arch/waybar-media): glyph + track title, no app name.
+   Playing cyan is the shared "audio active" color with somafm below; paused
+   shares somafm's amber, so the two audio modules read as one family */
 #custom-media {
     color: #6cc6cc;
+}
+
+#custom-media.paused {
+    color: #cc9966;
 }
 
 #pulseaudio.muted {
@@ -248,9 +254,10 @@ window#waybar {
 }
 
 /* SomaFM radio (bin/arch/somafm): ♪ glyph + state; playing shows station + player
-   volume. Bright playing color, dimmed idle states (distinct glyph per state) */
+   volume. Playing uses the media module's cyan (one audio family — the wallust
+   accent no longer overrides this); idle states dimmed (distinct glyph per state) */
 #custom-somafm.playing {
-    color: #50b4b4;
+    color: #6cc6cc;
     font-weight: bold;
 }
 

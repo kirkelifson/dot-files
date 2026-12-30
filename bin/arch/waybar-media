@@ -362,6 +362,10 @@ def snapshot():
 
 
 def render(players):
+    # bar-text cap: waybar's max-length/ellipsize turns an over-wide module
+    # into a bare "…" (meaningless dots), so the cap lives here instead —
+    # the full title always stays on the tooltip
+    TRACK_MAX = 46
     playing = next((p for p in players if p["status"] == "Playing"), None)
     paused = next((p for p in players if p["status"] == "Paused" and p["target"]
                    and p["name"] != "somafm"), None)
@@ -369,6 +373,7 @@ def render(players):
     if not player:
         return {"text": "", "class": "none", "tooltip": ""}, None
     track, target = player["track"], player["target"]
+    disp = track if len(track) <= TRACK_MAX else track[:TRACK_MAX - 1].rstrip() + "…"
     glyph = "\uf04b" if playing else "\uf04c"
     if target and target.startswith("rinse:"):
         hint = "click: reopen player · "
@@ -376,7 +381,7 @@ def render(players):
         hint = "click: play/pause · "
     else:
         hint = ""
-    return {"text": f"{glyph} {track}", "class": "playing" if playing else "paused",
+    return {"text": f"{glyph} {disp}", "class": "playing" if playing else "paused",
             "tooltip": f"{track}\n{hint}right-click: audio sources"}, target
 
 

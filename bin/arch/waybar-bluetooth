@@ -25,6 +25,13 @@ ICONS = (
 )
 FALLBACK_ICON = "✦"
 
+# idle-state glyphs (nf-md), same visual language as the wifi module:
+# glyph + lowercase label, muted when idle. Codepoints dumped from the font
+# cmap via fontTools — never guess MDI codepoints (nearby ranges are
+# unrelated icons; the first guess here rendered a camera icon).
+BT_GLYPH = "\U000F00AF"      # md-bluetooth — adapter on, nothing connected
+BT_OFF_GLYPH = "\U000F00B2"  # md-bluetooth_off — adapter powered down
+
 
 def run(*args, timeout=20):
     """bluetoothctl args -> (returncode, combined output). Never raises:
@@ -146,7 +153,7 @@ def device_rows(pending=None):
 
 def render():
     if not adapter_powered():
-        return {"text": "bt", "class": "off",
+        return {"text": f"{BT_OFF_GLYPH} bt", "class": "off",
                 "tooltip": "bluetooth adapter off"}
     icons, lines = [], []
     for r in device_rows():
@@ -161,7 +168,7 @@ def render():
     if lines:
         lines.append("")
         lines.append("click: connect / disconnect / scan / pair")
-    return {"text": "".join(icons) if icons else "bt",
+    return {"text": "".join(icons) if icons else f"{BT_GLYPH} bt",
             "class": "connected" if icons else "empty",
             "tooltip": "\n".join(lines) if lines
                        else "no paired devices yet — click, then scan"}

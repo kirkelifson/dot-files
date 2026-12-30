@@ -179,10 +179,6 @@ window#waybar #custom-hermes-follow.pending {{
 window#waybar #clock {{
     color: {accent};
 }}
-
-window#waybar #custom-somafm.playing {{
-    color: {accent};
-}}
 """)
     # waybar's default on-sigusr2 action is a CSS reload; no bar running = nothing to do
     subprocess.run(["pkill", "-USR2", "-x", "waybar"], check=False)

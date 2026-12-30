@@ -27,9 +27,9 @@
         "custom/media",
         "pulseaudio",
         "custom/bluetooth",
-        "custom/wifi",
         "custom/net-rate",
         "custom/net-health",
+        "custom/wifi",
         "custom/spark-cpu",
         "custom/spark-tcpu",
         "custom/spark-gpu",
@@ -216,11 +216,13 @@
 
     // Now-playing: prefer yt-menu's mpv over MPRIS and stream-title guesses.
     // Left-click controls the displayed player; right-click lists sources.
+    // No max-length here on purpose: bar-text width is capped by the script
+    // (full title on hover), and waybar's own ellipsize turns an over-wide
+    // module into a bare, meaningless "…" under bar-width pressure.
     "custom/media": {
         "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-media\"'",
         "return-type": "json",
         "format": "{text}",
-        "max-length": 70,
         "escape": true,
         "hide-empty-text": true,
         "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-media\" click'",
@@ -230,11 +232,11 @@
 
     // SomaFM radio (bin/arch/somafm): long-running renderer, NO interval.
     // click play/pause · scroll player volume · right-click channel picker
+    // No max-length — same reason as custom/media (script caps the text).
     "custom/somafm": {
         "exec": "sh -c 'exec \"$HOME/bin/arch/somafm\" watch'",
         "return-type": "json",
         "format": "{text}",
-        "max-length": 60,
         "on-click": "sh -c 'exec \"$HOME/bin/arch/somafm\" toggle'",
         "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-somafm-menu\" toggle'",
         "on-scroll-up": "sh -c 'exec \"$HOME/bin/arch/somafm\" vol +5'",

@@ -62,6 +62,7 @@ REFRESH_SECS = 60            # volatile stats (listeners/lastPlaying) refresh
 VOL_MAX = 100                # mpv is started with --volume-max=$VOL_MAX
 
 NOTE = "\N{MUSICAL NOTE}"    # ♪ U+266A (Noto Sans Symbols covers it)
+LABEL = "somafm"              # stopped-state text (reads clearer than ♪)
 HEART = "\N{HEAVY BLACK HEART}"
 PLAY_GLYPH = "\uf04b"    # Nerd Font play — same pair the media module
 PAUSE_GLYPH = "\uf04c"   # Nerd Font pause — uses (crisp, not fallback)
@@ -330,25 +331,30 @@ def sorted_channels(chans):
 
 
 def render(chans):
+    # station-name cap mirrors waybar-media's TRACK_MAX: the cap lives here
+    # (full name on the tooltip) so the module can never collapse into a
+    # bare waybar ellipsis under bar-width pressure
+    STATION_MAX = 40
     playing, paused, vol, song = player_state()
     cid, _ = read_current()
     favs = read_favs()
     ch = next((c for c in chans if c["id"] == cid), None)
     title = ch["title"] if ch else (cid or "")
     song = clean_song(song, title)
+    disp = title if len(title) <= STATION_MAX else title[:STATION_MAX - 1].rstrip() + "…"
     if playing and paused:
-        text, cls = f"{PAUSE_GLYPH} {title}", "paused"
+        text, cls = f"{PAUSE_GLYPH} {disp}", "paused"
     elif playing:
         # the artist - song lives on the now-playing module (waybar-media
         # reads the icy-title this script publishes); the ♪/▶/‖ module is
         # the radio's own control surface
-        text, cls = f"{PLAY_GLYPH} {title}", "playing"
+        text, cls = f"{PLAY_GLYPH} {disp}", "playing"
     else:
-        # always visible, even while stopped: this ♪ is the radio's control
-        # surface (station picker entry), not a now-playing duplicate — the
-        # media module filters SomaFM's own stream by pid, so the two never
-        # show the same content twice
-        text, cls = NOTE, "stopped"
+        # always visible, even while stopped: this module is the radio's
+        # control surface (station picker entry), not a now-playing duplicate
+        # — the media module filters SomaFM's own stream by pid, so the two
+        # never show the same content twice
+        text, cls = LABEL, "stopped"
     tip = []
     if ch:
         tip.append(f"{ch['title']} · {ch['listeners']:,} listening")
@@ -387,7 +393,7 @@ def cmd_watch():
             meta = out.pop("_meta")
             sig = (out["text"], out["class"], out["tooltip"])
         except Exception as e:  # never let the module go blank or the loop die
-            out = {"text": f"{NOTE} !", "class": "stopped",
+            out = {"text": f"{LABEL} !", "class": "stopped",
                    "tooltip": f"somafm error: {e.__class__.__name__}"}
             sig = (out["text"], out["class"], out["tooltip"])
         # publish the live icy artist - song for waybar-media: set only while

@@ -85,6 +85,7 @@ pnpm
 base-devel
 rust
 python-i3ipc
+python-fonttools
 autoconf
 automake
 openssl
