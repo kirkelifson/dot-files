@@ -1,0 +1,98 @@
+# Audit checklist — 2026-12-30
+
+Full read-only audit of install (macOS/root + arch kit), docs, and cruft.
+Tick items off as they land. Each item cites file:line so it can be verified
+in place. Commit per AGENTS.md rules (one concern per commit).
+
+## 1. Broken / urgent
+
+- [x] `gitleaks-action@v2 → v3` — Node 20 runners removed Sept 2026, secrets job is dead. (`.github/workflows/lint.yml:73`)
+- [x] FreeBSD CI VM `14.4 → 14.5`/`15.2` — 14.4 EOL 2026-12-31. (`.github/workflows/test-install.yml:178`) — DONE: pinned to `15.1` to match freeman; freeman upgrade script staged at `~/bin/freeman-upgrade.sh` on the host.
+- [x] `.gdbinit` sources `~/peda/peda.py` — path absent, in no package list; gdb errors on every start. Drop the line or add peda to a package list. — DONE: line deleted.
+
+## 2. Security
+
+- [ ] Pin Homebrew installer to a reviewed commit SHA instead of `HEAD` (no upstream checksum exists). (`install:52`)
+- [ ] Pin mise bootstrap: `curl -fsSL https://mise.run | MISE_VERSION=<ver> sh`. (`install:580`)
+- [ ] Pin actionlint download to a tagged release w/ checksums instead of `main`. (`.github/workflows/lint.yml:63`)
+- [ ] Hash-pin the ChatGPT/Codex installer like every other download (`fetch_pinned_asset` pattern) — currently curl|bash as **root**. (`arch/post-install.sh:569-585`)
+- [ ] Delete the `curl|pacman` fallback for pacman-gaming.txt (pulls from GitHub master as root); require the file in the preflight instead. (`arch/post-install.sh:186`)
+- [ ] Scope `brew trust`: whole-tap grant is forever + covers future formulas. Least-privilege: `brew trust --formula coursier/formulas/coursier`; keep whole-tap for terraform-linters. (`install:62-65`, fix the boilerplate comment)
+- [ ] Add sha256 check to the Gohu font tarball download (pinned v3.4.0 already). (`install_fonts`)
+- [ ] Decide on arch firewall: sshd listens on all interfaces, kit installs no firewall, comment says "filter at the firewall if LAN-only matters". Add an nftables/ufw step to post-install or drop the claim. (`arch/post-install.sh:332-360`)
+- [ ] `aur-build.sh` glob anchor: `pacman -U "$BUILD/$pkg/$pkg-"*.pkg.tar.zst` lacks the `[0-9]*` anchor post-install.sh:452 already added — `-debug` split packages get swept in. (`arch/aur-build.sh:55`)
+- [ ] Optional hardening: refuse any disk containing a bootable NTFS in autostart.sh (BitLocker-off Windows disks currently only guarded by the typed protect list). (`arch/autostart.sh:97`)
+- [ ] Accept-or-change: gui-env.sh LaunchAgent executes the repo-tracked script at every login (repo compromise = login code exec). (`.github/../macos/gui-env.sh`)
+- [ ] Verify `launchctl setenv PATH` still reaches Dock-launched apps on current macOS; if not, switch gui-env.sh to `sudo launchctl config user path`. (`.github/../macos/gui-env.sh`)
+- [ ] Personal-choice: `.gitconfig` `nuke` force-deletes remote branches unconfirmed; `change-commits` uses deprecated `git filter-branch` with fragile quoting → `git filter-repo`.
+- [ ] Paranoia-only: aur-build.sh verifies PGP keys exist but not that fingerprints match `validpgpkeys`. (`arch/aur-build.sh:30-41`)
+
+## 3. Stale versions / drift
+
+- [ ] nerd-fonts pin `v3.4.0 → v3.5.1` (add the checksum from §2 at the same time). (`install:416`)
+- [ ] Plexamp seed `4.75.0 → 5.0.2` (seed-only, self-updates). (`arch/post-install.sh`)
+- [ ] `actions/checkout`: align `arch-kit.yml` v4 → v5 (repo standard); consider v6/v7 (v6 moves the Actions token out of `.git/config`).
+- [ ] Fix OpenSSH comment: PQ hybrid was experimental 10.4, enabled 10.6, preferred in 10.7 — not "10.1". Key type used is correct. (`arch/post-install.sh:377`)
+- [ ] Remove stale "2080 Ti" reference. (`arch/verify-install.sh:34`)
+- [ ] Fix `user_credentials.json.example` username (`kirk` vs kit target `xtc`).
+- [ ] Drop `ollama` from `Brewfile:126` + `packages/freebsd.txt:53` (llama.cpp migration 2026-12-19; llama-pull only hits the registry).
+- [ ] Replace 2007/2009 `.vim/syntax/python.vim` + `javascript.vim` with modern copies or drop (they shadow runtime syntax).
+- [ ] `tfsec` archived upstream → trivy (Brewfile + parity comments in apt/pacman lists). (`Brewfile:102`)
+- [ ] Make `iso/airootfs/.../user_configuration.json` a gitignored build artifact — build-iso.sh writes into the tracked copy and it has already drifted (missing `disk_encryption`). (`arch/build-iso.sh:91-98`)
+- [ ] README §10 Editing: claims post-install has `/home/kirk` paths — none left (all `$TARGET_USER`). (`README.md` §10)
+- [ ] Delete dead mkarchiso hooks. (`arch/iso/profiledef.sh:49-57`)
+
+## 4. Docs wrong / stale
+
+- [ ] YUBIKEY.md claims `ykman` + `pam-u2f` are in the Brewfile — they aren't. (`YUBIKEY.md:109`)
+- [ ] README: node lts/latest trap obsolete (mise pins `node = "26"`). (`README.md:119`)
+- [ ] README: "mise activate" wording stale — config.fish is shims-first. (`README.md:144`)
+- [ ] README: tai's `TAI_PROJECTS_DIR`/`TAI_HARNESS` are env vars with defaults, not literals to edit. (`README.md:100`)
+- [ ] AGENTS.md: add `iso-smoke.yml` to the CI section. (`AGENTS.md:62-72`)
+- [ ] AGENTS.md: layout list is missing HERMES-*.md, arch/SUGGESTIONS.md, macos/gui-env.sh, lmstudio/, .pi/, bun-globals.txt, root TMUX/YUBIKEY/SUGGESTIONS docs. (`AGENTS.md:33-35`)
+- [ ] AGENTS.md: mise conf.d linking listed as an Omarchy exception but `link_mise_config` runs on every platform. (`AGENTS.md:82-84` vs `install:329-340`)
+- [ ] Reconcile hermes-backup exclude lists — script, HERMES-RESTORE.md, and USAGE.md all disagree. (`bin/arch/hermes-backup:16-22`, `arch/HERMES-RESTORE.md:14-15`, `arch/USAGE.md:39`)
+- [ ] arch/SUGGESTIONS #23: "post-install never mentions hermes" is false (hermes-proxy.service gated at post-install.sh:830-837) — drop the lead sentence. (`arch/SUGGESTIONS.md:129-131`)
+- [ ] arch/README kit-layout tree missing: HERMES-DISCORD.md, HERMES-RESTORE.md, aur-build.sh (documented nowhere), llama/, starlink-tui/, systemd/, sway/wallpapers/, test/. (`arch/README.md:290-318`)
+- [ ] KEYBOARD.md: `$mod+a` "unbound" in layout table but bound to screensaver in its own Apps table — reword. (`KEYBOARD.md:89` vs `:36`)
+- [ ] KEYBOARD.md hardcodes "prometheus" — violates host-neutral rule. (`KEYBOARD.md:231`)
+- [ ] USAGE.md fish table: add `ssh-load.fish`, `tmux-quit.fish`; desktop table: `sway-window`, `fish-wrapper`. (`arch/USAGE.md`)
+- [ ] README "What's Included": add `.config/nvim`, waybar, fastfetch, cava. (`README.md:26-48`)
+- [ ] Root `SUGGESTIONS.md` referenced by nothing (all #N refs → arch/SUGGESTIONS.md) — prune or merge.
+- [ ] Soften "rebuild ISO only when iso/archinstall change": packages/*.txt changes also alter the baked install-time list. (`AGENTS.md:91` vs arch/README §10)
+
+## 5. Unused / cruft
+
+- [ ] Dedupe claude-code: brew cask vs `@anthropic-ai/claude-code` (bun-globals) vs VS Code ext — pick one channel. (`Brewfile:128`, `bun-globals.txt`)
+- [ ] Dedupe codex: brew cask vs `@openai/codex` (bun-globals) — pick one channel. (`Brewfile:147`, `bun-globals.txt`)
+- [ ] `btop` listed twice in pacman.txt. (`packages/pacman.txt:17,256`)
+- [ ] Docker Desktop leftovers: `config.fish:1-3` boilerplate w/ hardcoded `/Users/kirk` (→ local.fish) and tracked `.config/fish/completions/docker.fish` (repo engine is podman).
+- [ ] `.config/fish/completions/mise.fish` is a tracked generated file — gitignore like grok/gork/bun completions.
+- [ ] Drop unused cava themes (`themes/solarized_dark`, `tricolor`) — own gradient defined, only shaders referenced.
+- [ ] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately.
+- [ ] `.ripgreprc` excludes `git/*`, probably meant `!.git/`.
+- [ ] Hardcoded usernames in tracked files: `update-sddm-background:19` (`xtc` fallback) and `arch/sway/config` default wallpaper `/home/xtc/...` — both violate the host-neutral rule.
+
+## 6. Test / CI coverage gaps
+
+- [ ] Add `macos/gui-env.sh` to lint.yml's shellcheck discovery loop.
+- [ ] Stubbed-brew unit test for the Darwin `install_system_packages` branch (trust loop + bundle-log handling) — never executes in CI.
+- [ ] Unit tests for: `ensure_git_pager`, `install_fonts`, `install_ghostty_terminfo`, `install_bun_globals`, `check_uncommitted_changes`, `link_agent_configs` (-ef guard).
+- [ ] macOS CI job: add the `fish -c 'true'` sanity check the Linux/FreeBSD jobs have.
+- [ ] packages.yml: add freebsd.txt resolve check (`pkg rquery` via vmactions) + bun-globals npm-name check.
+- [ ] verify-install.sh: add Sunshine checks (package, setcap, user unit, avahi) — headline feature, zero coverage.
+- [ ] verify-install.sh: add PipeWire/pipewire-pulse/wireplumber audio check.
+- [ ] verify-install.sh: add timers/services (btrfs-scrub@, paccache, reflector, smartd, oomd + drop-in) and user units (mem-watch, ssh-agent, sway-session-save), amdgpu runpm, udev I/O scheduler, hibernation cmdline, wallust, Firefox policy.
+
+## 7. Simplification (low stakes)
+
+- [ ] Collapse repeated pacman flags into a helper in `install` (3 sites) and post-install.sh (3 sites); consider dropping `--ask 4` (man page discourages it in scripts).
+- [ ] `link_managed()` helper for the symlink-with-backup idiom repeated ~8x in post-install.sh.
+- [ ] Deduplicate BitLocker-exclusion logic (3 implementations, 3 awk variants).
+- [ ] bun-globals probe: substring `grep -F` → word-boundary or `--json` check (`cf` false-positives today). (`install:676`)
+- [ ] Strip inline comments in apt/pacman package readers like the bun reader does.
+- [ ] `install_fonts`: mktemp failure aborts the whole install — degrade to warning like the download-failure path. (`install:434`)
+- [ ] `ensure_git_pager`: bare `brew install` on Darwin dies under set -e on Intel/no-brew — print the fallback message like apt/pacman branches. (`install:124`)
+- [ ] Commit to Apple Silicon-only or centralize brew-prefix detection (install:53 vs :516-518, gui-env.sh).
+- [ ] Conscious yes/no on `.gitconfig` `fetch.all = true` (heavy on multi-remote repos with pruneTags/followTags).
+- [ ] FreeBSD CI note: consider a packages.yml equivalent for freebsd.txt (see §6).
