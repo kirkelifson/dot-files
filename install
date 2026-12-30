@@ -243,13 +243,11 @@ link_dotfiles() {
     ln -sfn "$dotfile" "$target"
   done
 
-  # .vim: copy repo contents (syntax files) and ensure runtime dirs exist
-  if [ -d "$dir/.vim" ]; then
-    printf '\t[>] Setting up ~/.vim\n'
-    mkdir -p ~/.vim
-    cp -R "$dir/.vim/syntax" ~/.vim/ 2>/dev/null || true
-    mkdir -p ~/.vim/tmp ~/.vim/undo
-  fi
+  # .vim: ensure runtime dirs exist (the repo no longer ships syntax files —
+  # 2007/2009 era copies shadowed newer runtime syntax; vim/nvim bundles
+  # current versions)
+  printf '\t[>] Setting up ~/.vim\n'
+  mkdir -p ~/.vim/tmp ~/.vim/undo
 
   # ~/bin: same guard as the top-level dotfiles — back up a pre-existing REAL
   # directory (local scripts are untracked data) rather than hitting ln -sfn's
