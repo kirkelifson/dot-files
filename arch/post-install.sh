@@ -1037,10 +1037,11 @@ else
   warn "llama-cpp missing — install llama-cpp + ggml-hip, then: systemctl --user enable --now llama-router.service"
 fi
 
-step "Stock quotes (Mod+Shift+y) — optional finnhub key"
+step "Stock quotes (Mod+Shift+y) — finnhub key required"
 # The key is a personal free-tier token; there is nothing to provision
-# automatically — bin/stock-quote degrades to Yahoo (rate-limited) without it.
-echo "  Optional: sign up free at https://finnhub.io, then as your user:"
+# automatically — bin/stock-quote is finnhub-only (no browser fallback)
+# and fails with a setup hint without it.
+echo "  Required: sign up free at https://finnhub.io, then as your user:"
 echo "  mkdir -p ~/.config/stock-quote; echo YOUR_KEY > ~/.config/stock-quote/finnhub-key"
 
 step "Done. Next: reboot, then run ~/dot-files/arch/verify-install.sh (as your user, no sudo needed for most checks.)"
