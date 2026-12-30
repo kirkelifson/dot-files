@@ -11,15 +11,19 @@ on:
   push:
     branches: [master]
     paths:
-      # Only metadata lookups against apt/Homebrew — a change outside these
-      # files can't alter the result, so don't burn runner minutes on it.
+      # Only metadata lookups against apt/Homebrew/npm — a change outside
+      # these files can't alter the result, so don't burn runner minutes on it.
       - "Brewfile"
       - "packages/apt.txt"
+      - "packages/freebsd.txt"
+      - "bun-globals.txt"
       - ".github/workflows/packages.yml"
   pull_request:
     paths:
       - "Brewfile"
       - "packages/apt.txt"
+      - "packages/freebsd.txt"
+      - "bun-globals.txt"
       - ".github/workflows/packages.yml"
   schedule:
     - cron: "0 6 * * 1" # weekly — catches upstream removals even with no commits
@@ -93,4 +97,53 @@ jobs:
               missing=1
             fi
           done < <(awk -F'"' '/^cask /{print $2}' Brewfile)
+          exit "$missing"
+
+  freebsd:
+    # freebsd.txt was the one package list with no automated resolve check —
+    # names rot silently. Same metadata-only discipline: `pkg rquery`, no
+    # installs. Pinned to the release CI's test-install job uses (freeman's).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          usesh: true
+          prepare: pkg install -y bash
+          run: |
+            missing=0
+            while IFS= read -r pkg; do
+              case "$pkg" in
+                ""|"#"*) continue ;;
+              esac
+              if ! pkg rquery '%n' "$pkg" > /dev/null 2>&1; then
+                echo "::error::FreeBSD package not found: $pkg"
+                missing=1
+              fi
+            done < packages/freebsd.txt
+            exit "$missing"
+
+  bun-globals:
+    # Every line of bun-globals.txt must still resolve on npm — a renamed or
+    # unpublished package would silently skip its install on fresh machines
+    # (the installer warns per package, but nothing failed loudly until now).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check every bun-globals.txt name resolves on npm
+        run: |
+          missing=0
+          while IFS= read -r raw; do
+            pkg="${raw%%#*}"
+            pkg="$(echo "$pkg" | tr -d '[:space:]')"
+            [ -n "$pkg" ] || continue
+            if ! npm view "$pkg" version > /dev/null 2>&1; then
+              echo "::error::npm package not found: $pkg"
+              missing=1
+            fi
+          done < bun-globals.txt
           exit "$missing"

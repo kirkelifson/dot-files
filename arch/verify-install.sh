@@ -227,6 +227,69 @@ CONFDIR="$HOME/.local/share/Steam"
 have gamemoderun && ok "gamemoderun available" || bad "gamemoderun missing"
 have mangohud && ok "mangohud available" || bad "mangohud missing"
 
+hdr "Sunshine (game streaming host)"
+pacman -Q sunshine >/dev/null 2>&1 && ok "sunshine installed" || bad "sunshine MISSING (headline kit feature)"
+if [[ -x /usr/bin/sunshine ]] && getcap /usr/bin/sunshine 2>/dev/null | grep -q cap_sys_admin; then
+  ok "setcap caps on /usr/bin/sunshine (rootless capture works)"
+else
+  bad "sunshine lacks cap_sys_admin — re-run post-install.sh's setcap step (or sudo setcap cap_sys_admin,cap_sys_nice+ep /usr/bin/sunshine)"
+fi
+if systemctl --user list-unit-files 2>/dev/null | grep -qi '^sunshine'; then
+  systemctl --user is-active --quiet sunshine.service 2>/dev/null \
+    && ok "sunshine user unit active" \
+    || warn "sunshine unit installed but not active now (fine if not streaming)"
+else
+  bad "no sunshine user unit — post-install.sh's streaming step didn't complete"
+fi
+systemctl is-active --quiet avahi-daemon && ok "avahi-daemon running (Moonlight mDNS discovery)" \
+  || warn "avahi-daemon off — Moonlight discovery disabled (direct IP still works)"
+
+hdr "Audio (PipeWire stack)"
+for p in pipewire pipewire-pulse wireplumber; do
+  pacman -Q "$p" >/dev/null 2>&1 && ok "$p installed" || bad "$p MISSING (this was the manual fix once — keep it checked)"
+done
+systemctl --user is-active --quiet pipewire && ok "pipewire.service active" || bad "pipewire.service not active"
+systemctl --user is-active --quiet pipewire-pulse && ok "pipewire-pulse.service active (audio for apps)" \
+  || warn "pipewire-pulse not active — no PulseAudio compat"
+systemctl --user is-active --quiet wireplumber && ok "wireplumber active (session policy)" || warn "wireplumber not active"
+
+hdr "Timers / maintenance"
+for t in btrfs-scrub@-.timer paccache.timer reflector.timer; do
+  systemctl is-enabled --quiet "$t" 2>/dev/null && ok "$t enabled" || warn "$t not enabled (post-install.sh sets it)"
+done
+systemctl is-active --quiet smartd && ok "smartd running (self-tests)" || warn "smartd not running"
+systemctl is-active --quiet systemd-oomd && ok "systemd-oomd active (runaway-memory killer)" \
+  || warn "systemd-oomd off — the user@.service.d/10-oomd.conf drop-in does nothing without it"
+[[ -f /etc/systemd/system/user@.service.d/10-oomd.conf ]] && ok "oomd ManagedOOM drop-in present" \
+  || warn "oomd drop-in missing — oomd won't act on the user slice"
+
+hdr "User units (arch/systemd/user)"
+for u in check-updates.timer mem-watch.timer ssh-agent.service sway-session-save.timer; do
+  systemctl --user is-enabled --quiet "$u" 2>/dev/null && ok "$u enabled" || warn "$u not enabled (systemctl --user enable --now $u)"
+done
+
+hdr "Kernel / hardware tuning"
+grep -qs '^options amdgpu runpm=0$' /etc/modprobe.d/amdgpu-runpm.conf \
+  && ok "amdgpu runpm=0 (VRR stability across DPMS)" \
+  || warn "amdgpu-runpm.conf missing — VRR re-enable can race resume"
+[[ -e /etc/udev/rules.d/60-io-scheduler.rules ]] && ok "I/O scheduler udev rule present" \
+  || warn "60-io-scheduler.rules missing — NVMe scheduler is kernel default"
+grep -qs 'resume=' /proc/cmdline && ok "hibernation resume= on kernel cmdline" \
+  || warn "no resume= on cmdline — hibernate not wired (bin/arch/hibernate-setup)"
+[[ -f /etc/firefox/policies/policies.json ]] && ok "Firefox policies installed" \
+  || warn "Firefox policies missing (post-install.sh writes them)"
+
+hdr "Firewall (nftables, LAN-only inbound)"
+systemctl is-enabled --quiet nftables 2>/dev/null && ok "nftables.service enabled" \
+  || warn "nftables not enabled — sshd/Sunshine listen on all interfaces unfiltered"
+if have nft && nft list ruleset 2>/dev/null | grep -q 'set private_v4'; then
+  ok "dot-files ruleset loaded (LAN-only inbound)"
+elif have nft; then
+  warn "loaded ruleset isn't the dot-files one (no private_v4 set) — host-local edits? (delete /etc/nftables.conf to regenerate)"
+else
+  warn "nft binary missing"
+fi
+
 printf '\n\033[1mResult:\033[0m %d pass, %d fail, %d warn\n' "$PASS" "$FAIL" "$WARN"
 [[ $FAIL -eq 0 ]] && echo "All hard checks passed — fix the warns at your leisure." || echo "Fix the ✗ items above (arch/README.md has the sections)."
 exit $FAIL

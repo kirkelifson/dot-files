@@ -169,6 +169,9 @@ jobs:
       - name: gitconfig sanity check
         run: git config -f "$HOME/.gitconfig" -l > /dev/null
 
+      - name: fish runtime sanity check
+        run: fish -c 'true'
+
   freebsd:
     runs-on: ubuntu-latest
     steps:
