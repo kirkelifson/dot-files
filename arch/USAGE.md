@@ -226,8 +226,8 @@ Moonlight included):
 | Command | What it does |
 |---|---|
 | `sunshine-prep connect` | Wakes the DPMS-off display; snapshots the listening state (default sink + per-sink mutes) for the session; guards the default sink — Sunshine swaps it onto its virtual sink at every client connect, the guard flips it straight back (desk audio never leaves; mute the stream at the client) |
-| `sunshine-prep disconnect` | Restores that snapshot (default sink + mutes — audio comes home to the host), pauses all MPRIS players when *disconnect silence* is on, then locks the session |
-| `sunshine-prep quiet on\|off\|toggle\|status` | The disconnect-silence option — sticky across reboots (marker in `~/.local/state/`). See the script header for the what-no-MPRIS caveat |
+| `sunshine-prep disconnect` | Restores that snapshot (default sink + mutes — audio comes home to the host), pauses all MPRIS players when *disconnect silence* is on, then locks the session — EXCEPT when the desktop is extended to the TV (a `HEADLESS-*` output or a capture override exists): ending a couch session must not lock the desk |
+| `sunshine-prep quiet on\|off\|toggle\|status` | The disconnect-silence option — sticky across reboots (marker in `~/.local/state/`); skipped while extended to the TV. Moonlight's connect emits a spurious disconnect during negotiation, so with the option ON a TV connect would otherwise pause desk playback. See the script header for the what-no-MPRIS caveat |
 
 The host keeps playing locally during a stream (Sunshine only taps the
 sink monitor) — the disconnect restore is what puts things back.
@@ -250,8 +250,11 @@ Moonlight is the only path. Override the TV's mDNS friendly name with
 | `tv status` | Sunshine state, capture target, headless outputs, TV mDNS presence |
 | `tv wake` | Wake-on-LAN the TV (TCL standby is shallow; ~15-20 s) |
 | `tv mirror` | Restore default capture (the real monitor) and wake the TV — Moonlight shows the whole desktop |
-| `tv extend [WxH@R] [ws...]` | Add/reuse a headless sway output (default `3840x2160@60Hz`) beside the monitor, aim Sunshine's capture at it, and bind the named workspaces to it — the TV shows ONLY that output, a second screen with its own workspace series |
+| `tv extend [WxH@R] [ws...]` | Add/reuse a headless sway output (default `3840x2160@60Hz`) beside the monitor, aim Sunshine's capture at it, bind the named workspaces to it (the TV shows ONLY that output — a second screen with its own workspace series), and open `btm` fullscreen on it (workspace `tv:stats`) — a live resource wall the moment the stream connects |
 | `tv off` | Unplug headless outputs and restore default capture |
+| `tv stats` | Focus the TV's btm dashboard (`tv:stats`), launching it on the TV output when extended but missing — the `$mod+0` binding |
+| `tv ws <name>` | Context-sensitive TV workspace: from the desktop, move the focused window there (created + bound to the TV output on first use, so it always appears on the TV); from the TV, switch to it — the `$mod+Ctrl+1..9` bindings |
+| `tv yt <name\|url\|id>...` | Wake the TV if the cast endpoint is asleep, open YouTube on it, play the first stream and queue the rest. Names resolve from `bin/tv-streams` (the NSF 24/7 cams: spacecoast, starbase, mcgregor); URLs and raw video ids work too. Casting is pychromecast over the Cast protocol (pacman `python-pychromecast`, or a self-bootstrapped venv in `~/.cache/tv/castenv`) — nothing to pair, works while Moonlight is idle |
 
 Extend writes an `output_name = ...` line into the host-local
 `~/.config/sunshine/sunshine.conf` and restarts the unit (sunshine 2026.914

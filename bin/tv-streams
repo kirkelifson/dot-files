@@ -1,0 +1,7 @@
+# name -> YouTube video id, one per line: <name> <id>
+# `tv yt <name>` casts it to the TV (first name plays, the rest queue).
+# These are NSF's 24/7 livestreams; their nsf.live/* shortlinks point here.
+# If a stream ever moves, grab the new id from the watch URL.
+spacecoast Jm8wRjD3xVA
+starbase   mhJRzQsLZGg
+mcgregor   cOmmvhDQ2HM

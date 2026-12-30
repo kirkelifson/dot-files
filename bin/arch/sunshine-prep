@@ -17,7 +17,9 @@
 #
 # silence-on-disconnect: a standing option (host-side choice, applies to every
 # client, not per-client) that pauses every MPRIS player when the client
-# leaves. Desk-side, a paused player is one click to resume — but streaming
+# leaves. Skipped while the desktop is extended to the TV (see disconnect
+# branch) — desk audio is wanted there, and Moonlight's negotiation can emit
+# a spurious disconnect on connect. Desk-side, a paused player is one click to resume — but streaming
 # from the MacBook while out of state means a playing track would otherwise
 # blare from the home speakers into an empty room. The marker in
 # ~/.local/state survives reboots, so the choice is sticky. MPRIS covers
@@ -85,17 +87,58 @@ connect)
     # Needs SWAYSOCK in the service env (imported by the sway autostart line).
     swaymsg output DP-1 dpms on >/dev/null 2>&1 || true
     snapshot_audio
+    # Guard: Sunshine's pipewire path flips the default sink to its virtual
+    # sink ~0.5 s after every client connect, silencing the desk (the
+    # audio_sink capture pin records the real sink's monitor regardless, so
+    # the swap buys nothing). Watch for the swap and set the default straight
+    # back; TV audio still mirrors the real sink — mute it at the TV.
+    # The swap can land LATE (audio renegotiation, a client app launch) and
+    # MORE THAN ONCE per session, so a fixed window loses races: enforce for
+    # as long as the virtual sink exists, then exit. Upstream
+    # keep_default_sink does the same once this build has it.
+    (
+        default=$(head -n 1 "$audio_state" 2>/dev/null)
+        [ -n "$default" ] || exit 0
+        while pactl list short sinks 2>/dev/null | grep -q sink-sunshine; do
+            cur=$(pactl get-default-sink 2>/dev/null)
+            case "$cur" in
+                sink-sunshine-*)
+                    pactl set-default-sink "$default" >/dev/null 2>&1
+                    ;;
+            esac
+            sleep 0.5
+        done
+    ) </dev/null >/dev/null 2>&1 &
     ;;
 disconnect)
     restore_audio
     # Pause whatever is playing so nothing blares from a locked, unattended
-    # machine (see header: silence-on-disconnect option).
-    if quiet_enabled; then
+    # machine (see header: silence-on-disconnect option) — but not when the
+    # desktop is extended to the TV (same detection as the lock skip): a
+    # couch session ending shouldn't pause the desk, and Moonlight's connect
+    # can emit a spurious disconnect during negotiation that would kill
+    # playback the moment you sit down to watch.
+    if quiet_enabled \
+        && ! swaymsg -t get_outputs -r 2>/dev/null | grep -q HEADLESS- \
+        && ! grep -q '^output_name' "$HOME/.config/sunshine/sunshine.conf" 2>/dev/null
+    then
         silence_audio
     fi
-    # Lock on disconnect — the Mod+Shift+L path: start-force shows the
-    # swaylock sign-in view immediately (guards swaylock internally).
-    "$HOME/.config/sway/scripts/screensaver" start-force >/dev/null 2>&1
+    # Lock on disconnect — EXCEPT when the desktop is deliberately extended
+    # to the TV (bin/tv extend): that session ends from the couch, and the
+    # user walking back to the desk should not find a locked machine.
+    # Detection mirrors bin/tv's own state: a live HEADLESS-* output, or a
+    # Sunshine capture override pointing at one. Mirror-mode streams
+    # (MacBook etc.) keep the lock — no headless output exists then.
+    if swaymsg -t get_outputs -r 2>/dev/null | grep -q HEADLESS-; then
+        :
+    elif grep -q '^output_name' "$HOME/.config/sunshine/sunshine.conf" 2>/dev/null; then
+        :
+    else
+        # the Mod+Shift+L path: start-force shows the swaylock sign-in view
+        # immediately (guards swaylock internally).
+        "$HOME/.config/sway/scripts/screensaver" start-force >/dev/null 2>&1
+    fi
     ;;
 esac
 exit 0

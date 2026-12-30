@@ -106,6 +106,7 @@ postgresql
 
 # Networking & Security
 networkmanager
+python-pychromecast      # TV casting (tv yt — YouTube launch/queue via the cast protocol)
 cifs-utils
 smbclient
 nmap
@@ -250,6 +251,7 @@ ethtool
 
 # system monitor
 btop
+bottom
 
 # system info display (successor to the unmaintained neofetch)
 fastfetch

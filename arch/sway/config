@@ -178,6 +178,32 @@ bindsym $mod+Shift+7 move container to workspace number $ws7
 bindsym $mod+Shift+8 move container to workspace number $ws8
 bindsym $mod+Shift+9 move container to workspace number $ws9
 
+######## TV — second screen (bin/tv: Moonlight over Sunshine) ########
+# The TV is a headless sway output extended to the right; its workspaces are
+# named (tv:*) so they never collide with the desktop's numbered ones.
+#   $mod+0              the TV's btm resource dashboard (tv:stats): focus it,
+#                       launching it on the TV output when the TV is extended
+#                       but btm is not yet up (toast when not extended)
+#   $mod+Ctrl+1..9      context-sensitive: from the desktop, move the focused
+#                       window to TV workspace tv:N (created and bound to the
+#                       TV output on first use); from the TV, switch to tv:N
+#   $mod+Ctrl+o         extend to the TV (idempotent — reuses the headless
+#                       output); whole-desktop mode instead: tv mirror
+#   $mod+Ctrl+Shift+o   tear the TV output down (windows migrate back to the
+#                       desktop; Sunshine capture returns to its default)
+bindsym $mod+0 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv stats
+bindsym $mod+Ctrl+1 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:1
+bindsym $mod+Ctrl+2 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:2
+bindsym $mod+Ctrl+3 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:3
+bindsym $mod+Ctrl+4 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:4
+bindsym $mod+Ctrl+5 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:5
+bindsym $mod+Ctrl+6 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:6
+bindsym $mod+Ctrl+7 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:7
+bindsym $mod+Ctrl+8 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:8
+bindsym $mod+Ctrl+9 exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv ws tv:9
+bindsym $mod+Ctrl+o exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv extend
+bindsym $mod+Ctrl+Shift+o exec env PATH="$HOME/bin/arch:$PATH" ~/bin/tv off
+
 ######## Focus / movement ########
 bindsym $mod+j focus down
 bindsym $mod+k focus up

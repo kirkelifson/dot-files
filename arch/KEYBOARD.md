@@ -48,9 +48,18 @@ Mod key throughout: `$mod = Mod4` (Super / Windows key).
 |---|---|
 | `$mod+1..9` | switch to workspace N |
 | `$mod+Shift+1..9` | move focused window to workspace N |
+| `$mod+0` | TV stats dashboard (`tv:stats`, fullscreen btm): focuses it, launching it on the TV output when the TV is extended but btm is not yet up; toast when the TV isn't extended (`bin/tv stats`) |
+| `$mod+Ctrl+1..9` | context-sensitive TV workspace (`bin/tv ws tv:N`): from the desktop, move the focused window to `tv:N` on the TV output (created and bound there on first use); from the TV (Moonlight keyboard), switch to `tv:N` |
 
 Workspace 9 hosts Steam Big Picture (games); `$mod+1..8` always shows the
 desktop back.
+
+### TV — second screen (`bin/tv`, Moonlight over Sunshine)
+
+| Keys | Action |
+|---|---|
+| `$mod+Ctrl+o` | extend the desktop to the TV as a second output with its own `tv:*` workspaces and the btm dashboard (idempotent — reuses the headless output); whole-desktop mirroring instead: `tv mirror` from a terminal |
+| `$mod+Ctrl+Shift+o` | tear the TV output down; its windows migrate back to the desktop and Sunshine's capture returns to the default pick |
 
 ### Focus & movement (vim muscle memory)
 

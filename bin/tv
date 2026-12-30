@@ -1,0 +1,417 @@
+#!/bin/sh
+# tv — mirror or extend the sway desktop onto the LAN Google TV (Den TV).
+#
+# Path: Sunshine (already running as app-dev.lizardbyte.app.Sunshine) streams
+# via wlr-screencopy + vaapi; the TV side runs the Moonlight Android TV app
+# (install from Play Store once, pair via the PIN at Sunshine's web UI).
+# The Cast protocol has NO Linux desktop-mirroring sender and Google TV does
+# not speak Miracast — Moonlight is the only good path.
+#
+# Modes:
+#   tv mirror          whole desktop: Sunshine's default capture (the real
+#                      monitor) — Moonlight on the TV shows what you see.
+#   tv extend [WxH@R]  add a headless sway output (default 3840x2160@60), aim
+#                      Sunshine's capture at it, and optionally pre-create
+#                      workspaces there: `tv extend 3840x2160@60 tv:1 tv:2`.
+#                      The TV then shows ONLY that output — a second monitor
+#                      with its own workspaces — and a btm resource monitor
+#                      opens fullscreen on it (workspace tv:stats) right
+#                      away. Moonlight's pointer/keyboard inject into the
+#                      sway seat like a real second screen's input; your
+#                      physical keyboard follows sway focus.
+#   tv off             tear the extend output down and restore default capture.
+#   tv stats           focus the TV's btm dashboard (launch it when missing).
+#   tv ws <name>       context-sensitive TV workspace: from the desktop, move
+#                      the focused window to it (created + bound to the TV
+#                      output on first use); from the TV, switch to it.
+#   tv yt <name|url|id>...
+#                      wake the TV if needed, open YouTube on it, play the
+#                      first stream and queue the rest (names in tv-streams).
+#   tv wake            WoL the TV (TCL standby is shallow; takes ~15-20s).
+#   tv status          TV presence, sunshine state, current capture target.
+#
+# Capture targeting is done by editing ~/.config/sunshine/sunshine.conf
+# (host-local, untracked) and restarting the unit; sunshine 2026.914 has no
+# SUNSHINE_* env override for config keys (tested — env does not apply).
+# Restarting sunshine drops any active Moonlight session; run these commands
+# between sessions.
+
+set -u
+
+TV_NAME="${TV_NAME:-Den TV}"
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+SUNSHINE_CONF="$HOME/.config/sunshine/sunshine.conf"
+SUNSHINE_UNIT="app-dev.lizardbyte.app.Sunshine.service"
+EXTEND_RES_DEFAULT="3840x2160@60Hz"
+SWAYSOCK="${SWAYSOCK:-$(ls "$runtime"/sway-ipc.* 2>/dev/null | head -n 1)}"
+export SWAYSOCK
+
+die() { echo "tv: $*" >&2; command -v notify-send >/dev/null 2>&1 \
+    && notify-send -a tv "tv" "$*" >/dev/null 2>&1; exit 1; }
+need_sway() { [ -n "${SWAYSOCK:-}" ] || die "sway socket not found (SWAYSOCK unset and none under $runtime)"; }
+
+sway() {
+    need_sway
+    # one string: keeps flags like --custom out of swaymsg's own parser
+    swaymsg "$*"
+}
+
+# --- TV discovery + wake ----------------------------------------------------
+
+tv_ip() {
+    # IPv4 + friendly name from avahi; the receiver answers from standby.
+    avahi-browse -rt _googlecast._tcp 2>/dev/null | awk -v fn="$TV_NAME" '
+        /^= / { inrec = ($0 ~ / IPv4 / && $0 ~ /_googlecast\._tcp/); ip = ""; next }
+        inrec && /^ +address = \[/ { gsub(/[\[\]]/, "", $3); ip = $3 }
+        inrec && /^ +txt = / && index($0, "fn=" fn) { print ip; exit }
+    '
+}
+
+tv_wake() {
+    ip=$(tv_ip)
+    [ -n "$ip" ] || die "no Google TV named \"$TV_NAME\" found via mDNS (on and networked?)"
+    ping -c1 -W1 "$ip" >/dev/null 2>&1 || true
+    mac=$(ip neigh show "$ip" | awk '{for(i=1;i<=NF;i++) if($i=="lladdr") print $(i+1)}' | head -n 1)
+    [ -n "$mac" ] || die "no MAC for $ip in the ARP table (ping it once by hand?)"
+    python3 - "$mac" <<'EOF'
+import socket, sys
+mac = bytes.fromhex(sys.argv[1].replace(":", "").replace("-", ""))
+assert len(mac) == 6, "bad MAC"
+pkt = b"\xff" * 6 + mac * 16
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+s.sendto(pkt, ("255.255.255.255", 9))
+s.close()
+EOF
+    echo "wake packet sent to $TV_NAME ($mac); the panel needs ~15-20s"
+}
+
+# --- outputs ----------------------------------------------------------------
+
+outputs_json() { swaymsg -t get_outputs -r; }
+
+headless_outputs() {
+    outputs_json | python3 -c 'import json,sys; [print(o["name"]) for o in json.load(sys.stdin) if o["name"].startswith("HEADLESS-")]'
+}
+
+main_output() {
+    outputs_json | python3 -c '
+import json, sys
+for o in json.load(sys.stdin):
+    if not o["name"].startswith("HEADLESS-"):
+        print(o["name"]); break
+'
+}
+
+main_output_right_edge() {
+    outputs_json | python3 -c '
+import json, sys
+for o in json.load(sys.stdin):
+    if not o["name"].startswith("HEADLESS-"):
+        print(o["rect"]["x"] + o["rect"]["width"]); break
+'
+}
+
+focus_output() { # output of the focused workspace ("" if sway is gone)
+    swaymsg -t get_workspaces -r 2>/dev/null | python3 -c '
+import json, sys
+print(next((w["output"] for w in json.load(sys.stdin) if w.get("focused")), ""))'
+}
+
+# --- sunshine capture targeting ----------------------------------------------
+
+conf_set_capture() { # $1 = output name, or "" for sunshine's default pick
+    [ -f "$SUNSHINE_CONF" ] || die "$SUNSHINE_CONF missing"
+    tmp="$SUNSHINE_CONF.new"
+    grep -v '^output_name' "$SUNSHINE_CONF" > "$tmp"
+    [ -n "$1" ] && printf 'output_name = %s\n' "$1" >> "$tmp"
+    if ! cmp -s "$tmp" "$SUNSHINE_CONF"; then
+        mv "$tmp" "$SUNSHINE_CONF"
+        if ! systemctl --user restart "$SUNSHINE_UNIT"; then
+            # StartLimitBurst can trip on rapid mode switches
+            systemctl --user reset-failed "$SUNSHINE_UNIT" 2>/dev/null
+            systemctl --user start "$SUNSHINE_UNIT" \
+                || die "sunshine would not start — journalctl --user -u $SUNSHINE_UNIT"
+        fi
+        if [ -n "$1" ]; then
+            echo "sunshine capture -> $1 (unit restarted)"
+        else
+            echo "sunshine capture -> default (unit restarted)"
+        fi
+    else
+        rm -f "$tmp"
+        echo "sunshine capture already ${1:-default}"
+    fi
+}
+
+# --- commands ----------------------------------------------------------------
+
+launch_btm() { # $1 = tv output name — resource monitor fullscreen on the TV
+    if swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
+        echo "btm already running on the TV output"
+        return 0
+    fi
+    cur=$(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; print(next((w["name"] for w in json.load(sys.stdin) if w["focused"]), ""))')
+    # bind a stats workspace to THIS output every extend (the assignment
+    # persists, so a stale name from an earlier extend can't misplace it)
+    sway workspace tv:stats output "$1" >/dev/null
+    swaymsg exec "foot --app-id=tv-btm -f 'JetBrainsMono Nerd Font Mono:size=20' btm" >/dev/null
+    i=0
+    while [ $i -lt 40 ]; do
+        swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"' && break
+        i=$((i + 1)); sleep 0.25
+    done
+    sway '[app_id=tv-btm] move to workspace tv:stats' >/dev/null 2>&1
+    sway '[app_id=tv-btm] fullscreen enable' >/dev/null 2>&1
+    # a numbered auto-workspace can still linger here (created after the
+    # extend-time sweep) and sit VISIBLE while tv:stats stays hidden — sweep
+    # it, then make tv:stats the output's active workspace
+    for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$1"); do
+        case $wsn in (*[!0-9]*) continue ;; esac
+        sway workspace "$wsn" >/dev/null
+        sway "move workspace to output $(main_output)" >/dev/null
+    done
+    sway workspace tv:stats >/dev/null   # focus flickers to the TV for ~50ms
+    [ -n "$cur" ] && sway workspace "$cur" >/dev/null 2>&1
+    echo "btm fullscreen on $1 (workspace tv:stats)"
+}
+
+cmd_status() {
+    echo "sunshine: $(systemctl --user is-active "$SUNSHINE_UNIT" 2>/dev/null || echo unknown)"
+    if grep -q '^output_name' "$SUNSHINE_CONF" 2>/dev/null; then
+        grep '^output_name' "$SUNSHINE_CONF" | sed 's/^/capture override: /'
+    else
+        echo "capture override: none (default pick)"
+    fi
+    hl=$(headless_outputs | tr '\n' ' ')
+    echo "headless outputs: ${hl:-none}"
+    if [ -n "${SWAYSOCK:-}" ] && swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
+        echo "btm: fullscreen on the TV output"
+    else
+        echo "btm: not running"
+    fi
+    ip=$(tv_ip)
+    if [ -n "$ip" ]; then
+        echo "TV: $TV_NAME at $ip (mDNS reachable — panel state unknown, cast answers from standby)"
+    else
+        echo "TV: \"$TV_NAME\" not found via mDNS (off / not on this LAN?)"
+    fi
+    return 0
+}
+
+cmd_mirror() {
+    for o in $(headless_outputs); do
+        sway output "$o" unplug
+        echo "unplugged $o"
+    done
+    conf_set_capture ""
+    tv_wake || echo "TV unreachable — run 'tv wake' once it's on"
+    echo "open Moonlight on the TV and connect — it shows the whole desktop"
+}
+
+cmd_extend() { # args: [WxH[@R]] [workspace names...]
+    need_sway
+    res=""
+    case "${1:-}" in
+        [0-9]*x[0-9]*) res="$1"; shift ;;
+    esac
+    res="${res:-$EXTEND_RES_DEFAULT}"
+    case "$res" in (*x*) ;; (*) die "bad resolution: $res (want WxH[@R], e.g. 3840x2160@60Hz)" ;; esac
+
+    before=$(headless_outputs)
+    new=$(echo "$before" | head -n 1)
+    if [ -n "$new" ]; then
+        echo "reusing $new"
+    else
+        sway create_output >/dev/null
+        sleep 1
+        for o in $(headless_outputs); do
+            case "$before" in (*"$o"*) ;; (*) new="$o" ;; esac
+        done
+        [ -n "$new" ] || die "create_output ran but no new HEADLESS-* output appeared"
+    fi
+
+    sway output "$new" mode --custom "$res" >/dev/null
+    sway output "$new" position "$(main_output_right_edge)" 0 >/dev/null
+    echo "created $new at $res, right of $(main_output)"
+
+    # sway auto-creates the next numbered workspace on a fresh output; move
+    # it back (there are no workspace criteria, so focus-move-refocus) so
+    # the TV output holds only the bound workspaces
+    main="$(main_output)"
+    cur="$(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; print(next((w["name"] for w in json.load(sys.stdin) if w["focused"]), ""))')"
+    for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$new"); do
+        case $wsn in (*[!0-9]*) continue ;; esac
+        sway workspace "$wsn" >/dev/null
+        sway "move workspace to output $main" >/dev/null
+    done
+    [ -n "$cur" ] && sway workspace "$cur" >/dev/null
+
+    conf_set_capture "$new"
+    launch_btm "$new"
+
+    for ws in "$@"; do
+        # runtime form of the `workspace <name> output <output>` directive:
+        # the assignment persists, so the workspace (re)creates on the TV
+        # output even after sway reaps it while empty — no focus stealing.
+        sway workspace "$ws" output "$new" >/dev/null
+    done
+    if [ $# -gt 0 ]; then
+        echo "workspaces bound to $new: $* (they appear there when created — switch to one, e.g. Mod+tv:1)"
+    else
+        echo "tip: bind workspaces to it, e.g.: tv extend $res tv:1 tv:2 tv:3"
+    fi
+    tv_wake || echo "TV unreachable — run 'tv wake' once it's on"
+    echo "open Moonlight on the TV and connect — it shows ONLY $new"
+}
+
+cmd_off() {
+    for o in $(headless_outputs); do
+        sway output "$o" unplug
+        echo "unplugged $o"
+    done
+    conf_set_capture ""
+}
+
+# --- YouTube casting ----------------------------------------------------------
+
+STREAMS_FILE="${0%/*}/tv-streams"
+
+yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
+    case "$1" in
+        *youtube.com/*v=* | *youtu.be/* | *youtube.com/live/*)
+            printf '%s\n' "$1" | sed -n \
+                's/.*[?&]v=\([A-Za-z0-9_-]\{11\}\).*/\1/p;
+                 s/.*youtu\.be\/\([A-Za-z0-9_-]\{11\}\).*/\1/p;
+                 s/.*\/live\/\([A-Za-z0-9_-]\{11\}\).*/\1/p'
+            ;;
+        ???????????)
+            printf '%s\n' "$1"  # a bare 11-char video id
+            ;;
+        *)
+            [ -f "$STREAMS_FILE" ] && \
+                awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' \
+                    "$STREAMS_FILE"
+            ;;
+    esac
+}
+
+cmd_yt() { # tv yt <name|url|id>... — wake the TV if needed, open YouTube,
+           # play the first id and queue the rest. pychromecast comes from
+           # pacman (python-pychromecast) or a self-bootstrapped venv.
+    [ $# -ge 1 ] || die "usage: tv yt <name|url|id> [more...]  (names: $(grep -v '^#' "$STREAMS_FILE" 2>/dev/null | awk 'NF { printf "%s ", $1 }'))"
+    ids=""
+    for a in "$@"; do
+        id=$(yt_id "$a")
+        [ -n "$id" ] || die "unknown stream or bad video id: $a"
+        ids="$ids $id"
+    done
+    ip=$(tv_ip)
+    [ -n "$ip" ] || die "no Google TV named \"$TV_NAME\" found via mDNS"
+    # a receiver that answers mDNS but stalls the cast handshake is asleep,
+    # not broken — wake it and wait for the DIAL endpoint before connecting
+    if ! curl -sm2 "http://$ip:8008/ssdp/device-desc.xml" >/dev/null 2>&1; then
+        tv_wake || die "TV not reachable for wake"
+        i=0
+        while [ "$i" -lt 30 ]; do
+            curl -sm2 "http://$ip:8008/ssdp/device-desc.xml" >/dev/null 2>&1 && break
+            i=$((i + 1)); sleep 1
+        done
+        curl -sm2 "http://$ip:8008/ssdp/device-desc.xml" >/dev/null 2>&1 \
+            || die "TV panel did not surface within 30s — try again"
+    fi
+    PY=python3
+    if ! python3 -c 'import pychromecast' 2>/dev/null; then
+        venv="$HOME/.cache/tv/castenv"
+        if [ ! -x "$venv/bin/python" ]; then
+            # /usr/bin/python3, never `python3`: the venv symlinks its interpreter
+            # in, and a rotating mise/Hermes python would dangle it out from
+            # under ~/.cache/tv/castenv. Arch always has /usr/bin/python3.
+            /usr/bin/python3 -m venv "$venv" || die "cannot create the cast venv"
+        fi
+        if ! "$venv/bin/python" -c 'import pychromecast' 2>/dev/null; then
+            "$venv/bin/pip" -q install pychromecast || die "pip install pychromecast failed"
+        fi
+        PY="$venv/bin/python"
+    fi
+    # shellcheck disable=SC2086
+    "$PY" - "$ip"$ids <<'EOF' || die "youtube cast failed"
+import sys, time
+from pychromecast import Chromecast
+from pychromecast.controllers.youtube import YouTubeController
+
+ip, ids = sys.argv[1], sys.argv[2:]
+try:
+    cc = Chromecast(host=ip)            # pychromecast <= 14: direct by host
+except TypeError:
+    # newer API needs a CastInfo from the browser (zeroconf is broken on
+    # this host — pin the known TV ip instead)
+    from pychromecast.discovery import CastBrowser, SimpleCastListener
+    cb = CastBrowser(SimpleCastListener(), known_hosts=[ip])
+    cb.start_discovery()
+    info = None
+    for _ in range(12):
+        time.sleep(1)
+        if cb.devices:
+            info = next(iter(cb.devices.values()))
+            break
+    if info is None:
+        sys.exit("tv: cast handshake stalled (panel still waking?) — retry in 20s")
+    cc = Chromecast(cast_info=info)
+cc.wait(20)
+yt = YouTubeController()
+cc.register_handler(yt)
+time.sleep(1)                           # let the handler register first
+yt.play_video(ids[0])                   # opens the app even from a cold state
+for vid in ids[1:]:
+    time.sleep(2)
+    yt.add_to_queue(vid)
+extra = f", queued: {' '.join(ids[1:])}" if len(ids) > 1 else ""
+name = getattr(getattr(cc, "cast_info", None), "friendly_name", None) \
+    or getattr(cc, "device", None) and cc.device.friendly_name or ip
+print(f"playing {ids[0]} on {name}{extra}")
+cc.disconnect()
+EOF
+}
+
+cmd_stats() { # focus the TV's btm dashboard; launch it when extended but missing
+    if swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
+        sway workspace tv:stats >/dev/null
+        echo "focused tv:stats"
+    else
+        out=$(headless_outputs | head -n 1)
+        [ -n "$out" ] || die "TV not extended — run: tv extend"
+        launch_btm "$out" >/dev/null
+        sway workspace tv:stats >/dev/null
+        echo "btm launched on $out"
+    fi
+}
+
+cmd_ws() { # tv ws <name> — context-sensitive TV workspace:
+    #   from the desktop: move the focused window there (workspace created
+    #     on first use and bound to the TV output, so it always appears there)
+    #   from the TV: just switch to it
+    [ $# -ge 1 ] || die "usage: tv ws <name>"
+    name="$1"
+    out=$(headless_outputs | head -n 1)
+    [ -n "$out" ] || die "no TV output — run: tv extend"
+    # the binding persists for the session: an empty tv:* workspace can be
+    # reaped by sway but always (re)creates on the TV output, never the desktop
+    sway workspace "$name" output "$out" >/dev/null
+    case "$(focus_output)" in
+        HEADLESS-*) sway workspace "$name" >/dev/null ;;
+        *) sway "move container to workspace $name" >/dev/null 2>&1 ;;
+    esac
+}
+
+case "${1:-}" in
+    status) shift; cmd_status "$@" ;;
+    wake)   shift; tv_wake ;;
+    mirror) shift; cmd_mirror "$@" ;;
+    extend) shift; cmd_extend "$@" ;;
+    stats)  shift; cmd_stats ;;
+    ws)     shift; cmd_ws "$@" ;;
+    yt)     shift; cmd_yt "$@" ;;
+    off)    shift; cmd_off ;;
+    *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats|ws <name>|yt <name|url|id>...|off}" ;;
+esac
