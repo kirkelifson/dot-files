@@ -22,9 +22,16 @@ the home directory; it is idempotent and safe to re-run at any time.
   exceptions below); ghostty on macOS links into
   `~/Library/Application Support/com.mitchellh.ghostty/`. mako (Wayland
   notification daemon) links on Linux only, not on Omarchy.
+- `mise` — linked as `~/.config/mise/conf.d/dot-files.toml` on EVERY platform
+  (never replaces the directory, preserving Omarchy and local fragments);
+  `mise use -g` may update the linked fragment — that's intentional, review
+  before committing.
 - `packages/` — `apt.txt`, `pacman.txt`, `pacman-gaming.txt`, `aur.txt`,
   `freebsd.txt`; `Brewfile` at the repo root for macOS. Keep apt references on
-  resolute (Ubuntu 26.04), never noble.
+  resolute (Ubuntu 26.04), never noble. NB: `build-iso.sh` bakes
+  `packages/*.txt` into the ISO's install-time list, so a package-list change
+  alters what a NEW ISO installs (post-install re-syncs from GitHub on the
+  target, so existing flows don't need an ISO rebuild).
 - `bin/` — utility scripts, linked to `~/bin`. Per-project search dirs for
   `tmux-sessionizer` are edited in that script.
 - `test_install.py` — unit tests for `install`; run it after installer edits.
@@ -32,7 +39,17 @@ the home directory; it is idempotent and safe to re-run at any time.
   follows it.
 - `arch/` — unattended Arch install kit; see `arch/README.md` (design + kit),
   `arch/USAGE.md` (tools/scripts catalogue), `arch/KEYBOARD.md` (keybindings),
+  `arch/SUGGESTIONS.md` (improvement registry; "SUGGESTIONS #N" refs point
+  here), `arch/HERMES-RESTORE.md` + `arch/HERMES-DISCORD.md` (Hermes gateway),
   and `arch/test/README.md`.
+- `macos/gui-env.sh` — launchd GUI environment (PATH, EDITOR, locales) for
+  apps launched from Finder/Dock; run by `install` and a LaunchAgent.
+- `lmstudio/` — LM Studio hub config (serves opencode/pi/Hermes; see
+  `bin/lmstudio-sync`).
+- `.pi/agent/models.json` — pi agent models (file-level link, like
+  `.config/opencode/opencode.json`).
+- `bun-globals.txt` — global JS CLIs installed with bun on every platform.
+- `TMUX.md` / `YUBIKEY.md` — tmux keybindings and YubiKey setup notes.
 
 ## Conventions
 
@@ -70,6 +87,9 @@ CONTRIBUTING.md):
   weekly; upstream removals aren't triggered by commits here).
 - `arch-kit.yml` — superficial checks only. `arch/test/` is local-only and
   must never run in CI (its scripts self-guard).
+- `iso-smoke.yml` — CI smoke-boot of the built ISO: headless QEMU boot
+  asserting the kernel reaches autostart.sh's first prompt (triggered on
+  `arch/iso/**` pushes; full install + post-install validation stays local).
 
 ## Omarchy exceptions (Arch + Hyprland)
 
@@ -79,12 +99,12 @@ CONTRIBUTING.md):
 - `~/.config/tmux/tmux.conf` is written as a one-line REGULAR file (not a
   symlink — Omarchy's `refresh` would `cp -f` write through it) pointing at
   the linked `~/.tmux.conf`.
-- mise config is linked into `~/.config/mise/conf.d/dot-files.toml` instead of
-  replacing the directory; `mise use -g` may update the linked fragment —
-  that's intentional, review before committing.
 - Both `~/.gitconfig` and Omarchy's `~/.config/git/config` are read; this
   repo's `pull.ff = only` + Omarchy's `pull.rebase` means a diverged
   `git pull` aborts instead of rebasing.
+
+Note: the mise conf.d linking is NOT Omarchy-specific — `link_mise_config`
+runs on every platform (see the layout section).
 
 ## Arch kit rules (`arch/`)
 
