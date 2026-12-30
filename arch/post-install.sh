@@ -34,6 +34,23 @@ PLEXAMP_VER="5.0.2"
 PLEXAMP_SHA256="9249aec1911c31166111cb2815234600f65abea2d6404ce43f36dd05d421322d"
 PLEXAMP_URL="https://plexamp.plex.tv/desktop/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
 
+# pacman flags every call here wants. --ask 4 deliberately NOT used (see
+# the man page: question numbers can change and auto-answer the WRONG
+# prompt); the vulkan-radeon-before-mesa ordering below handles the
+# provider conflict that used to motivate it.
+pacman_install() {
+  pacman -S --needed --noconfirm "$@"
+}
+
+# link_managed DST→SRC symlink idiom used throughout: move any pre-existing
+# REAL file/dir aside (never overwritten — ln -sfn over a real dir is a
+# docile no-op, so content would silently stay stale), then symlink.
+link_managed() {
+  local src="$1" dst="$2"
+  [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
+  ln -sfn "$src" "$dst"
+}
+
 step() { printf '\n\033[1;34m[+]\033[0m %s\n' "$*"; }
 WARNS=0 FAILS=0
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; WARNS=$((WARNS+1)); }
@@ -177,10 +194,10 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman.txt | grep -v '^$')
+pacman_install - < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' packages/pacman.txt)
 
 step "Gaming packages"
-pacman -S --needed --noconfirm --ask 4 - < <(grep -v '^#' packages/pacman-gaming.txt | grep -v '^$')
+pacman_install - < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' packages/pacman-gaming.txt)
 
 step "zram (zram-generator, zstd, 32 GB)"
 cat > /etc/systemd/zram-generator.conf <<'EOF'
@@ -468,30 +485,23 @@ for src in "$SWAY_SRC/config" "$SWAY_SRC/scripts/"*; do
   rel="${src#"$SWAY_SRC"/}"
   [[ -f $src ]] || continue
   dst="$SWAY_DIR/$rel"
-  [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
-  ln -sfn "$src" "$dst"
+  link_managed "$src" "$dst"
 done
 # Waybar config ships in the main dot-files installer (link_config_dirs) —
-# nothing to do here unless it's missing or still a regular file/dir (e.g.
-# installer never ran or half-failed). ln -sfn over a real dir is a docile
-# no-op, so move untracked content aside (never overwrite) first:
+# link_managed re-points it here if the installer never ran or left it a
+# regular file/dir.
 WAYBAR_DST="/home/$TARGET_USER/.config/waybar"
-if [[ ! -L $WAYBAR_DST ]]; then
-  [[ -e $WAYBAR_DST ]] && mv "$WAYBAR_DST" "$WAYBAR_DST.pre-symlink"
-  ln -sfn "/home/$TARGET_USER/dot-files/.config/waybar" "$WAYBAR_DST"
-fi
+link_managed "/home/$TARGET_USER/dot-files/.config/waybar" "$WAYBAR_DST"
 
 step "foot terminal config (14pt — foot's 8pt default is tiny at 4K)"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/.config/foot"
 FOOT_DST="/home/$TARGET_USER/.config/foot/foot.ini"
-[[ -e $FOOT_DST && ! -L $FOOT_DST ]] && mv "$FOOT_DST" "$FOOT_DST.pre-symlink"
-ln -sfn "/home/$TARGET_USER/dot-files/arch/sway/foot.ini" "$FOOT_DST"
+link_managed "/home/$TARGET_USER/dot-files/arch/sway/foot.ini" "$FOOT_DST"
 
 step "wallust palette theming config (waylust — sway borders, waybar accents, foot colors)"
 WALLUST_SRC="/home/$TARGET_USER/dot-files/arch/wallust"
 WALLUST_DST="/home/$TARGET_USER/.config/wallust"
-[[ -e $WALLUST_DST && ! -L $WALLUST_DST ]] && mv "$WALLUST_DST" "$WALLUST_DST.pre-symlink"
-ln -sfn "$WALLUST_SRC" "$WALLUST_DST"
+link_managed "$WALLUST_SRC" "$WALLUST_DST"
 
 # AUR packages via paru. makepkg refuses to run as root, so the helper is
 # built as $TARGET_USER and installed with pacman as root (no password
@@ -870,15 +880,13 @@ for f in check-updates check-updates-notify check-updates.service check-updates.
   waybar-alerts.service yk-pin-watch.service ssh-agent.service llama-router.service \
   hermes-proxy.service acme-renew.service acme-renew.timer; do
   dst="$USYS/$f"
-  [[ -e $dst && ! -L $dst ]] && mv "$dst" "$dst.pre-symlink"
-  ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
+  link_managed "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
 done
 # ssh-agent's socket path is exported to every user unit via environment.d
 UENVDIR="/home/$TARGET_USER/.config/environment.d"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$UENVDIR"
 UENVDST="$UENVDIR/ssh-agent-sock.conf"
-[[ -e $UENVDST && ! -L $UENVDST ]] && mv "$UENVDST" "$UENVDST.pre-symlink"
-ln -sfn "/home/$TARGET_USER/dot-files/arch/systemd/user/ssh-agent-sock.conf" "$UENVDST"
+link_managed "/home/$TARGET_USER/dot-files/arch/systemd/user/ssh-agent-sock.conf" "$UENVDST"
 if pacman -Q pacman-contrib >/dev/null 2>&1; then
   enable_user_unit check-updates.timer mem-watch.timer waybar-alerts.service yk-pin-watch.service ssh-agent.service
 else
@@ -1091,8 +1099,7 @@ step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/.config/llama.cpp"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/models/llama.cpp"
 LLAMAINI="/home/$TARGET_USER/.config/llama.cpp/models.ini"
-[[ -e $LLAMAINI && ! -L $LLAMAINI ]] && mv "$LLAMAINI" "$LLAMAINI.pre-symlink"
-ln -sfn "/home/$TARGET_USER/dot-files/arch/llama/models.ini" "$LLAMAINI"
+link_managed "/home/$TARGET_USER/dot-files/arch/llama/models.ini" "$LLAMAINI"
 # The unit itself is symlinked with the other user units further down.
 if pacman -Q llama-cpp >/dev/null 2>&1; then
   enable_user_unit llama-router.service

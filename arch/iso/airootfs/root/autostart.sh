@@ -23,6 +23,7 @@ echo ">>> Hostname: $NEW_HOST"
 
 # Hint the likely Arch target: disks WITHOUT a Windows marker (BitLocker or
 # NTFS partition = a Windows system disk, with or without BitLocker enabled).
+# Same rule as the hard guard below and local-drives' candidate filter.
 # Hardware-blind; only a HINT — the user still types the target explicitly below.
 CANDIDATES=$(comm -23 \
   <(lsblk -drno PATH,TYPE | awk '$2 == "disk" { print $1 }' | sort -u) \

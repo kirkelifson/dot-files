@@ -125,6 +125,8 @@ load_rows() { # <file> -> ROWS (newline-joined rows, no trailing newline)
 
 # ---- template ----------------------------------------------------------
 emit_candidate_rows() { # <uid> <gid> — candidate TSV rows on stdout
+  # Windows-system-disk exclusion matches autostart.sh's guard (BitLocker =
+  # never automount; data-only NTFS is also skipped below via the fstype case).
   local uid=$1 gid=$2 fstype label mnt parent uuid excluded opts slug
   excluded=$(lsblk -rno PATH,FSTYPE,LABEL,MOUNTPOINT,PKNAME,UUID | sort -u |
              awk -F'[ ]' '$2 == "BitLocker" && $5 != "" { print $5 }' | sort -u)

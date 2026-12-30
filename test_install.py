@@ -293,10 +293,11 @@ class InstallTests(unittest.TestCase):
             test ! -e "$HOME/calls"
         ''')
 
-    def test_pacman_install_answers_conflict_removal_prompts(self):
-        # --ask 4 lets a machine with pulseaudio preinstalled migrate to the
-        # pipewire stack: --noconfirm alone answers the default N to
-        # "Remove pulseaudio?" and the whole transaction aborts.
+    def test_pacman_install_routes_through_helper_without_ask(self):
+        # --ask 4 was dropped: pacman's man page discourages it in scripts
+        # (question numbers can shift and auto-answer the WRONG prompt).
+        # Provider conflicts are handled by post-install's vulkan-radeon-first
+        # ordering instead.
         self.run_shell('''
             os=Linux
             mkdir -p "$HOME/repo/packages"
@@ -315,7 +316,7 @@ class InstallTests(unittest.TestCase):
             # pacman branch is the one under test
             command() { [ "$2" != apt-get ]; }
             install_system_packages
-            grep -qx -e '-S --needed --noconfirm --ask 4 -' "$HOME/installed"
+            grep -qx -e '-S --needed --noconfirm -' "$HOME/installed"
         ''')
 
     def test_darwin_brew_trust_grants_and_bundle_invocation(self):
@@ -397,8 +398,8 @@ class InstallTests(unittest.TestCase):
             : > "$HOME/installed-list"
             bun() {
                 case "$1" in
-                    pm) cat "$HOME/installed-list" 2>/dev/null ;;
-                    add) printf '%s\n' "$3" >> "$HOME/installed-list" ;;
+                    pm) sed 's/^/├── /' "$HOME/installed-list" 2>/dev/null ;;  # tree-prefixed like real `bun pm ls -g`
+                    add) printf '%s@1.0.0\n' "$3" >> "$HOME/installed-list" ;;  # name@version like real `bun pm ls -g`
                 esac
             }
             install_bun_globals

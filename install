@@ -93,14 +93,13 @@ install_system_packages() {
       # pure friction (sudo -u contexts make the prompt especially confusing).
       missing=$(comm -13 \
         <(pacman -Qq | sort) \
-        <(grep -v '^#' "$dir/packages/pacman.txt" | grep -v '^$' | sort))
+        <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$dir/packages/pacman.txt" | sort))
       if [ -n "$missing" ]; then
         printf '[+] Installing pacman packages from packages/pacman.txt.\n'
-        # --ask 4 pre-answers the "X and Y are in conflict. Remove X?" prompt
-        # with yes (--noconfirm alone answers the default N there, so a
-        # machine with pulseaudio preinstalled aborted on the pipewire-pulse
-        # conflict instead of migrating to the kit's audio stack).
-        printf '%s\n' "$missing" | sudo pacman -S --needed --noconfirm --ask 4 -
+        # (post-install's audio step installs vulkan-radeon first, so the
+        # provider-conflict case that used to need pacman's --ask 4 is
+        # handled by ordering instead — see pacman_install above.)
+        printf '%s\n' "$missing" | pacman_install -
       else
         printf '[+] pacman packages already installed — nothing to do.\n'
       fi
@@ -124,9 +123,15 @@ ensure_git_pager() {
   printf '[+] core.pager "%s" not found — installing git-delta.\n' "$pager"
   case "$os" in
     Darwin)
-      # brew may be installed but absent from this script's PATH.
-      [ -x /opt/homebrew/bin/brew ] && export PATH="/opt/homebrew/bin:$PATH"
-      brew install git-delta
+      # brew may be installed but absent from this script's PATH. No brew at
+      # all (Intel without it) → say so instead of dying silently under set -e.
+      if [ -x /opt/homebrew/bin/brew ]; then
+        export PATH="/opt/homebrew/bin:$PATH"
+        brew install git-delta
+      else
+        printf '[!] No Homebrew at /opt/homebrew — install git-delta manually.\n' >&2
+        return 1
+      fi
       ;;
     FreeBSD)
       run_as_root pkg install -y git-delta
@@ -135,7 +140,7 @@ ensure_git_pager() {
       if command -v apt-get > /dev/null 2>&1; then
         run_as_root apt-get install -y git-delta
       elif command -v pacman > /dev/null 2>&1; then
-        sudo pacman -S --needed --noconfirm --ask 4 git-delta
+        pacman_install git-delta
       else
         printf '[!] No known package manager; install git-delta manually.\n' >&2
         return 1
@@ -154,6 +159,7 @@ install_apt_packages() {
   local file=$1 package
   local missing=() packages=()
   while IFS= read -r package; do
+    package="${package%%#*}"   # strip inline comments like the bun reader does
     case "$package" in ""|\#*) continue ;; esac
     dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
   done < "$file"
@@ -169,6 +175,20 @@ install_apt_packages() {
   done
   if [ "${#packages[@]}" -gt 0 ]; then
     run_as_root apt-get install -y "${packages[@]}"
+  fi
+}
+
+# pacman escalation with the flags every caller wants: --needed skips
+# installed packages (idempotent re-runs), --noconfirm answers prompts.
+# --ask 4 deliberately NOT used: pacman's man page discourages it in
+# scripts (question numbers can change between versions and auto-answer
+# the WRONG prompt); provider conflicts are handled by explicit ordering
+# where it matters (post-install.sh installs vulkan-radeon before mesa).
+pacman_install() {
+  if [ "$(id -u)" -eq 0 ]; then
+    pacman -S --needed --noconfirm "$@"
+  else
+    sudo pacman -S --needed --noconfirm "$@"
   fi
 }
 
@@ -438,7 +458,9 @@ install_fonts() {
 
   printf '[+] Installing GohuFont Nerd Font...\n'
   local tmpdir extracted=0
-  tmpdir=$(mktemp -d) || return 1
+  # mktemp failure must not abort the whole install for a font — degrade to
+  # a warning exactly like the download-failure path below.
+  tmpdir=$(mktemp -d) || { printf '[!] mktemp failed — skipping GohuFont install\n'; return 0; }
   if curl -fsSL "$gohu_url" -o "$tmpdir/Gohu.tar.xz" \
     && [ "$(shasum -a 256 "$tmpdir/Gohu.tar.xz" | awk '{print $1}')" = "$gohu_sha256" ]; then
     # Guarded: a corrupt download must not kill the whole install (set -e)
@@ -502,7 +524,7 @@ setup_fish_shell() {
     elif command -v apt-get > /dev/null 2>&1; then
       sudo apt-get install -y fish
     elif command -v pacman > /dev/null 2>&1; then
-      sudo pacman -S --needed --noconfirm --ask 4 fish
+      pacman_install fish
     else
       printf '[!] Could not install fish. Install it manually and re-run.\n'
     fi
@@ -683,7 +705,10 @@ install_bun_globals() {
     pkg="${pkg%%#*}"
     pkg="$(echo "$pkg" | tr -d '[:space:]')"
     [ -n "$pkg" ] || continue
-    if bun pm ls -g 2> /dev/null | grep -F "$pkg" > /dev/null; then
+    # grep -E " $pkg@" anchors on the space before the name in `bun pm ls`
+    # tree output and the version @: a bare substring match would let `cf`
+    # false-positive on any installed name containing "cf".
+    if bun pm ls -g 2> /dev/null | grep -E "[[:space:]]$pkg@" > /dev/null; then
       printf '\t[>] %s already installed\n' "$pkg"
     else
       bun add -g "$pkg"
