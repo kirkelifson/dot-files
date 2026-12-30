@@ -162,6 +162,7 @@ PY
         return 0
     fi
     dom=$(chromium --headless=new --disable-gpu --no-first-run \
+        --password-store=basic \
         --user-data-dir="$CACHE_DIR/chromium-profile" \
         --virtual-time-budget=12000 --timeout=25000 --dump-dom \
         "https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=5m&range=1d" 2>/dev/null) || return 1
@@ -192,6 +193,7 @@ browse() { # ticker → sets QUOTE_JSON like the API would; ~10 s, prints progre
     mkdir -p "$CACHE_DIR"
     printf '\033[2m  no quote from the API — falling back to a headless browser (~10 s)…\033[0m\n' >&2
     dom=$(chromium --headless=new --disable-gpu --no-first-run \
+        --password-store=basic \
         --user-data-dir="$CACHE_DIR/chromium-profile" \
         --virtual-time-budget=15000 --timeout=25000 --dump-dom \
         "https://finance.yahoo.com/quote/${sym}/" 2>/dev/null)
