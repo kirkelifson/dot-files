@@ -331,7 +331,7 @@ install -d -m 755 "$SSHD_DIR"
 # Never bake ListenAddress in: the IP is whatever DHCP handed out on run
 # day, and a stale address makes sshd fail to bind at every boot (seen in
 # the field). Port 8631 + pubkey-only + AllowUsers is the hardening; bind
-# all interfaces and filter at the firewall if LAN-only matters.
+# all interfaces and let the nftables step below enforce LAN-only inbound.
 # Gated on absence: once written, this file may carry host-local edits (e.g.
 # an explicit ListenAddress after a static-IP change) — a re-run must not
 # revert them. Delete the file to have the kit regenerate it.
@@ -391,6 +391,67 @@ done
 sshd -t || die "sshd config test failed — fix $SSHD_DIR/10-lan-hardening.conf"
 enable_system_unit sshd.service
 ss -tlnp | grep -E ':8631\b' || warn "sshd is not listening on 8631 yet — check: systemctl status sshd"
+
+step "nftables: enforce LAN-only inbound (ssh 8631, Sunshine, avahi)"
+# The host firewall makes the "LAN-only" claim real on the box itself, not
+# just at the gateway. Policy: default-drop inbound; allow from private v4
+# ranges (RFC1918 + CGNAT 100.64/10 for Tailscale/WG NAT) the ports this kit
+# actually serves — sshd 8631/tcp, Sunshine 47984/47989/47990/48010 tcp +
+# 47998-48002,48010 udp, avahi 5353 — plus what connectivity requires
+# (established, ICMP, DHCP client replies, IPv6 NDP). Other inbound IPv6 is
+# dropped: "LAN" is only expressible for v4, so v6 stays outbound-only.
+# Applied after sshd is up; established connections are allowed first, so
+# the session this script runs over survives. Replace rule: stock sample
+# (all-accept) or our own marker → rewrite; anything else = host-local
+# edits → warn and skip (delete the file to regenerate).
+NFT_CONF=/etc/nftables.conf
+if [[ -f $NFT_CONF ]] && ! grep -q 'dot-files arch/post-install' "$NFT_CONF" \
+   && ! grep -q 'policy accept;' "$NFT_CONF"; then
+  warn "$NFT_CONF has host-local rules — leaving it alone (delete it to regenerate)"
+else
+  cat > "$NFT_CONF" <<'EOF'
+#!/usr/sbin/nft -f
+# Managed by dot-files arch/post-install.sh — delete to regenerate.
+flush ruleset
+
+table inet filter {
+    set private_v4 {
+        type ipv4_addr
+        flags interval
+        elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 }
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+        # DHCP client (initial replies arrive from 0.0.0.0)
+        udp dport 68 accept
+        # ICMP/ping + PMTUD from LAN
+        ip saddr @private_v4 meta l4proto icmp accept
+        # IPv6 neighbor discovery is protocol-required
+        meta l4proto ipv6-icmp accept
+        # ssh (8631) + Sunshine control/RTSP from LAN
+        ip saddr @private_v4 tcp dport { 8631, 47984, 47989, 47990, 48010 } accept
+        # Sunshine streaming + avahi mDNS from LAN
+        ip saddr @private_v4 udp dport { 47998-48002, 48010, 5353 } accept
+        # mDNS over IPv6 link-local (service discovery)
+        ip6 saddr fe80::/10 udp dport 5353 accept
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
+EOF
+  nft -c -f "$NFT_CONF" || die "nftables ruleset failed validation — NOT applied; inspect $NFT_CONF"
+  nft -f "$NFT_CONF"
+  enable_system_unit nftables.service
+  echo "  nftables active: inbound LAN-only (8631/tcp, Sunshine, avahi). Verify from another host before closing this session."
+fi
 
 step "sway config: symlink config + scripts → ~/.config/sway"
 # Symlinks, not copies: edits in the repo apply live, and local edits are
