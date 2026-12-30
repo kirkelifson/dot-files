@@ -69,7 +69,7 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 - [x] Docker Desktop leftovers: `config.fish:1-3` boilerplate w/ hardcoded `/Users/kirk` (→ local.fish) and tracked `.config/fish/completions/docker.fish` (repo engine is podman). — DONE: block replaced with a host-local pointer comment; docker.fish gitignored (kept locally).
 - [x] `.config/fish/completions/mise.fish` is a tracked generated file — gitignore like grok/gork/bun completions. — DONE: gitignored, untracked.
 - [x] Drop unused cava themes (`themes/solarized_dark`, `tricolor`) — own gradient defined, only shaders referenced. — DONE.
-- [x] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately.
+- [x] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately. — KEPT by decision: used manually (host-backup preserves ~/.config/cf-tokens).
 - [ ] `.ripgreprc` excludes `git/*`, probably meant `!.git/`.
 - [x] Hardcoded usernames in tracked files: `update-sddm-background:19` (`xtc` fallback) and `arch/sway/config` default wallpaper `/home/xtc/...` — both violate the host-neutral rule. — DONE: $USER fallback + ~ wallpaper path (sway expands ~; waylust expanduser()s).
 
