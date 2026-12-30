@@ -29,18 +29,18 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 3. Stale versions / drift
 
-- [ ] nerd-fonts pin `v3.4.0 → v3.5.1` (add the checksum from §2 at the same time). (`install:416`)
+- [x] nerd-fonts pin `v3.4.0 → v3.5.1` (add the checksum from §2 at the same time). (`install:416`) — DONE with §2.7 (sha256 gate).
 - [x] Plexamp seed `4.75.0 → 5.0.2` (seed-only, self-updates). (`arch/post-install.sh`) — DONE: re-pinned + recomputed sha256 (9249aec1…).
 - [x] `actions/checkout`: align `arch-kit.yml` v4 → v5 (repo standard); consider v6/v7 (v6 moves the Actions token out of `.git/config`). — DONE: aligned to v5.
-- [ ] Fix OpenSSH comment: PQ hybrid was experimental 10.4, enabled 10.6, preferred in 10.7 — not "10.1". Key type used is correct. (`arch/post-install.sh:377`)
-- [ ] Remove stale "2080 Ti" reference. (`arch/verify-install.sh:34`)
-- [ ] Fix `user_credentials.json.example` username (`kirk` vs kit target `xtc`).
+- [x] Fix OpenSSH comment: PQ hybrid was experimental 10.4, enabled 10.6, preferred in 10.7 — not "10.1". Key type used is correct. (`arch/post-install.sh:377`) — DONE.
+- [x] Remove stale "2080 Ti" reference. (`arch/verify-install.sh:34`) — DONE: generic NVIDIA-ICD check kept.
+- [x] Fix `user_credentials.json.example` username (`kirk` vs kit target `xtc`). — DONE.
 - [x] Drop `ollama` from `Brewfile:126` + `packages/freebsd.txt:53` (llama.cpp migration 2026-12-19; llama-pull only hits the registry). — DONE, with README FreeBSD-table note updated.
-- [ ] Replace 2007/2009 `.vim/syntax/python.vim` + `javascript.vim` with modern copies or drop (they shadow runtime syntax).
+- [x] Replace 2007/2009 `.vim/syntax/python.vim` + `javascript.vim` with modern copies or drop (they shadow runtime syntax). — DONE: dropped, installer copy step removed; test_install.py 14/14.
 - [x] `tfsec` archived upstream → trivy (Brewfile + parity comments in apt/pacman lists). (`Brewfile:102`) — DONE: brew "trivy" (formula verified 0.77.0); parity comments updated.
-- [ ] Make `iso/airootfs/.../user_configuration.json` a gitignored build artifact — build-iso.sh writes into the tracked copy and it has already drifted (missing `disk_encryption`). (`arch/build-iso.sh:91-98`)
-- [ ] README §10 Editing: claims post-install has `/home/kirk` paths — none left (all `$TARGET_USER`). (`README.md` §10)
-- [ ] Delete dead mkarchiso hooks. (`arch/iso/profiledef.sh:49-57`)
+- [x] Make `iso/airootfs/.../user_configuration.json` a gitignored build artifact — build-iso.sh writes into the tracked copy and it has already drifted (missing `disk_encryption`). (`arch/build-iso.sh:91-98`) — DONE: gitignored + rm --cached; check-configs.py validates the arch/archinstall source (passes).
+- [x] README §10 Editing: claims post-install has `/home/kirk` paths — none left (all `$TARGET_USER`). (`README.md` §10) — DONE (arch/README).
+- [x] Delete dead mkarchiso hooks. (`arch/iso/profiledef.sh:49-57`) — DONE.
 
 ## 4. Docs wrong / stale
 
