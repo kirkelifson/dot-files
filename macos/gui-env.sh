@@ -13,6 +13,8 @@
 #
 # Run by the LaunchAgent below (RunAtLoad = at every login) and by `install`.
 # Idempotent: safe to run any time; takes effect for apps launched AFTER it.
+# launchctl setenv verified live 2026-12-30 (launchd GUI-spawned probe saw
+# this PATH) — the mechanism is not deprecated on current macOS.
 
 set -euo pipefail
 

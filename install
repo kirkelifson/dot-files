@@ -49,20 +49,25 @@ install_system_packages() {
   if [ "$os" = "Darwin" ]; then
     if ! command -v brew > /dev/null 2>&1; then
       printf '[+] Homebrew not found. Installing...\n'
-      /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      # Pinned to a reviewed commit of the official installer (Homebrew
+      # publishes no checksum for it). Bump deliberately: review the diff
+      # between SHAs at github.com/Homebrew/install, then update here.
+      local brew_install_sha=d76ed6a2cee071ed104b97d56dd728fb42db1aef # 2026-12-30
+      /bin/bash -c "$(curl -fsSL "https://raw.githubusercontent.com/Homebrew/install/${brew_install_sha}/install.sh")"
       eval "$(/opt/homebrew/bin/brew shellenv)"
     fi
     if [ -f "$dir/Brewfile" ]; then
       printf '[+] Installing Homebrew packages from Brewfile.\n'
-      # Homebrew refuses to load formulas from taps it doesn't trust
-      # ("Refusing to load formula ... from untrusted tap"), so trust every
-      # tap declared in the Brewfile before bundling. Trusting an already
-      # trusted tap is a no-op, so this stays idempotent.
-      local tap
-      while IFS= read -r tap; do
-        printf '\t[>] Trusting tap %s\n' "$tap"
-        brew trust "$tap"
-      done < <(grep -E '^tap "' "$dir/Brewfile" | sed -E 's/^tap "([^"]+)".*/\1/')
+      # Homebrew refuses to load formulas from untrusted taps, so trust what
+      # the Brewfile needs — least-privilege, granted explicitly (brew trust
+      # is a standing grant covering future tap content too, so new taps get
+      # added HERE deliberately, not auto-granted by scanning the Brewfile):
+      #   coursier/formulas     — supplies a single formula
+      #   terraform-linters/tap — supplies both tfsec (formula) + tflint (cask)
+      printf '\t[>] Trusting coursier formula\n'
+      brew trust --formula coursier/formulas/coursier
+      printf '\t[>] Trusting tap terraform-linters/tap\n'
+      brew trust terraform-linters/tap
       # No --no-lock: Homebrew dropped Brewfile.lock.json and now rejects the flag.
       # tee keeps live output but also captures the log: brew bundle exits 1 if ANY
       # item fails, and with hundreds of "Using/Upgrading" lines the actual error is
@@ -413,8 +418,12 @@ setup_vim_packages() {
 
 install_fonts() {
   # GohuFont Nerd Font (TTF, works on macOS + Linux)
-  local nerd_fonts_version="v3.4.0"
+  local nerd_fonts_version="v3.5.1"
   local gohu_url="https://github.com/ryanoasis/nerd-fonts/releases/download/${nerd_fonts_version}/Gohu.tar.xz"
+  # sha256 of the release asset — bump together with the version above
+  # (compute: shasum -a 256 Gohu.tar.xz). A mismatch falls into the same
+  # warning path as any other download failure.
+  local gohu_sha256="b56a359a7562beebcc443d2a1c3f57a29e1ac7ffb47da17eca1fa028a0017b5a"
   local font_dir
 
   if [ "$os" = "Darwin" ]; then
@@ -432,7 +441,8 @@ install_fonts() {
   printf '[+] Installing GohuFont Nerd Font...\n'
   local tmpdir extracted=0
   tmpdir=$(mktemp -d) || return 1
-  if curl -fsSL "$gohu_url" -o "$tmpdir/Gohu.tar.xz"; then
+  if curl -fsSL "$gohu_url" -o "$tmpdir/Gohu.tar.xz" \
+    && [ "$(shasum -a 256 "$tmpdir/Gohu.tar.xz" | awk '{print $1}')" = "$gohu_sha256" ]; then
     # Guarded: a corrupt download must not kill the whole install (set -e)
     # and leak the temp dir.
     if tar -xJf "$tmpdir/Gohu.tar.xz" \
@@ -448,7 +458,7 @@ install_fonts() {
     command -v fc-cache > /dev/null 2>&1 && fc-cache -f "$font_dir"
     printf '\t[>] GohuFont Nerd Font installed to %s\n' "$font_dir"
   else
-    printf '\t[!] Could not download GohuFont. Install manually from https://font.gohu.org/\n'
+    printf '\t[!] Could not download GohuFont (or sha256 mismatch). Install manually from https://font.gohu.org/\n'
   fi
   rm -rf "$tmpdir"
 }
@@ -577,7 +587,9 @@ install_mise_runtimes() {
       export PATH="$HOME/.local/bin:$PATH"
     else
       printf '[+] mise not found. Installing...\n'
-      curl -fsSL https://mise.run | sh
+      # Pinned for reproducibility; bump deliberately (mise.run serves only
+      # releases >=24h old, so use a settled version).
+      curl -fsSL https://mise.run | MISE_VERSION=v2026.12.21 sh
       export PATH="$HOME/.local/bin:$PATH"
     fi
   fi

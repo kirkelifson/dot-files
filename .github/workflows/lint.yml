@@ -59,10 +59,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install actionlint
-        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+      - name: Install actionlint (pinned release, checksum-verified)
+        # Replaces the curl|bash download-script (which ran whatever `main`
+        # serves). Pinned release + upstream checksums; bump both together.
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/rhysd/actionlint/releases/download/v1.7.12"
+          curl -fsSLO "$base/actionlint_1.7.12_linux_amd64.tar.gz"
+          curl -fsSLO "$base/actionlint_1.7.12_checksums.txt"
+          sha256sum -c --ignore-missing actionlint_1.7.12_checksums.txt
+          tar xf actionlint_1.7.12_linux_amd64.tar.gz
+          sudo install -m755 actionlint /usr/local/bin/actionlint
       - name: Run actionlint
-        run: ./actionlint -color
+        run: actionlint -color
 
   gitleaks:
     runs-on: ubuntu-latest
