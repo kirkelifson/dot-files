@@ -27,11 +27,11 @@ SUNSHINE_URL="https://github.com/SunshineStream/Sunshine/releases/download/v${SU
 # applies — bump BOTH values together when re-seeding (recompute the hash
 # from the downloaded AppImage, never from the URL alone). Switch to an AUR
 # wrapper if one ever tracks upstream again (arch/SUGGESTIONS.md item 19).
-# 4.75.0 is the STABLE channel release — re-pin from stable, not beta.
+# 5.0.2 is the STABLE channel release — re-pin from stable, not beta.
 # This pin seeds FIRST INSTALLS only: Plexamp installs user-space and
 # self-updates via its own in-app updater afterward.
-PLEXAMP_VER="4.75.0"
-PLEXAMP_SHA256="52feabe82942fbd3a27e77906f5cc5885ff194ed784be39efed43c2512922a9d"
+PLEXAMP_VER="5.0.2"
+PLEXAMP_SHA256="9249aec1911c31166111cb2815234600f65abea2d6404ce43f36dd05d421322d"
 PLEXAMP_URL="https://plexamp.plex.tv/desktop/Plexamp-${PLEXAMP_VER}-x86_64.AppImage"
 
 step() { printf '\n\033[1;34m[+]\033[0m %s\n' "$*"; }
