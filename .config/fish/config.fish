@@ -1,6 +1,7 @@
-# The following lines were added by Docker Desktop to add commands to your PATH.
-export PATH="$PATH:/Users/kirk/.docker/bin"
-# End of Docker Desktop section.
+# Managed by dot-files (see AGENTS.md): env vars + PATH live here and in
+# ~/.config/fish/local.fish (gitignored, machine-local — e.g. Docker
+# Desktop's PATH edits belong there, never tracked with a hardcoded /Users
+# path).
 
 # Fish configuration
 

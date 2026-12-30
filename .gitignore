@@ -49,3 +49,6 @@ __pycache__/
 
 # bun rewrites its completions on every upgrade — local only
 .config/fish/completions/bun.fish
+# Docker Desktop and mise (usage-cli) regenerate completions — local only
+.config/fish/completions/docker.fish
+.config/fish/completions/mise.fish
