@@ -4,31 +4,92 @@
 Replaces the native network module's {bandwidthDownBytes}: waybar's pow_format
 formatter has its own spec grammar (no fill/precision specs), so the field
 width jitters as speeds change. This emits a constant 9-char field per
-direction (" 20.2kB/s", right-aligned, NBSP-padded — regular spaces would
-collapse in Pango markup), and truncates anything somehow wider (decimal
-auto-scaling keeps every value <= "999.9xB/s", so the truncation is defensive
-only). Updates via /proc + /sys counters, no netlink.
+direction (right-aligned, NBSP-padded — regular spaces would collapse in
+Pango markup), and truncates anything somehow wider (decimal auto-scaling
+keeps every value <= "999.9xB/s", so the truncation is defensive only).
+Updates via /proc + /sys counters, no netlink.
+
+One segment PER INTERFACE WITH CARRIER (lo excluded), so a board with two
+ethernet ports — or ethernet + Wi-Fi — shows each link's stats instead of
+just the default route: a single link renders the compact unlabeled form
+("↓ 1.2kB/s ↑ 0.0kB/s", name/address only in the tooltip); multiple links
+render dim short-name (eth79 / wifi) segments with colored rate fields,
+separated by a dim │. The hover tooltip breaks out exact byte rates +
+address per interface.
 """
 import json
+import os
+import re
 import signal
 import subprocess
 import time
 
+ADDR_TTL = 60.0     # seconds an interface's resolved address stays cached
+_addr_cache = {}    # iface -> (monotonic time, addr)
+
 WIDTH = 9        # field width incl. unit: "999.9kB/s"
 INTERVAL = 2.0   # matches the old module's polling cadence
 PREFIXES = ("", "k", "M", "G", "T", "P")
+NBSP = "\u00a0"
+
+# Pango palette (spans carry per-field color; module base color is fallback):
+# iface names + the separator dim, download blue, upload purple
+C_DIM = "#7d7d85"
+C_DOWN = "#6699cc"
+C_UP = "#b088cc"
+C_SEP = "#56565e"
 
 
-def default_iface():
+def short_name(iface):
+    """Compact display name: enp79s0 -> eth79, wlp80s0 -> wifi. Full name
+    stays in the tooltip; two same-type ports keep their distinguishing
+    number (eth79 / eth82)."""
+    m = re.match(r"^enp(\d+)s", iface) or re.match(r"^en(\d+)", iface)
+    if m:
+        return "eth" + m.group(1)
+    if iface.startswith("wl"):
+        return "wifi"
+    return iface
+
+
+def addr_of(iface):
+    """Primary IPv4 address, cached — `ip` is a subprocess spawn and the bar
+    polls every INTERVAL, so re-resolving per cycle costs ~30 spawns/min per
+    iface across the two bars; addresses change rarely (60 s TTL)."""
+    now = time.monotonic()
+    hit = _addr_cache.get(iface)
+    if hit and now - hit[0] < ADDR_TTL:
+        return hit[1]
+    addr = ""
     try:
-        with open("/proc/net/route") as f:
-            for line in f.readlines()[1:]:
-                parts = line.split()
-                if len(parts) > 1 and parts[1] == "00000000":
-                    return parts[0]
+        out = subprocess.run(["ip", "-j", "-4", "addr", "show", "dev", iface],
+                             capture_output=True, text=True, timeout=3).stdout
+        info = json.loads(out)
+        addrs = info[0].get("addr_info", []) if info else []
+        addr = addrs[0]["local"] if addrs else ""
+    except Exception:
+        pass
+    _addr_cache[iface] = (now, addr)
+    return addr
+
+
+def active_ifaces():
+    """Non-loopback interfaces with carrier, sorted by name. A carrier-less
+    port (nothing plugged / radio off) stays off the bar."""
+    ifaces = []
+    try:
+        for name in sorted(os.listdir("/sys/class/net")):
+            if name == "lo":
+                continue
+            try:
+                with open("/sys/class/net/%s/carrier" % name) as f:
+                    if f.read().strip() == "1":
+                        ifaces.append(name)
+            except OSError:
+                pass  # iface vanished mid-read
     except OSError:
         pass
-    return None
+    return ifaces
 
 
 def iface_bytes(iface):
@@ -38,17 +99,6 @@ def iface_bytes(iface):
         return rx, tx
     except OSError:
         return None
-
-
-def addr_of(iface):
-    try:
-        out = subprocess.run(["ip", "-j", "-4", "addr", "show", "dev", iface],
-                             capture_output=True, text=True, timeout=3).stdout
-        info = json.loads(out)
-        addrs = info[0].get("addr_info", []) if info else []
-        return addrs[0]["local"] if addrs else ""
-    except Exception:
-        return ""
 
 
 def fmt_rate(rate):
@@ -62,19 +112,50 @@ def fmt_rate(rate):
     suffix = PREFIXES[idx] + "B/s"
     num = "%.1f" % val
     # NBSP fill (regular spaces collapse in Pango); right-aligns the number
-    body = num.rjust(WIDTH - len(suffix), "\u00a0") + suffix
+    body = num.rjust(WIDTH - len(suffix), NBSP) + suffix
     return body[:WIDTH]  # defensive truncation; unreachable in decimal scale
 
 
-def emit(iface, down, up):
-    if iface:
-        text = "%s ↓ %s ↑" % (fmt_rate(down), fmt_rate(up))
+def segment(name, rates):
+    rx, tx = rates[name]
+    return ('<span foreground="%s">%s</span>'
+            '<span foreground="%s">↓%s</span>'
+            '<span foreground="%s">↑%s</span>'
+            % (C_DIM, short_name(name),
+               C_DOWN, fmt_rate(rx), C_UP, fmt_rate(tx)))
+
+
+SEP = ('%s<span foreground="%s">│</span>%s' % (NBSP, C_SEP, NBSP))
+
+
+def emit(names, rates):
+    if not names:
+        print(json.dumps({"text": "offline",
+                          "tooltip": "no interface with carrier",
+                          "class": "offline"}), flush=True)
+        return
+    if len(names) == 1:
+        # compact unlabeled form; name + address live in the tooltip
+        name = names[0]
+        rx, tx = rates[name]
+        text = ('<span foreground="%s">↓%s</span>'
+                '<span foreground="%s">↑%s</span>'
+                % (C_DOWN, fmt_rate(rx), C_UP, fmt_rate(tx)))
+        addr = addr_of(name)
         tooltip = "%s\n↓ %.1f B/s   ↑ %.1f B/s" % (
-            "%s (%s)" % (iface, addr_of(iface)) if addr_of(iface) else iface,
-            down, up)
+            "%s (%s)" % (name, addr) if addr else name,
+            rx, tx)
         cls = ""
     else:
-        text, tooltip, cls = "offline", "no default route", "offline"
+        text = SEP.join(segment(n, rates) for n in names)
+        blocks = []
+        for n in names:
+            addr = addr_of(n)
+            header = "%s (%s)" % (n, addr) if addr else n
+            blocks.append("%s\n↓ %.1f B/s   ↑ %.1f B/s"
+                          % (header, rates[n][0], rates[n][1]))
+        tooltip = "\n\n".join(blocks)
+        cls = ""
     print(json.dumps({"text": text, "tooltip": tooltip, "class": cls}),
           flush=True)
 
@@ -82,26 +163,25 @@ def emit(iface, down, up):
 def main():
     # waybar closes our stdout on reload/exit — die silently, no traceback
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    iface = None
-    prev = None
+    prev = {}  # iface -> (rx, tx) totals; key-set change forces a resample
     while True:
-        cur = default_iface()
-        if cur != iface:
-            iface, prev = cur, None  # resample on iface change
-        if iface:
-            now = iface_bytes(iface)
+        cur = active_ifaces()
+        if set(cur) != set(prev):
+            prev = {n: iface_bytes(n) for n in cur}
+            prev = {n: v for n, v in prev.items() if v is not None}
+        rates = {}
+        for n in cur:
+            now = iface_bytes(n)
             if now is None:
-                iface = None
-                emit(None, 0, 0)
-            elif prev is None:
-                emit(iface, 0, 0)
+                continue
+            old = prev.get(n)
+            if old is None:
+                rates[n] = (0.0, 0.0)  # first sample after (re)appearance
             else:
-                down = max(0, now[0] - prev[0]) / INTERVAL
-                up = max(0, now[1] - prev[1]) / INTERVAL
-                emit(iface, down, up)
-            prev = now
-        else:
-            emit(None, 0, 0)
+                rates[n] = (max(0, now[0] - old[0]) / INTERVAL,
+                            max(0, now[1] - old[1]) / INTERVAL)
+            prev[n] = now
+        emit(sorted(rates), rates)
         time.sleep(INTERVAL)
 
 

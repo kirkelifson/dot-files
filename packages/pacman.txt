@@ -106,11 +106,13 @@ postgresql
 
 # Networking & Security
 networkmanager
+iw                       # wifi link info (ssid/signal) for waybar-net-health hover
 python-pychromecast      # TV casting (tv yt — YouTube launch/queue via the cast protocol)
 cifs-utils
 smbclient
 nmap
 mtr
+tcpdump                  # wired-path packet capture (waybar-net-health diagnosis)
 openbsd-netcat
 gnupg
 qrencode

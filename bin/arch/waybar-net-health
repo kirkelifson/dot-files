@@ -1,33 +1,177 @@
 #!/usr/bin/env bash
-# Waybar custom module: connection quality (gateway latency + packet loss).
-# Emits waybar JSON: {"text", "class", "tooltip"} — class styled in waybar style.css:
-#   .good = green, .warn = amber, .bad = red
+# Waybar custom module: connection quality per interface (latency, jitter,
+# packet loss). One ping per interface WITH CARRIER (the same segment set as
+# bin/arch/waybar-net-rate), each bound to its own device so a second port or
+# Wi-Fi reports its own path instead of the default route's:
+#   target = that iface's default gateway, else its NM-learned DHCP gateway
+#   (nmcli IP4.GATEWAY — known even when NM didn't install a default route
+#   for the connection), else 1.1.1.1 forced via -I <iface>.
+# Jitter is ping's RTT mdev (mean deviation of round-trip times).
+#
+# BAR TEXT: "<iface> <latency>ms" per iface — latency rounded to whole ms
+# (sub-ms shows as ≤1ms); jitter is deliberately left to the hover. Each
+# segment is a Pango span colored by ITS OWN state (good/warn/✗), joined by
+# a dim · — one bad link never recolors the healthy ones.
+# TOOLTIP carries the interesting detail, all cheap to gather:
+#   per iface: ip → probe target, loss/avg/jitter at full ping precision, plus
+#     wired: negotiated link speed (sysfs) · wifi: ssid + signal strength (iw)
+#   footer: public IP, refreshed in the BACKGROUND at most every WAN_TTL —
+#     a hung curl never blocks the bar refresh.
+# Emits waybar JSON: {"text", "class", "tooltip"} — class styled in
+# style.css: .good = green, .warn = amber, .bad = red. warn when any link
+# loses packets, exceeds 50ms avg, or jitters beyond 10ms (jitter still
+# counts toward the warn class even though the bar text hides it).
 # Used by the "custom/net-health" module in .config/waybar/config.
 set -u
 
-# Ping target: default gateway if we have one, else a public address
-TARGET=$(ip route show default 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "via") print $(i + 1)}' | head -1)
-IFACE=$(ip route show default 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") print $(i + 1)}' | head -1)
-TARGET=${TARGET:-1.1.1.1}
+JITTER_WARN_MS=10
+AVG_WARN_MS=50
+WAN_TTL=600
+WAN_FILE=${XDG_RUNTIME_DIR:-/tmp}/waybar-net-health.wan
 
-OUT=$(ping -c 3 -W 2 -q "$TARGET" 2>/dev/null)
-LOSS=$(sed -n 's/.*, \([0-9.]*\)% packet loss.*/\1/p' <<<"$OUT")
-AVG=$(sed -n 's/.*= [0-9.]*\/\([0-9.]*\)\/.*/\1/p' <<<"$OUT")
-JIT=$(sed -n 's/.*= \([0-9.]*\/[0-9.]*\/[0-9.]*\/\)\([0-9.]*\).*/\2/p' <<<"$OUT")
+# carrier-ed interfaces except lo, sorted — mirrors net-rate's segment set
+IFACES=$(for d in /sys/class/net/*; do
+    [[ -e $d && ${d##*/} != lo ]] && [[ $(cat "$d/carrier" 2>/dev/null) == 1 ]] \
+        && basename "$d"
+done | sort)
 
-if [[ -z ${LOSS:-} || ${LOSS%%.*} -eq 100 ]]; then
-    printf '{"text": "net ✗", "class": "bad", "tooltip": "no response from %s"}\n' "$TARGET"
+gw_of() { # iface -> that device's own default-route gateway ("" if none)
+    ip route show default dev "$1" 2>/dev/null \
+        | awk '{for (i = 1; i <= NF; i++) if ($i == "via") print $(i + 1)}' \
+        | head -1
+}
+
+target_of() { # iface -> resolved probe target (kernel route, NM gateway, 1.1.1.1)
+    local t
+    t=$(gw_of "$1")
+    [[ -z $t ]] && t=$(nmcli -g IP4.GATEWAY device show "$1" 2>/dev/null | head -1)
+    [[ -z $t ]] && t=1.1.1.1
+    printf '%s\n' "$t"
+}
+
+probe() { # iface -> "loss avg jitter" on stdout; rc 1 = no response, then
+          # stdout carries just the probe target (probe runs in a command-
+          # substitution subshell, so globals set inside don't survive back)
+    local iface=$1 target out loss avg jit
+    # per-device gateway: kernel default route bound to this dev first, then
+    # NM's DHCP-learned gateway for the connection (a second WAN — e.g.
+    # ethernet to one router, wifi to another — gets its own gateway even
+    # when "never-default" kept NM from installing the route); 1.1.1.1 forced
+    # via -I is the last resort
+    target=$(target_of "$iface")
+    out=$(ping -c 3 -i 0.3 -W 2 -q -I "$iface" "$target" 2>/dev/null)
+    [[ -z $out ]] && { printf '%s\n' "$target"; return 1; }
+    loss=$(sed -n 's/.*, \([0-9.]*\)% packet loss.*/\1/p' <<<"$out")
+    avg=$(sed -n 's/.*= [0-9.]*\/\([0-9.]*\)\/.*/\1/p' <<<"$out")
+    jit=$(sed -n 's/.*= \([0-9.]*\/[0-9.]*\/[0-9.]*\/\)\([0-9.]*\).*/\2/p' <<<"$out")
+    [[ -z ${loss:-} || ${loss%%.*} -eq 100 ]] && { printf '%s\n' "$target"; return 1; }
+    printf '%s %s %s\n' "${loss:-0}" "${avg:-0}" "${jit:-0}"
+}
+
+# whole-ms bar-text rendering of the avg: sub-ms reads as ≤1 (never "<" —
+# waybar parses module text as Pango markup, a bare < breaks the label)
+lat_text() {
+    awk -v a="$1" 'BEGIN { v = a + 0
+        if (v > 0 && v < 1) print "≤1"
+        else printf "%.0f\n", v }'
+}
+
+# per-iface hover extra: link speed (wired) or ssid + signal (wifi)
+link_detail() {
+    local iface=$1 out ssid dbm spd
+    if [[ -d /sys/class/net/$iface/wireless ]] && command -v iw >/dev/null; then
+        out=$(iw dev "$iface" link 2>/dev/null)
+        ssid=$(sed -n 's/^[[:space:]]*SSID: //p' <<<"$out")
+        dbm=$(sed -n 's/^[[:space:]]*signal: \(-\?[0-9.]\+\).*/\1/p' <<<"$out")
+        if [[ -n $ssid ]]; then
+            printf '\nssid %s%s' "$ssid" "$(awk -v d="$dbm" 'BEGIN {
+                if (d == "") exit
+                p = (d + 100) * 2; if (p > 100) p = 100; if (p < 0) p = 0
+                printf "   signal %.0f%%", p }')"
+        fi
+    elif [[ -r /sys/class/net/$iface/speed ]]; then
+        spd=$(cat "/sys/class/net/$iface/speed" 2>/dev/null)
+        [[ $spd =~ ^[0-9]+$ && $spd -gt 0 ]] && printf '\nlink %sMb/s' "$spd"
+    fi
+}
+
+# refresh the public-IP cache in the background, at most once per TTL; the
+# stamp file is touched up front so a dead network costs one attempt per TTL
+wan_refresh() {
+    local age
+    age=$(( $(date +%s) - $(stat -c %Y "$WAN_FILE" 2>/dev/null || echo 0) ))
+    (( age < WAN_TTL )) && return 0
+    touch "$WAN_FILE" 2>/dev/null
+    (
+        ip=$(curl -4 -fs --max-time 3 https://api.ipify.org 2>/dev/null) || exit 0
+        umask 077
+        printf '%s' "$ip" > "$WAN_FILE.tmp" && mv "$WAN_FILE.tmp" "$WAN_FILE"
+    ) >/dev/null 2>&1 &
+}
+
+if [[ -z $IFACES ]]; then
+    printf '{"text": "net ✗", "class": "bad", "tooltip": "no interface with carrier"}\n'
     exit 0
 fi
 
-AVG=${AVG:-0}
-JIT=${JIT:-0}
+wan_refresh
 
-if awk -v l="$LOSS" -v a="$AVG" 'BEGIN { exit !(l > 0 || a > 50) }'; then
-    CLASS="warn"
-else
-    CLASS="good"
+# per-INTERFACE coloring via Pango spans: one dead or degraded link marks
+# only its own segment red/amber — a healthy parallel link stays green, and
+# the module-level class no longer paints the whole module (kept for the
+# all-links-down "net ✗" case, which has no markup)
+C_GOOD="#88bb88"
+C_WARN="#cc9966"
+C_BAD="#ff4444"
+C_SEP="#666670"
+NBSP=$'\u00a0'
+
+TEXT_PARTS=()
+TOOLTIP_PARTS=()
+CLASS="good"
+while read -r iface; do
+    if ! row=$(probe "$iface"); then
+        TEXT_PARTS+=("<span foreground=\"$C_BAD\">${iface}${NBSP}✗</span>")
+        TOOLTIP_PARTS+=("$iface: no response (probed ${row:-?})")
+        CLASS="bad"
+        continue
+    fi
+    read -r loss avg jit <<<"$row"
+    local_color=$C_GOOD
+    # warn: any link losing packets, too slow, or jittering too hard
+    if awk -v l="$loss" -v a="$avg" -v j="$jit" -v jt="$JITTER_WARN_MS" \
+          -v at="$AVG_WARN_MS" 'BEGIN { exit !(l > 0 || a > at || j > jt) }'; then
+        local_color=$C_WARN
+        [[ $CLASS == good ]] && CLASS="warn"
+    fi
+    TEXT_PARTS+=("<span foreground=\"$local_color\">${iface}${NBSP}$(lat_text "$avg")ms</span>")
+    addr=$(ip -j -4 addr show dev "$iface" 2>/dev/null | sed -n \
+        's/.*"local": *"\([0-9.]*\)".*/\1/p' | head -1)
+    gw=$(target_of "$iface")
+    TOOLTIP_PARTS+=("$iface${addr:+ ($addr)} → ${gw:-1.1.1.1}
+loss ${loss}%   avg ${avg}ms   jitter ${jit}ms$(link_detail "$iface")")
+done <<<"$IFACES"
+
+# join segments with a dim separator dot; NBSPs keep the gaps stable
+# (blanket NBSP replacement is gone — it would mangle the markup tags)
+SEP="<span foreground=\"$C_SEP\">·</span>"
+TEXT=""
+for i in "${!TEXT_PARTS[@]}"; do
+    (( i > 0 )) && TEXT+="$NBSP$SEP$NBSP"
+    TEXT+="${TEXT_PARTS[i]}"
+done
+TOOLTIP=$(printf '%s\n\n' "${TOOLTIP_PARTS[@]}")
+TOOLTIP=${TOOLTIP%$'\n\n'}
+FOOTER="click: re-probe"
+if [[ -s $WAN_FILE ]]; then
+    FOOTER="wan $(cat "$WAN_FILE") · $FOOTER"
 fi
+TOOLTIP+=$'\n\n'"$FOOTER"
+# JSON strings can't carry raw newlines or unescaped double quotes — the
+# markup spans in TEXT are full of the latter
+TEXT=${TEXT//\"/\\\"}
+TOOLTIP=${TOOLTIP//$'\n'/\\n}
+TOOLTIP=${TOOLTIP//\"/\\\"}
 
-printf '{"text": "%sms", "class": "%s", "tooltip": "%s  %s\\nloss %s%%   avg %sms   jitter %sms"}\n' \
-    "$AVG" "$CLASS" "$IFACE" "$TARGET" "$LOSS" "$AVG" "$JIT"
+printf '{"text": "%s", "class": "%s", "tooltip": "%s"}\n' \
+    "$TEXT" "$CLASS" "$TOOLTIP"
