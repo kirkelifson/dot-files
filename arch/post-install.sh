@@ -763,6 +763,24 @@ else
   echo "  No Wi-Fi device detected — skipped"
 fi
 
+step "Ethernet: Wake-on-LAN (magic packet) on every wired connection"
+# Remote wake-from-off: the BIOS toggles are the user's (Gigabyte B550
+# Vision D-P: Settings → Platform Power → Wake on LAN Enabled, ErP
+# Disabled, Restore AC Power Loss → Power On) — the OS cannot read or set
+# those. What the OS owns is the driver flag: NM re-applies wake-on-lan
+# `magic` at every connect, so suspend, shutdown and a power cycle all
+# leave the NIC armed (`sudo ethtool <iface>` shows `Wake-on: g`). The
+# default (`wake-on-lan: default`) leaves the driver whatever the BIOS
+# last left it — not durable.
+while IFS= read -r con; do
+  nmcli connection modify "$con" 802-3-ethernet.wake-on-lan magic \
+    || warn "could not set wake-on-lan on connection '$con'"
+  dev=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null \
+    | awk -F: -v c="$con" '$1 == c { print $4 }')
+  [ -n "$dev" ] && nmcli device reapply "$dev" >/dev/null 2>&1
+done < <(nmcli -t -f NAME,TYPE connection 2>/dev/null \
+  | awk -F: '$2 == "802-3-ethernet" { print $1 }')
+
 step "fwupd: firmware update metadata refresh (NVMe/GPU/motherboard)"
 if pacman -Q fwupd >/dev/null 2>&1; then
   rc=0
