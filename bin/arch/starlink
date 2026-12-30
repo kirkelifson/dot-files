@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+# starlink — manual switch of this desktop's WAN path to the Starlink dish.
+#
+# WHY MANUAL: the dish is a fallback, not a failover target. Nothing here
+# watches link state or fires automatically (an ethernet blip must never
+# silently move traffic onto a metered/latency-flapping satellite path) —
+# the human runs `starlink` when they want it and `starlink back` to return.
+#
+#   starlink               the TUI dashboard (default): live dish art with
+#                          shimmer (white/cyan = active, red = waiting,
+#                          muted blue = wired),
+#                          stats (path, ssid + signal, WAN IP, latency),
+#                          keys: s switch to dish · b back to wired ·
+#                          w enable Wi-Fi · r rescan · q quit.
+#                          The rust TUI (arch/starlink-tui/) builds lazily
+#                          on first run into ~/.cache/starlink-tui/ (cargo).
+#   starlink [on] [SECS]   non-interactive switch to the dish: keep rescanning
+#                          until the SSID appears (safe to run BEFORE the
+#                          dish is plugged in/powered — it just keeps
+#                          looking), connect, drop the wired LAN so the dish
+#                          actually carries the default route, verify real
+#                          WAN. SECS = optional search timeout; default:
+#                          forever, Ctrl-C anytime (nothing half-switched —
+#                          the wired path is only touched after the dish
+#                          connects).
+#   starlink toggle        flip between Starlink (Wi-Fi on) and wired
+#                          (Wi-Fi off). If the dish cannot associate,
+#                          restore the previous radio state.
+#   starlink back          activate ethernet, then disable Wi-Fi so no
+#                          other saved network can autojoin.
+#   starlink wifi on       enable Wi-Fi without requesting a WAN switch.
+#   starlink status        default route and any Wi-Fi radio block.
+#
+# SSID default "stargate"; override with STARLINK_SSID.
+# Host-neutral: device/profile names are discovered from NM, never hardcoded.
+#
+# PORTABILITY NOTE: mac support is wanted for this tool (see the header note
+# in arch/starlink-tui/src/main.rs) — share the same codebase, with this
+# wrapper's nmcli/NM wifi + route control swapped for a macOS equivalent
+# (networksetup / CoreWLAN) behind an OS abstraction.
+set -u
+
+SSID="${STARLINK_SSID:-stargate}"
+SCAN_INTERVAL=5          # s between wifi rescan cycles
+VERIFY_TRIES=12          # x 2s to confirm WAN through the dish after connect
+
+# Shared with the dashboard. PIL: mask the product photo's ground shadow,
+# set the panel to 175 and rim to 0, crop and resize to 432x160, then:
+# tapciify -i dish.png -w 54 -r --ratio 0.5 -a '  .::=+*#%@'
+# The template marks stars (o), signal paths (t/r) and the top face (f).
+# Only face cells take the soft reflection; the rim and stand stay still.
+# Resolve ~/bin before walking up to the repo: Cargo collapses .. before
+# following symlinks, so the logical path would point outside the checkout.
+script_path=$(realpath "${BASH_SOURCE[0]}") || exit 1
+TUI_SRC="${script_path%/bin/arch/*}/arch/starlink-tui"
+
+# shimmer SECS STATUS [waiting|working|wired]; zero renders one frame.
+shimmer() {
+    local secs=$1 status=$2 mood=${3:-waiting} f=0 end
+    local art="$TUI_SRC/src/dish.txt" rows
+    if [[ ! -r $art ]]; then
+        printf '%s\n' "$status"
+        sleep "$secs"
+        return
+    fi
+    mapfile -t rows < "$art"
+    end=$(( SECONDS + secs ))
+    while :; do
+        (( f == 0 )) || printf '\033[%dA' "$((${#rows[@]} + 1))"
+        SHIM_STATUS="$status" awk -v f="$f" -v mood="$mood" '
+            BEGIN {
+                # Match the TUI material and sweep speed. No live rates in the CLI.
+                if (mood == "working") split("51;80;111 94;195;213 51;139;168", pal)
+                else if (mood == "wired") split("52;65;85 131;155;185 82;108;141", pal)
+                else split("92;48;60 223;110;110 162;65;74", pal)
+                sweep = 5 + ((f * 0.7 + 36) % 72)
+            }
+            {
+                last = ""
+                for (x = 0; x < length; x++) {
+                    ch = substr($0, x + 1, 1)
+                    if (ch == " ") { printf " "; continue }
+                    if (ch == "o") {
+                        phase = (int(f * 1.75) + 17*x + 31*(NR-1) + 10) % 137
+                        ch = phase < 7 ? "✦" : (phase <= 22 || phase >= 122 ? "+" : "·")
+                        rgb = pal[ch == "✦" ? 2 : (ch == "+" ? 3 : 1)]
+                    } else if (ch == "t" || ch == "r") {
+                        if (mood != "waiting") { printf " "; continue }
+                        ch = "·"
+                        rgb = pal[(int(f * 1.75 / 4) + NR-1) % 10 < 2 ? 2 : 1]
+                    } else if (ch == "f") {
+                        ch = "░"
+                        d = (x + 2.5*(NR-6) - sweep) / 5.5
+                        light = exp(-d*d) + 0.24 * exp(-0.13*d*d)
+                        if (mood == "working") rgb = sprintf("%d;%d;%d", 41+56*light, 110+42*light, 146+40*light)
+                        else if (mood == "wired") rgb = sprintf("%d;%d;%d", 62+28*light, 83+34*light, 110+36*light)
+                        else rgb = sprintf("%d;%d;%d", 151+77*light, 57+51*light, 70+37*light)
+                    } else {
+                        rgb = pal[ch == "." ? 1 : (ch == ":" || ch == "=" ? 2 : 3)]
+                    }
+                    if (rgb != last) printf "\033[38;2;%sm", rgb
+                    printf "%s", ch
+                    last = rgb
+                }
+                printf "\033[0m\033[K\n"
+            }
+            END { printf "\033[2m%s\033[0m\033[K\n", ENVIRON["SHIM_STATUS"] }
+        ' "$art"
+        (( secs > 0 )) || break
+        sleep 0.07
+        (( f += 1 ))
+        (( SECONDS < end )) || break
+    done
+}
+
+nm_wifi_dev() {   # first wifi device NM knows, "" if none
+    # NOTE: `device status` uses the SHORT type names (wifi/ethernet); the
+    # 802-11-wireless long form only appears in `connection show` output.
+    nmcli -t -f DEVICE,TYPE device status 2>/dev/null \
+        | awk -F: '$2 == "wifi" { print $1; exit }'
+}
+
+active_con_of() {   # $1 = device → active connection NAME, "" if none
+    nmcli -t -f NAME,DEVICE,TYPE connection show --active 2>/dev/null \
+        | awk -F: -v d="$1" '$2 == d { print $1; exit }'
+}
+
+wired_profile() {   # an ethernet connection profile NAME; prefer one bound to
+                    # a device that exists, else any ethernet profile
+    local want_dev out
+    want_dev=$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null \
+        | awk -F: '$2 == "ethernet" { print $1; exit }')
+    out=$(nmcli -t -f NAME,DEVICE,TYPE connection show 2>/dev/null \
+        | awk -F: -v d="$want_dev" \
+            '$3 == "802-3-ethernet" && $2 == d { print $1; found=1; exit }
+             $3 == "802-3-ethernet" { seen=$1 }
+             END { if (! found) print seen }')
+    printf '%s\n' "$out"
+}
+
+default_route_dev() {
+    ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p'
+}
+
+wifi_ssid_now() {   # $1 = wifi device → connected ssid, "" if none
+    nmcli -t -f NAME,DEVICE,TYPE connection show --active 2>/dev/null \
+        | awk -F: -v d="$1" '$2 == d && $3 == "802-11-wireless" { print $1; exit }'
+}
+
+
+wifi_radio() {
+    case $(LC_ALL=C nmcli -t -f WIFI-HW,WIFI radio 2>/dev/null) in
+        disabled:*) echo blocked ;;
+        *:disabled) echo off ;;
+        *:enabled)  echo on ;;
+        *)          echo unknown ;;
+    esac
+}
+
+wifi_notice() {
+    case $(wifi_radio) in
+        blocked) echo 'Wi-Fi off — hardware blocked; check the wireless switch' ;;
+        off)     echo 'Wi-Fi off — run: starlink wifi on' ;;
+    esac
+}
+
+do_wifi_on() {
+    case $(wifi_radio) in
+        blocked) echo 'Wi-Fi hardware blocked; check the wireless switch' >&2; return 1 ;;
+        on) echo 'Wi-Fi already on'; return 0 ;;
+    esac
+    if nmcli radio wifi on && [[ $(wifi_radio) == on ]]; then
+        echo 'Wi-Fi on'
+    else
+        echo 'could not enable Wi-Fi — check NetworkManager' >&2
+        return 1
+    fi
+}
+
+do_status() {
+    local dev dev_ssid notice
+    notice=$(wifi_notice)
+    dev=$(default_route_dev)
+    [[ -z $dev ]] && { echo "default route: none${notice:+ · $notice}"; return 1; }
+    dev_ssid=$(wifi_ssid_now "$dev")
+    printf 'default path: %s%s%s\n' "$dev" "${dev_ssid:+ (ssid $dev_ssid)}" "${notice:+ · $notice}"
+}
+
+ride_dish() {   # $1 = wifi device: drop the wired path, verify WAN through
+                # the dish, print the verdict. Shared by fresh connects and
+                # the already-associated path (association alone does NOT
+                # move the default route off ethernet).
+    local want_dev=$1 wired n=1 ip_ok=""
+    # The dish is associated; keep Wi-Fi up even if WAN verification fails.
+    trap - EXIT
+    wired=$(active_con_of "$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null \
+        | awk -F: '$2 == "ethernet" { print $1; exit }')")
+    if [[ -n $wired ]]; then
+        nmcli connection down "$wired" >/dev/null 2>&1 \
+            && printf 'wired path (%s) down\n' "$wired"
+    fi
+    while (( n <= VERIFY_TRIES )); do
+        if [[ $(default_route_dev) == "$want_dev" ]] \
+           && ip_ok=$(curl -4 -fs --max-time 4 https://api.ipify.org 2>/dev/null); then
+            shimmer 0 "starlink active — WAN $ip_ok" working
+            printf '      (10.0.0.0/24 LAN unreachable while on starlink)\n'
+            return 0
+        fi
+        sleep 2
+        (( n += 1 ))
+    done
+    echo "connected to $SSID but no WAN through it (dish offline/not activated?)"
+    echo "run 'starlink back' to return to the wired LAN"
+    return 1
+}
+
+do_on() {
+    local want_dev tries="${1:-0}" waited=0 list notice
+    command -v nmcli >/dev/null 2>&1 || { echo "nmcli missing"; return 2; }
+    notice=$(wifi_notice)
+    [[ -z $notice ]] || { echo "$notice" >&2; return 1; }
+    want_dev=$(nm_wifi_dev)
+    [[ -z $want_dev ]] && { echo "no wifi device — nothing to switch"; return 2; }
+
+    if [[ $(wifi_ssid_now "$want_dev") == "$SSID" ]]; then
+        # associated with the dish already — still point the WAN at it
+        shimmer 0 "stargate already connected — switching WAN to it"
+        ride_dish "$want_dev"
+        return
+    fi
+
+    # wait for the dish to appear: rescan forever (or SECS), harmless to run
+    # before the dish is even powered — the shimmer animates while we wait
+    while :; do
+        list=$(nmcli -t -f SSID,IN-USE device wifi list ifname "$want_dev" \
+                   --rescan yes 2>/dev/null)
+        if grep -q "^$SSID:" <<<"$list"; then
+            printf 'stargate found — connecting…\n'
+            break
+        fi
+        if (( tries > 0 && waited >= tries )); then
+            printf 'no %s after %ss of searching — giving up (ethernet untouched)\n' \
+                "$SSID" "$tries"
+            return 1
+        fi
+        notice=$(wifi_notice)
+        [[ -z $notice ]] || { echo "$notice" >&2; return 1; }
+        shimmer "$SCAN_INTERVAL" \
+            "waiting for stargate… ${waited}s (ctrl-c aborts, ethernet untouched)"
+        (( waited += SCAN_INTERVAL ))
+    done
+
+    # connect: saved profile if one exists, else interactive (asks for PSK)
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$SSID"; then
+        nmcli connection up "$SSID" >/dev/null 2>&1 || {
+            echo "could not bring up the $SSID profile"; return 1; }
+    else
+        echo "no saved profile for $SSID — enter the dish password when asked"
+        nmcli --ask device wifi connect "$SSID" ifname "$want_dev" || {
+            echo "wifi connect failed"; return 1; }
+    fi
+
+    ride_dish "$want_dev"
+}
+
+disable_wifi() {
+    if nmcli radio wifi off; then
+        case $(wifi_radio) in
+            off|blocked) echo 'Wi-Fi off'; return 0 ;;
+        esac
+    fi
+    echo 'could not disable Wi-Fi — check NetworkManager' >&2
+    return 1
+}
+
+do_back() {
+    local profile wired_dev
+    command -v nmcli >/dev/null 2>&1 || { echo "nmcli missing"; return 2; }
+    profile=$(wired_profile)
+    if [[ -z $profile ]]; then
+        echo "no ethernet connection profile found — cannot switch back"
+        return 1
+    fi
+    printf 'bringing the wired path up (%s)…\n' "$profile"
+    nmcli connection up "$profile" >/dev/null 2>&1 || {
+        echo "could not activate $profile — is the cable plugged in?"
+        return 1
+    }
+    # Disable the radio directly: dropping just the dish allows autojoin.
+    local wifi_dev
+    wifi_dev=$(nm_wifi_dev)
+    disable_wifi || return 1
+    # verify
+    local n=1 ip_ok=""
+    while (( n <= VERIFY_TRIES )); do
+        if wired_dev=$(default_route_dev) && [[ $wired_dev != "$wifi_dev" ]] \
+           && ip_ok=$(curl -4 -fs --max-time 4 https://api.ipify.org 2>/dev/null); then
+            shimmer 0 "ethernet restored — WAN $ip_ok" wired
+            return 0
+        fi
+        sleep 2
+        (( n += 1 ))
+    done
+    echo "wired profile is up but no WAN through it — check the cable/gateway"
+    return 1
+}
+
+tui_bin() {   # the rust TUI binary, built lazily on first run (kit ships
+              # source only — arch/starlink-tui/); repo stays binary-free
+    local src=$TUI_SRC bin
+    bin="${XDG_CACHE_HOME:-$HOME/.cache}/starlink-tui/release/starlink-tui"
+    if command -v cargo >/dev/null 2>&1 \
+       && { [[ ! -x $bin ]] || [[ $src/src/main.rs -nt $bin ]] \
+            || [[ $src/src/dish.txt -nt $bin ]] || [[ $src/Cargo.toml -nt $bin ]]; }; then
+        printf 'building starlink-tui (first run compiles, ~1 min)…\n' >&2
+        CARGO_TARGET_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/starlink-tui" \
+            cargo build --release --manifest-path "$src/Cargo.toml" --quiet \
+            || { echo "build failed — use: starlink on|back|status" >&2; return 1; }
+    fi
+    [[ -x $bin ]] || { echo "no tui binary and no cargo — use: starlink on|back|status" >&2; return 1; }
+    printf '%s\n' "$bin"
+}
+
+case ${1:-tui} in
+    tui|dash|watch|"")
+        bin=$(tui_bin) && exec "$bin"
+        exit 1 ;;
+    toggle|flip)
+        # If toggle powers up the radio, undo that on failure or Ctrl-C
+        # before association. Never leave another saved network connected.
+        if [[ $(wifi_radio) == off ]]; then
+            do_wifi_on || exit 1
+            trap disable_wifi EXIT
+            do_on "${2:-0}"
+        elif [[ $(wifi_ssid_now "$(nm_wifi_dev)") == "$SSID" ]]; then
+            do_back
+        else
+            do_on "${2:-0}"
+        fi ;;
+    on)     shift 2>/dev/null; do_on "${1:-0}" ;;
+    back|off) do_back ;;
+    wifi)   [[ ${2:-} == on && $# == 2 ]] || { echo 'usage: starlink wifi on' >&2; exit 2; }
+            do_wifi_on ;;
+    status) do_status ;;
+    *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
