@@ -12,20 +12,20 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 2. Security
 
-- [ ] Pin Homebrew installer to a reviewed commit SHA instead of `HEAD` (no upstream checksum exists). (`install:52`)
-- [ ] Pin mise bootstrap: `curl -fsSL https://mise.run | MISE_VERSION=<ver> sh`. (`install:580`)
-- [ ] Pin actionlint download to a tagged release w/ checksums instead of `main`. (`.github/workflows/lint.yml:63`)
-- [ ] Hash-pin the ChatGPT/Codex installer like every other download (`fetch_pinned_asset` pattern) — currently curl|bash as **root**. (`arch/post-install.sh:569-585`)
-- [ ] Delete the `curl|pacman` fallback for pacman-gaming.txt (pulls from GitHub master as root); require the file in the preflight instead. (`arch/post-install.sh:186`)
-- [ ] Scope `brew trust`: whole-tap grant is forever + covers future formulas. Least-privilege: `brew trust --formula coursier/formulas/coursier`; keep whole-tap for terraform-linters. (`install:62-65`, fix the boilerplate comment)
-- [ ] Add sha256 check to the Gohu font tarball download (pinned v3.4.0 already). (`install_fonts`)
-- [ ] Decide on arch firewall: sshd listens on all interfaces, kit installs no firewall, comment says "filter at the firewall if LAN-only matters". Add an nftables/ufw step to post-install or drop the claim. (`arch/post-install.sh:332-360`)
-- [ ] `aur-build.sh` glob anchor: `pacman -U "$BUILD/$pkg/$pkg-"*.pkg.tar.zst` lacks the `[0-9]*` anchor post-install.sh:452 already added — `-debug` split packages get swept in. (`arch/aur-build.sh:55`)
-- [ ] Optional hardening: refuse any disk containing a bootable NTFS in autostart.sh (BitLocker-off Windows disks currently only guarded by the typed protect list). (`arch/autostart.sh:97`)
-- [ ] Accept-or-change: gui-env.sh LaunchAgent executes the repo-tracked script at every login (repo compromise = login code exec). (`.github/../macos/gui-env.sh`)
-- [ ] Verify `launchctl setenv PATH` still reaches Dock-launched apps on current macOS; if not, switch gui-env.sh to `sudo launchctl config user path`. (`.github/../macos/gui-env.sh`)
-- [ ] Personal-choice: `.gitconfig` `nuke` force-deletes remote branches unconfirmed; `change-commits` uses deprecated `git filter-branch` with fragile quoting → `git filter-repo`.
-- [ ] Paranoia-only: aur-build.sh verifies PGP keys exist but not that fingerprints match `validpgpkeys`. (`arch/aur-build.sh:30-41`)
+- [x] Pin Homebrew installer to a reviewed commit SHA instead of `HEAD` (no upstream checksum exists). (`install:52`) — DONE: pinned d76ed6a (2026-12-30), deliberate-bump comment.
+- [x] Pin mise bootstrap: `curl -fsSL https://mise.run | MISE_VERSION=<ver> sh`. (`install:580`) — DONE: MISE_VERSION=v2026.12.21.
+- [x] Pin actionlint download to a tagged release w/ checksums instead of `main`. (`.github/workflows/lint.yml:63`) — DONE: v1.7.12 + sha256 verify; curl|bash script removed.
+- [x] Hash-pin the ChatGPT/Codex installer like every other download (`fetch_pinned_asset` pattern) — currently curl|bash as **root**. (`arch/post-install.sh:569-585`) — DONE: sha256 gate (0118dced…, reviewed 2026-12-30), warn-and-skip on mismatch.
+- [x] Delete the `curl|pacman` fallback for pacman-gaming.txt (pulls from GitHub master as root); require the file in the preflight instead. (`arch/post-install.sh:186`) — DONE: fallback + GAMING_LIST_URL deleted; preflight requires the file.
+- [x] Scope `brew trust`: whole-tap grant is forever + covers future formulas. Least-privilege: `brew trust --formula coursier/formulas/coursier`; keep whole-tap for terraform-linters. (`install:62-65`, fix the boilerplate comment) — DONE: per-item grants, new taps added deliberately.
+- [x] Add sha256 check to the Gohu font tarball download (pinned v3.4.0 already). (`install_fonts`) — DONE: bumped to v3.5.1 + sha256 gate (b56a359a…); test_install.py 14/14 green.
+- [x] Decide on arch firewall: sshd listens on all interfaces, kit installs no firewall, comment says "filter at the firewall if LAN-only matters". Add an nftables/ufw step to post-install or drop the claim. (`arch/post-install.sh:332-360`) — DONE: nftables step (LAN-only inbound: 8631, Sunshine, avahi; v4 private ranges incl. CGNAT; established-first so the post-install session survives). Validate via arch/test/run-vm-test.sh before next reinstall.
+- [x] `aur-build.sh` glob anchor: `pacman -U "$BUILD/$pkg/$pkg-"*.pkg.tar.zst` lacks the `[0-9]*` anchor post-install.sh:452 already added — `-debug` split packages get swept in. (`arch/aur-build.sh:55`) — DONE: anchor added, mirrors the paru fix.
+- [x] Optional hardening: refuse any disk containing a bootable NTFS in autostart.sh (BitLocker-off Windows disks currently only guarded by the typed protect list). (`arch/autostart.sh:97`) — DONE: candidate hint + hard guard match BitLocker OR NTFS; escape hatch unchanged.
+- [x] Accept-or-change: gui-env.sh LaunchAgent executes the repo-tracked script at every login (repo compromise = login code exec). (`macos/gui-env.sh`) — ACCEPTED by decision: same trust model as everything dot-files links.
+- [x] Verify `launchctl setenv PATH` still reaches Dock-launched apps on current macOS; if not, switch gui-env.sh to `sudo launchctl config user path`. (`macos/gui-env.sh`) — VERIFIED live 2026-12-30: a launchd GUI-spawned probe process saw the full managed PATH; mechanism not deprecated. Note added to gui-env.sh header.
+- [x] Personal-choice: `.gitconfig` `nuke` force-deletes remote branches unconfirmed; `change-commits` uses deprecated `git filter-branch` with fragile quoting → `git filter-repo`. — KEPT by decision: both aliases stay as-is.
+- [x] Paranoia-only: aur-build.sh verifies PGP keys exist but not that fingerprints match `validpgpkeys`. (`arch/aur-build.sh:30-41`) — SKIPPED by decision: gpg --recv-keys with a full fingerprint refuses mismatched keys; re-verification would be theater.
 
 ## 3. Stale versions / drift
 
