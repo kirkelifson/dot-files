@@ -36,7 +36,8 @@ the `https://hermes.marg.town:8643` API endpoint used by group chats:
 [HERMES-RESTORE.md](HERMES-RESTORE.md). Short version:
 
 - `hermes-backup` — tar `~/.hermes` (includes `.env` secrets; excludes
-  regenerable `cache/`, `logs/`, `tools/`, `installs/`, `hermes-agent/`)
+  regenerable `cache/`, `logs/`, `tools/`, `installs/`, `hermes-agent/`,
+  `node_modules/`, `state-snapshots/`)
   to `~/hermes-backup-<date>.tar.gz`.
 - `hermes-restore <archive>` — fresh-install path: installs Hermes,
   extracts the home, installs the TLS terminator units, re-registers this
@@ -157,6 +158,8 @@ post-install.
 | `stock-quote` | Mod+Shift+y — terminal quote loop: type a ticker + Enter for price/change, day + 52-wk ranges, prev close, 10-day avg volume, mkt cap, P/E, beta, dividend, margins, analyst consensus, last EPS surprise, a news headline; text stays editable for the next lookup, Ctrl+C quits. 60 s disk cache → Finnhub free key (`~/.config/stock-quote/finnhub-key`, required — the only source; no browser fallback, so no chromium and no keyring prompts) |
 | `screensaver` | The idle chain's control point: randomized screensaver fish on the UNLOCKED idle path (aquarium / matrix / bonsai / pipes — registry at the top of the script, only installed entries run; auto at 300s, any input dismisses it (never auto-locks); `manual`/`toggle` = Mod+a starts one on demand (input dismisses, never auto-locks; the key toggles it off; keepawake ⚡ blocks starts too), `start-force` = real lock now (Mod+Shift+l), `blank` (screen off 10 min into a lock — ignores `idle-gate` on purpose: a manual lock always gets burn-in protection; the session stays locked, any input wakes the sign-in view), `stop`, `lock`, `should-lock`, `list`. Watcher + follower are systemd-run --user units. Auto paths consult `idle-gate` |
 | `idle-gate` / `idle-resume` | Choke points for swayidle timeouts: gate skips while screensaver shouldn't fire (keepawake ⚡ flag, a fullscreen window, or a capture from a REAL source — `*.monitor` captures like cava don't count); resume covers return-to-desk lock-on-input |
+| `sway-window` *(helper)* | Shared bin/arch Python module (no extension): maps a tmux client tty or surface pid to its sway window; consumed by `notify-send` and `hermes-follow` |
+| `fish-wrapper` *(internal)* | Spawned by the screensaver's foot window — makes the idle fish dismissible by any mouse motion/keypress without ever auto-locking |
 | `autotile` | workspace re-arranging on demand only (no daemon): `retile` = Mod+Shift+t applies the row grid / master-stack now, Mod+Shift+e swaps halves. Spawns place themselves via `smart-term` (long-axis pre-split) instead |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus; Picture-in-Picture overlays stay opaque |
 | `pip-toggle` | Mod+Ctrl+p: flips the Picture-in-Picture window between tiled-in-the-grid and floating+sticky overlay (all workspaces); remembers the overlay frame |
@@ -297,6 +300,8 @@ Functions in `~/.config/fish/functions/`.
 | `bt-watch` | Live signal strength for one Bluetooth device |
 | `dotfiles-lint` | Run the dot-files CI lint suite locally (shellcheck/fish -n/Brewfile/actionlint/gitleaks) |
 | `fish_prompt` | Custom prompt; failed commands are logged to `failed_history` by the postexec hook in config.fish |
+| `ssh-load` | Add the default SSH keys to the agent (skips keys already held; keychain-backed on macOS; also run by `install`) |
+| `tmux-quit` | Show the panes of a tmux session (default: the current one), confirm, then kill that session |
 
 Default fzf bindings (Ctrl+T / Ctrl+R / Alt+C) come from `fzf --fish`,
 sourced in the interactive block.

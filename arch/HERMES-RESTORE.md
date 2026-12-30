@@ -12,7 +12,8 @@ scoped to this machine.
 - `bin/arch/hermes-backup` — tar `~/.hermes` (config, .env secrets, state.db,
   sessions, skills, profiles, cron, memories) to
   `~/hermes-backup-<date>.tar.gz`. Excludes regenerable state: `cache/`,
-  `logs/`, `tools/`, `hermes-agent/`, `node_modules/`. The archive contains
+  `logs/`, `tools/`, `installs/`, `hermes-agent/`, `node_modules/`,
+  `state-snapshots/`. The archive contains
   secrets — guard it like a key.
 - `bin/arch/hermes-restore <archive>` — fresh-install path: installs Hermes,
   extracts the home, installs the TLS terminator units from

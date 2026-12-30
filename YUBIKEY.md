@@ -106,7 +106,8 @@ Two things people conflate:
 
 ## 4. macOS
 
-- Packages: `ykman` + `pam-u2f` (already in the root `Brewfile`; the formula
+- Packages: `ykman` + `pam-u2f` — NOT in the Brewfile, install manually:
+  `brew install ykman pam-u2f` (the formula
   ships the module at `$(brew --prefix)/opt/pam-u2f/lib/pam/pam_u2f.so`).
 
   ```bash

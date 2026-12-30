@@ -86,7 +86,7 @@ it). Group layouts are opt-in: `$mod+Shift+t` applies the row grid now.
 | `$mod+b` / `$mod+v` | split horizontally (right) / vertically (below) |
 | `$mod+h` / `$mod+l` | quick-nudge resize: shrink / grow width 40 px |
 | `$mod+e` | toggle split ↔ tabbed layout |
-| `$mod+a` | (unbound — no window manager daemon runs; spawn-time smart splits handle placement, `$mod+Shift+t` re-grids a workspace on demand) |
+| `$mod+a` | no layout-daemon split binding here (spawn-time smart splits handle placement, `$mod+Shift+t` re-grids a workspace on demand); as an APP binding, `$mod+a` toggles the screensaver (see Apps) |
 | `$mod+t` | workspace layout: tabbed |
 | `$mod+u` | workspace layout: stacking (`$mod+s` is screenshot) |
 | `$mod+g` | workspace layout: back to plain tiling (splith) |
@@ -227,5 +227,5 @@ default Vim/Neovim behavior are listed.
 
 - foot terminal: no custom key bindings
 - Firefox/swaylock/mako: stock keybindings
-- Moonlight client (on the laptop, prometheus) — its shortcuts live there,
+- Moonlight client (on the laptop) — its shortcuts live there,
   not on this machine

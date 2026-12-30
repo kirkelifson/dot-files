@@ -45,6 +45,10 @@ Use `./install --link-only` for an offline relink without package, plugin, font,
 | `.config/mako/` | Notification daemon config (persistent top-right toasts; linked on Linux only, not Omarchy) |
 | `.config/gtk-3.0/`, `.config/gtk-4.0/` | Dark-theme defaults for GTK apps (linked on Linux only, not Omarchy) |
 | `bun-globals.txt` | JS packages installed globally on every platform with bun (pi coding agent, Cloudflare CLI) |
+| `.config/nvim/` | Neovim config (vim.pack plugins; the daily driver) |
+| `.config/waybar/` | Waybar status bar config + wifi module helper |
+| `.config/fastfetch/` | fastfetch sysinfo config |
+| `.config/cava/` | cava audio visualizer (gradient + spectrogram shaders) |
 | `.config/mpv/mpv.conf` | mpv subtitle/OSD font size (~10% of player height, scales with the window) |
 
 ### FreeBSD
@@ -97,7 +101,7 @@ tai --force myproj        # duplicate session even if one exists
 tai -H pi myproj          # pick the leading harness (default hermes)
 ```
 
-Edit the projects root and default harness at the top of `bin/tai` (`TAI_PROJECTS_DIR`, `TAI_HARNESS`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
+Edit the projects root and default harness via env vars `TAI_PROJECTS_DIR` / `TAI_HARNESS` (in-script defaults live at the top of `bin/tai`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
 
 **Notifications carry the source workspace.** A `bin/arch/notify-send` wrapper shadows `/usr/bin` (Linux fish puts `~/bin/arch` ahead of `/usr/bin`): it resolves the calling process to a sway window (direct pids in the tree, or for tmux panes via `$TMUX` → session → client pty → window) and prefixes the notification body with `[wN]`. Windowless daemons send untagged notifications — resolution is best-effort and never blocks or drops an alert.
 
@@ -116,7 +120,7 @@ them to the command line so you can fix and re-run. Ctrl+C-terminated
 commands (exit 130) are left alone. It can feel surprising the first time a
 failed command "comes back."
 
-**`node = "lts"` or `"latest"` in `.config/mise/config.toml`** resolves dynamically at install time. If you reinstall later, you may get a different version than what's currently active. Pin to a specific version (like the other tools already are) if reproducibility matters.
+**`node` is pinned in `.config/mise/config.toml`** (currently `node = "26"`), like the other tools — no dynamic `lts`/`latest` resolution, so reinstalls reproduce the same version.
 
 **mise can detect idiomatic version files** (`.nvmrc`, `.ruby-version`, `Gemfile`, `go.mod`, etc.) inside a project directory and prefers them over `~/.config/mise/config.toml`. Enable the relevant tools with `mise settings set idiomatic_version_file_enable_tools ruby,node,python,go`, or use an explicit project `mise.toml`.
 
@@ -141,4 +145,4 @@ The repo stores the config at `.config/ghostty/config` — don't edit the symlin
 
 **`ulimit -n 4096`** is raised in interactive shells to avoid "too many open files" errors in Rails/dev. It does not affect non-interactive shells or scripts.
 
-**mise is skipped when devenv is active.** If `$DEVENV_PROFILE` or `$DEVENV_ROOT` is set, `mise activate` is not loaded. This prevents conflicts when using Nix/devenv for per-project tooling.
+**mise is skipped when devenv is active.** If `$DEVENV_PROFILE` or `$DEVENV_ROOT` is set, the mise shims dir is not added to PATH (shims-first policy — config.fish never uses `mise activate`). This prevents conflicts when using Nix/devenv for per-project tooling.
