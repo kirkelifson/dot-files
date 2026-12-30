@@ -45,6 +45,7 @@ mosh
 # Editors
 vim
 neovim
+tree-sitter-cli # compiles nvim-treesitter parsers (nvim config auto-installs them on filetype)
 
 # Git & Version Control
 gh

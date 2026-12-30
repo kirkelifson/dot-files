@@ -12,6 +12,7 @@ git-lfs
 fish
 neovim
 vim
+tree-sitter-cli # compiles nvim-treesitter parsers (nvim config auto-installs them on filetype)
 tmux
 fzf
 fd-find
