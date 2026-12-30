@@ -178,8 +178,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: vmactions/freebsd-vm@v1
         with:
-          # Matches freeman's release (15.2-RELEASE) — CI tests what's actually
-          # deployed; bump deliberately alongside host upgrades.
+          # Matches freeman's release (15.2-RELEASE since the 2026-12-30
+          # upgrade) — CI tests what's actually deployed; bump deliberately
+          # alongside host upgrades.
           release: '15.2'
           usesh: true
           prepare: pkg install -y bash sudo git curl python3
