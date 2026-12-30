@@ -63,15 +63,15 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 5. Unused / cruft
 
-- [ ] Dedupe claude-code: brew cask vs `@anthropic-ai/claude-code` (bun-globals) vs VS Code ext — pick one channel. (`Brewfile:128`, `bun-globals.txt`)
-- [ ] Dedupe codex: brew cask vs `@openai/codex` (bun-globals) — pick one channel. (`Brewfile:147`, `bun-globals.txt`)
-- [ ] `btop` listed twice in pacman.txt. (`packages/pacman.txt:17,256`)
-- [ ] Docker Desktop leftovers: `config.fish:1-3` boilerplate w/ hardcoded `/Users/kirk` (→ local.fish) and tracked `.config/fish/completions/docker.fish` (repo engine is podman).
-- [ ] `.config/fish/completions/mise.fish` is a tracked generated file — gitignore like grok/gork/bun completions.
-- [ ] Drop unused cava themes (`themes/solarized_dark`, `tricolor`) — own gradient defined, only shaders referenced.
-- [ ] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately.
+- [x] Dedupe claude-code: brew cask vs `@anthropic-ai/claude-code` (bun-globals) vs VS Code ext — pick one channel. (`Brewfile:128`, `bun-globals.txt`) — DONE: brew cask removed (repo + machine), stray native ~/.local/bin/claude removed; bun is the one channel (verified: claude 2.1.337 via ~/.bun).
+- [x] Dedupe codex: brew cask vs `@openai/codex` (bun-globals) — pick one channel. (`Brewfile:147`, `bun-globals.txt`) — DONE: brew cask removed; bun only (codex-cli 0.175.0 verified).
+- [x] `btop` listed twice in pacman.txt. (`packages/pacman.txt:17,256`) — ALREADY RESOLVED: single occurrence in pacman.txt (audit line refs were stale).
+- [x] Docker Desktop leftovers: `config.fish:1-3` boilerplate w/ hardcoded `/Users/kirk` (→ local.fish) and tracked `.config/fish/completions/docker.fish` (repo engine is podman). — DONE: block replaced with a host-local pointer comment; docker.fish gitignored (kept locally).
+- [x] `.config/fish/completions/mise.fish` is a tracked generated file — gitignore like grok/gork/bun completions. — DONE: gitignored, untracked.
+- [x] Drop unused cava themes (`themes/solarized_dark`, `tricolor`) — own gradient defined, only shaders referenced. — DONE.
+- [x] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately.
 - [ ] `.ripgreprc` excludes `git/*`, probably meant `!.git/`.
-- [ ] Hardcoded usernames in tracked files: `update-sddm-background:19` (`xtc` fallback) and `arch/sway/config` default wallpaper `/home/xtc/...` — both violate the host-neutral rule.
+- [x] Hardcoded usernames in tracked files: `update-sddm-background:19` (`xtc` fallback) and `arch/sway/config` default wallpaper `/home/xtc/...` — both violate the host-neutral rule. — DONE: $USER fallback + ~ wallpaper path (sway expands ~; waylust expanduser()s).
 
 ## 6. Test / CI coverage gaps
 
