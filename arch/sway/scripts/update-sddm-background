@@ -16,7 +16,7 @@
 # Idempotent: re-run after every set-wallpaper to refresh the login screen.
 set -euo pipefail
 
-USER_NAME=${SUDO_USER:-xtc}
+USER_NAME=${SUDO_USER:-$USER}
 USER_HOME=$(getent passwd "$USER_NAME" | cut -d: -f6)
 WALL_DIR="$USER_HOME/.config/sway/wallpapers"
 SWAY_CFG="$USER_HOME/.config/sway/config"

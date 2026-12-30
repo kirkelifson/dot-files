@@ -334,7 +334,7 @@ bindsym $mod+n exec ~/.config/sway/scripts/toggle-nightlight
 # Generated tiles live in ~/.config/sway/wallpapers/; regenerate with
 # ~/.config/sway/scripts/generate-wallpapers and pick interactively with
 # $mod+w or:  set-wallpaper <name>
-output * bg /home/xtc/.config/sway/wallpapers/fish-scales.png tile
+output * bg ~/.config/sway/wallpapers/fish-scales.png tile
 bindsym $mod+w exec env PATH="$HOME/bin/arch:$PATH" ~/.config/sway/scripts/set-wallpaper
 
 ######## Rules ########
