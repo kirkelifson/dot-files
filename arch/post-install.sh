@@ -632,12 +632,20 @@ step "ChatGPT desktop app (Codex GUI) — official OpenAI pacman repo"
 if pacman -Q chatgpt-bin >/dev/null 2>&1; then
   echo "  chatgpt-bin $(pacman -Q chatgpt-bin | awk '{print $2}') — updates come with pacman -Syu"
 else
+  # The installer bootstraps the signed OpenAI pacman repo (its key
+  # fingerprint is checked inside). It still runs as ROOT, so hash-pin it:
+  # on mismatch, warn instead of executing whatever the CDN serves. Re-pin
+  # deliberately after reviewing a changed upstream script.
+  AI_INSTALLER_SHA256=0118dced6b62a378d590d7f93a426c9658bb56ac2611faa947f4e953297c14fa # 2026-12-30
   AI_INSTALLER=$(mktemp)
-  curl --proto '=https' --tlsv1.2 -fsL -o "$AI_INSTALLER" \
+  if curl --proto '=https' --tlsv1.2 -fsL -o "$AI_INSTALLER" \
     https://persistent.oaistatic.com/codex-app-prod/linux/install-arch.sh \
-    || warn "could not download the official OpenAI installer — see learn.chatgpt.com/docs/linux/linux-app"
-  [[ -s $AI_INSTALLER ]] && { bash "$AI_INSTALLER" \
-    || warn "OpenAI installer failed — download it and run 'sudo bash install-arch.sh' manually"; }
+    && [[ $(sha256sum "$AI_INSTALLER" | awk '{print $1}') == "$AI_INSTALLER_SHA256" ]]; then
+    bash "$AI_INSTALLER" \
+      || warn "OpenAI installer failed — download it and run 'sudo bash install-arch.sh' manually"
+  else
+    warn "OpenAI installer missing or hash-mismatched — install manually per learn.chatgpt.com/docs/linux/linux-app, then update AI_INSTALLER_SHA256 in post-install.sh"
+  fi
   rm -f "$AI_INSTALLER"
 fi
 
