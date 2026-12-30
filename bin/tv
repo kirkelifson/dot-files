@@ -27,6 +27,7 @@
 #   tv yt <name|url|id>...
 #                      wake the TV if needed, open YouTube on it, play the
 #                      first stream and queue the rest (names in tv-streams).
+#   tv mute [on|off]   mute/unmute the TV (no arg toggles).
 #   tv wake            WoL the TV (TCL standby is shallow; takes ~15-20s).
 #   tv status          TV presence, sunshine state, current capture target.
 #
@@ -273,39 +274,37 @@ cmd_off() {
     conf_set_capture ""
 }
 
-# --- YouTube casting ----------------------------------------------------------
+# --- cast plumbing ------------------------------------------------------------
 
-STREAMS_FILE="${0%/*}/tv-streams"
+# connect prelude: prepended to every snippet cast_py runs — gives it `ip`
+# (argv[1]), the snippet's own args (argv[2:]) and a connected `cc`.
+CAST_PRELUDE='import sys, time
+from pychromecast import Chromecast
+from pychromecast.discovery import CastBrowser, SimpleCastListener
 
-yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
-    case "$1" in
-        *youtube.com/*v=* | *youtu.be/* | *youtube.com/live/*)
-            printf '%s\n' "$1" | sed -n \
-                's/.*[?&]v=\([A-Za-z0-9_-]\{11\}\).*/\1/p;
-                 s/.*youtu\.be\/\([A-Za-z0-9_-]\{11\}\).*/\1/p;
-                 s/.*\/live\/\([A-Za-z0-9_-]\{11\}\).*/\1/p'
-            ;;
-        ???????????)
-            printf '%s\n' "$1"  # a bare 11-char video id
-            ;;
-        *)
-            [ -f "$STREAMS_FILE" ] && \
-                awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' \
-                    "$STREAMS_FILE"
-            ;;
-    esac
-}
+ip, args = sys.argv[1], sys.argv[2:]
+try:
+    cc = Chromecast(host=ip)            # pychromecast <= 14: direct by host
+except TypeError:
+    # newer API needs a CastInfo from the browser (zeroconf is broken on
+    # this host — pin the known TV ip instead)
+    cb = CastBrowser(SimpleCastListener(), known_hosts=[ip])
+    cb.start_discovery()
+    info = None
+    for _ in range(12):
+        time.sleep(1)
+        if cb.devices:
+            info = next(iter(cb.devices.values()))
+            break
+    if info is None:
+        sys.exit("tv: cast handshake stalled (panel still waking?) — retry in 20s")
+    cc = Chromecast(cast_info=info)
+cc.wait(20)
+'
 
-cmd_yt() { # tv yt <name|url|id>... — wake the TV if needed, open YouTube,
-           # play the first id and queue the rest. pychromecast comes from
-           # pacman (python-pychromecast) or a self-bootstrapped venv.
-    [ $# -ge 1 ] || die "usage: tv yt <name|url|id> [more...]  (names: $(grep -v '^#' "$STREAMS_FILE" 2>/dev/null | awk 'NF { printf "%s ", $1 }'))"
-    ids=""
-    for a in "$@"; do
-        id=$(yt_id "$a")
-        [ -n "$id" ] || die "unknown stream or bad video id: $a"
-        ids="$ids $id"
-    done
+cast_py() { # cast_py [args...] — run the python snippet on stdin against the
+            # TV: wakes it if asleep, resolves the venv, connects (`cc`),
+            # passes args as argv[2:]. The TV ip is argv[1].
     ip=$(tv_ip)
     [ -n "$ip" ] || die "no Google TV named \"$TV_NAME\" found via mDNS"
     # a receiver that answers mDNS but stalls the cast handshake is asleep,
@@ -334,31 +333,28 @@ cmd_yt() { # tv yt <name|url|id>... — wake the TV if needed, open YouTube,
         fi
         PY="$venv/bin/python"
     fi
+    # the snippet arrives on stdin; the unquoted heredoc splices in the
+    # prelude and the snippet without re-expanding either
+    "$PY" - "$ip" "$@" <<EOF
+$CAST_PRELUDE
+$(cat)
+EOF
+}
+
+cmd_yt() { # tv yt <name|url|id>... — wake the TV if needed, open YouTube,
+           # play the first id and queue the rest (names in tv-streams).
+    [ $# -ge 1 ] || die "usage: tv yt <name|url|id> [more...]  (names: $(grep -v '^#' "$STREAMS_FILE" 2>/dev/null | awk 'NF { printf "%s ", $1 }'))"
+    ids=""
+    for a in "$@"; do
+        id=$(yt_id "$a")
+        [ -n "$id" ] || die "unknown stream or bad video id: $a"
+        ids="$ids $id"
+    done
     # shellcheck disable=SC2086
-    "$PY" - "$ip"$ids <<'EOF' || die "youtube cast failed"
-import sys, time
-from pychromecast import Chromecast
+    cast_py $ids <<'EOF' || die "youtube cast failed"
 from pychromecast.controllers.youtube import YouTubeController
 
-ip, ids = sys.argv[1], sys.argv[2:]
-try:
-    cc = Chromecast(host=ip)            # pychromecast <= 14: direct by host
-except TypeError:
-    # newer API needs a CastInfo from the browser (zeroconf is broken on
-    # this host — pin the known TV ip instead)
-    from pychromecast.discovery import CastBrowser, SimpleCastListener
-    cb = CastBrowser(SimpleCastListener(), known_hosts=[ip])
-    cb.start_discovery()
-    info = None
-    for _ in range(12):
-        time.sleep(1)
-        if cb.devices:
-            info = next(iter(cb.devices.values()))
-            break
-    if info is None:
-        sys.exit("tv: cast handshake stalled (panel still waking?) — retry in 20s")
-    cc = Chromecast(cast_info=info)
-cc.wait(20)
+ids = args                             # argv[2:]: video ids
 yt = YouTubeController()
 cc.register_handler(yt)
 time.sleep(1)                           # let the handler register first
@@ -378,11 +374,46 @@ for vid in ids[1:]:
     time.sleep(2)
     yt.add_to_queue(vid)
 extra = f", queued: {' '.join(ids[1:])}" if len(ids) > 1 else ""
-name = getattr(getattr(cc, "cast_info", None), "friendly_name", None) \
-    or getattr(cc, "device", None) and cc.device.friendly_name or ip
-print(f"playing {ids[0]} on {name}{extra}")
+print(f"playing {ids[0]} on {cc.cast_info.friendly_name}{extra}")
 cc.disconnect()
 EOF
+}
+
+cmd_mute() { # tv mute [on|off] — mute/unmute the TV (no arg toggles)
+    case "${1:-toggle}" in
+        on | off | toggle) ;;
+        *) die "usage: tv mute [on|off|toggle]" ;;
+    esac
+    cast_py "${1:-toggle}" <<'EOF' || die "mute/unmute failed"
+if args[0] == "toggle":
+    want = not cc.status.volume_muted
+else:
+    want = args[0] == "on"
+cc.set_volume_muted(want)
+print(f"{cc.cast_info.friendly_name}: {'muted' if want else 'unmuted'}")
+cc.disconnect()
+EOF
+}
+
+STREAMS_FILE="${0%/*}/tv-streams"
+
+yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
+    case "$1" in
+        *youtube.com/*v=* | *youtu.be/* | *youtube.com/live/*)
+            printf '%s\n' "$1" | sed -n \
+                's/.*[?&]v=\([A-Za-z0-9_-]\{11\}\).*/\1/p;
+                 s/.*youtu\.be\/\([A-Za-z0-9_-]\{11\}\).*/\1/p;
+                 s/.*\/live\/\([A-Za-z0-9_-]\{11\}\).*/\1/p'
+            ;;
+        ???????????)
+            printf '%s\n' "$1"  # a bare 11-char video id
+            ;;
+        *)
+            [ -f "$STREAMS_FILE" ] && \
+                awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' \
+                    "$STREAMS_FILE"
+            ;;
+    esac
 }
 
 cmd_stats() { # focus the TV's btm dashboard; launch it when extended but missing
@@ -423,6 +454,7 @@ case "${1:-}" in
     stats)  shift; cmd_stats ;;
     ws)     shift; cmd_ws "$@" ;;
     yt)     shift; cmd_yt "$@" ;;
+    mute)   shift; cmd_mute "$@" ;;
     off)    shift; cmd_off ;;
-    *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats|ws <name>|yt <name|url|id>...|off}" ;;
+    *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats|ws <name>|yt <name|url|id>...|mute [on|off]|off}" ;;
 esac
