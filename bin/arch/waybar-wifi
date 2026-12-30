@@ -33,12 +33,14 @@ SIGNAL = 5
 # it; menu() focuses an existing window instead of spawning a second one)
 PICKER_APP_ID = "wifi-picker"
 
-# signal-% floor -> nf-md wifi_strength glyph (U+F0928 = 4 bars … U+F091C =
-# empty). JetBrainsMono Nerd Font Mono coverage verified via fc-match charset.
-STRENGTH_ICONS = ((80, "\U000F0928"), (60, "\U000F0925"), (40, "\U000F0922"),
-                  (20, "\U000F091F"), (0, "\U000F091C"))
+# signal-% floor -> nf-md wifi_strength glyph. Codepoints are dumped from the
+# font's own cmap (fontTools), NOT guessed — MDI has NO strength_0 (that
+# codepoint range is wall sconces), so the lowest bucket reuses strength_1.
+STRENGTH_ICONS = ((80, "\U000F0928"), (60, "\U000F0925"),
+                  (40, "\U000F0922"), (0, "\U000F091F"))
 OFF_ICON = "\U000F092D"      # wifi_strength_off — radio disabled
-NO_CONN_ICON = "\U000F091C"  # empty bars — radio on, not connected
+NO_CONN_ICON = "\U000F05A9"  # plain wifi — radio on, not connected
+LOCK_GLYPH = "\U000F033E"    # md-lock — picker "secured" marker
 
 
 def run(*args, timeout=30):
@@ -263,7 +265,7 @@ def entry_lines(dev, status):
     lines = [status]
     for ssid, sig, sec in rows:
         mark = "● " if ssid == active_ssid else ""
-        lock = f" \U000F0926" if sec not in ("", "--") else ""
+        lock = f" {LOCK_GLYPH}" if sec not in ("", "--") else ""
         lines.append(f"{mark}{ssid}  ({sig}%{lock})")
     return lines
 
@@ -293,6 +295,50 @@ def ask_psk(ssid):
     return psk
 
 
+def profile_for(ssid):
+    """Profile NAME whose 802-11-wireless.ssid matches, or ''."""
+    rc, out, _ = run("nmcli", "-g", "NAME,802-11-wireless.ssid",
+                     "connection", "show", timeout=15)
+    if rc != 0:
+        return ""
+    for line in out.splitlines():
+        name, _, known = line.partition(":")
+        if known.strip().lower() == ssid.strip().lower():
+            return name
+    return ""
+
+
+def connect_psk(ssid, psk):
+    """Two paths, because nmcli is a trap here: the inline
+    `dev wifi connect SSID password PSK` arg is IGNORED when a profile
+    already exists (e.g. stargate, created with an empty psk) — NM makes a
+    secrets request, finds no agent in sway, and fails with "Secrets were
+    required, but not provided". For an existing profile, feed the secret
+    via `connection up NAME passwd-file FILE` (verified live: wrong PSK
+    reaches the 4-way handshake; NM also PERSISTS the secret into the
+    profile). New networks keep the simple inline form. The passwd-file
+    lives in XDG_RUNTIME_DIR (tmpfs, 0600) and is deleted immediately —
+    never a PSK on a command line."""
+    import os
+    import tempfile
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    name = profile_for(ssid)
+    if not name:
+        return run("nmcli", "dev", "wifi", "connect", ssid,
+                   "password", psk, timeout=90)
+    fd, path = tempfile.mkstemp(dir=runtime, prefix="nm-psk-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(f"802-11-wireless-security.psk:{psk}\n")
+        return run("nmcli", "connection", "up", name,
+                   "passwd-file", path, timeout=90)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def connect(dev, ssid):
     """Connect with visible inline progress/errors — the picker window is the
     error surface (toasts alone were too easy to miss)."""
@@ -309,8 +355,7 @@ def connect(dev, ssid):
                   flush=True)
             time.sleep(2.5)
             return
-        rc, out, err = run("nmcli", "dev", "wifi", "connect", ssid,
-                           "password", psk, timeout=90)
+        rc, out, err = connect_psk(ssid, psk)
     if rc == 0:
         print(f"connected to {ssid}", flush=True)
         time.sleep(1)
@@ -340,6 +385,11 @@ def picker():
         run("nmcli", "radio", "wifi", "on", timeout=15)
 
     reload_cmd = f"$HOME/bin/arch/waybar-wifi fresh {dev}"
+    # Drop inherited FZF_DEFAULT_OPTS: config.fish exports a `bat` file
+    # preview for every fzf, which turns the picker's right-hand detail pane
+    # into a wall of `bat` errors on network lines (the long-standing
+    # "bat error"). The picker wants a bare list, no preview.
+    env = dict(os.environ, FZF_DEFAULT_OPTS="")
     fzf = subprocess.Popen(
         ["fzf", "--header-lines", "1", "--prompt", "wifi> ",
          "--header", "enter connect · ctrl-d disconnect · "
@@ -347,7 +397,7 @@ def picker():
          "--bind", "ctrl-d:become(echo __disconnect__)",
          "--bind", "ctrl-o:become(echo __wifioff__)",
          "--bind", f"load:reload({reload_cmd})"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     fzf.stdin.write("\n".join(entry_lines(dev, "wifi: scanning…")) + "\n")
     fzf.stdin.close()
     choice = (fzf.stdout.readline() or "").strip()
