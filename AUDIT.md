@@ -44,22 +44,22 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 4. Docs wrong / stale
 
-- [ ] YUBIKEY.md claims `ykman` + `pam-u2f` are in the Brewfile — they aren't. (`YUBIKEY.md:109`)
-- [ ] README: node lts/latest trap obsolete (mise pins `node = "26"`). (`README.md:119`)
-- [ ] README: "mise activate" wording stale — config.fish is shims-first. (`README.md:144`)
-- [ ] README: tai's `TAI_PROJECTS_DIR`/`TAI_HARNESS` are env vars with defaults, not literals to edit. (`README.md:100`)
-- [ ] AGENTS.md: add `iso-smoke.yml` to the CI section. (`AGENTS.md:62-72`)
-- [ ] AGENTS.md: layout list is missing HERMES-*.md, arch/SUGGESTIONS.md, macos/gui-env.sh, lmstudio/, .pi/, bun-globals.txt, root TMUX/YUBIKEY/SUGGESTIONS docs. (`AGENTS.md:33-35`)
-- [ ] AGENTS.md: mise conf.d linking listed as an Omarchy exception but `link_mise_config` runs on every platform. (`AGENTS.md:82-84` vs `install:329-340`)
-- [ ] Reconcile hermes-backup exclude lists — script, HERMES-RESTORE.md, and USAGE.md all disagree. (`bin/arch/hermes-backup:16-22`, `arch/HERMES-RESTORE.md:14-15`, `arch/USAGE.md:39`)
-- [ ] arch/SUGGESTIONS #23: "post-install never mentions hermes" is false (hermes-proxy.service gated at post-install.sh:830-837) — drop the lead sentence. (`arch/SUGGESTIONS.md:129-131`)
-- [ ] arch/README kit-layout tree missing: HERMES-DISCORD.md, HERMES-RESTORE.md, aur-build.sh (documented nowhere), llama/, starlink-tui/, systemd/, sway/wallpapers/, test/. (`arch/README.md:290-318`)
-- [ ] KEYBOARD.md: `$mod+a` "unbound" in layout table but bound to screensaver in its own Apps table — reword. (`KEYBOARD.md:89` vs `:36`)
-- [ ] KEYBOARD.md hardcodes "prometheus" — violates host-neutral rule. (`KEYBOARD.md:231`)
-- [ ] USAGE.md fish table: add `ssh-load.fish`, `tmux-quit.fish`; desktop table: `sway-window`, `fish-wrapper`. (`arch/USAGE.md`)
-- [ ] README "What's Included": add `.config/nvim`, waybar, fastfetch, cava. (`README.md:26-48`)
-- [ ] Root `SUGGESTIONS.md` referenced by nothing (all #N refs → arch/SUGGESTIONS.md) — prune or merge.
-- [ ] Soften "rebuild ISO only when iso/archinstall change": packages/*.txt changes also alter the baked install-time list. (`AGENTS.md:91` vs arch/README §10)
+- [x] YUBIKEY.md claims `ykman` + `pam-u2f` are in the Brewfile — they aren't. (`YUBIKEY.md:109`) — DONE: corrected to manual `brew install ykman pam-u2f`.
+- [x] README: node lts/latest trap obsolete (mise pins `node = "26"`). (`README.md:119`) — DONE: rewritten (node pinned = "26").
+- [x] README: "mise activate" wording stale — config.fish is shims-first. (`README.md:144`) — DONE: shims-first wording.
+- [x] README: tai's `TAI_PROJECTS_DIR`/`TAI_HARNESS` are env vars with defaults, not literals to edit. (`README.md:100`) — DONE: env-var wording.
+- [x] AGENTS.md: add `iso-smoke.yml` to the CI section. (`AGENTS.md:62-72`) — DONE.
+- [x] AGENTS.md: layout list is missing HERMES-*.md, arch/SUGGESTIONS.md, macos/gui-env.sh, lmstudio/, .pi/, bun-globals.txt, root TMUX/YUBIKEY/SUGGESTIONS docs. (`AGENTS.md:33-35`) — DONE: full entries added.
+- [x] AGENTS.md: mise conf.d linking listed as an Omarchy exception but `link_mise_config` runs on every platform. (`AGENTS.md:82-84` vs `install:329-340`) — DONE: moved out of Omarchy exceptions; note + layout bullet added.
+- [x] Reconcile hermes-backup exclude lists — script, HERMES-RESTORE.md, and USAGE.md all disagree. (`bin/arch/hermes-backup:16-22`, `arch/HERMES-RESTORE.md:14-15`, `arch/USAGE.md:39`) — DONE: both docs now match the script (node_modules/state-snapshots already excluded there, per your intent).
+- [x] arch/SUGGESTIONS #23: "post-install never mentions hermes" is false (hermes-proxy.service gated at post-install.sh:830-837) — drop the lead sentence. (`arch/SUGGESTIONS.md:129-131`) — DONE: false lead sentence dropped.
+- [x] arch/README kit-layout tree missing: HERMES-DISCORD.md, HERMES-RESTORE.md, aur-build.sh (documented nowhere), llama/, starlink-tui/, systemd/, sway/wallpapers/, test/. (`arch/README.md:290-318`) — DONE: all missing entries added (+ kirk→xtc in the tree).
+- [x] KEYBOARD.md: `$mod+a` "unbound" in layout table but bound to screensaver in its own Apps table — reword. (`KEYBOARD.md:89` vs `:36`) — DONE: reworded to point at the screensaver app binding.
+- [x] KEYBOARD.md hardcodes "prometheus" — violates host-neutral rule. (`KEYBOARD.md:231`) — DONE: hostname dropped.
+- [x] USAGE.md fish table: add `ssh-load.fish`, `tmux-quit.fish`; desktop table: `sway-window`, `fish-wrapper`. (`arch/USAGE.md`) — DONE (rows verified against the actual scripts).
+- [x] README "What's Included": add `.config/nvim`, waybar, fastfetch, cava. (`README.md:26-48`) — DONE.
+- [x] Root `SUGGESTIONS.md` referenced by nothing (all #N refs → arch/SUGGESTIONS.md) — prune or merge. — DONE: open items merged as arch/SUGGESTIONS #35–#39, file deleted.
+- [x] Soften "rebuild ISO only when iso/archinstall change": packages/*.txt changes also alter the baked install-time list. (`AGENTS.md:91` vs arch/README §10) — DONE: packages/*.txt note added to AGENTS.md.
 
 ## 5. Unused / cruft
 
