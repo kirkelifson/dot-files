@@ -126,7 +126,8 @@ brew "graphviz"         # Graph visualization (dot)
 # (ollama removed 2026-12-30 — llama.cpp is the local runtime everywhere;
 #  llama-pull hits ollama's HTTP registry, no client needed)
 cask "antigravity-cli"   # Google Antigravity CLI
-cask "claude-code"       # Anthropic Claude Code CLI (stable channel; brew upgrade to update)
+# (claude-code cask removed 2026-12-30 — installed via bun-globals on every
+#  platform; one channel, no PATH-order shadowing)
 brew "opencode"          # AI coding agent (uses LM Studio via opencode.json)
 
 # --- Other ---
@@ -145,7 +146,7 @@ brew "internetarchive"  # Internet Archive CLI
 
 # --- Casks (GUI Applications) ---
 cask "calibre"          # E-book manager
-cask "codex"            # OpenAI Codex CLI
+# (codex cask removed 2026-12-30 — installed via bun-globals on every platform)
 # ghidra is a formula now (not a cask): `brew "ghidra"` — reverse engineering
 cask "gqrx"             # Software defined radio
 cask "mitmproxy"        # HTTP proxy for debugging
