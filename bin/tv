@@ -362,7 +362,18 @@ cc.wait(20)
 yt = YouTubeController()
 cc.register_handler(yt)
 time.sleep(1)                           # let the handler register first
-yt.play_video(ids[0])                   # opens the app even from a cold state
+# a bare play_video relied on the receiver answering getMdxSessionStatus
+# from a cold start; current firmware wedges instead (black screen, no
+# screen_id -> lounge pairing 400). Launch the app explicitly and wait
+# for the screen id before pairing.
+cc.start_app("233637DE")                # YouTube receiver app id
+for _ in range(15):
+    time.sleep(2)
+    if yt._screen_id:
+        break
+if not yt._screen_id:
+    sys.exit("tv: youtube app never reported its screen id — retry once")
+yt.play_video(ids[0])                   # app is up and paired now
 for vid in ids[1:]:
     time.sleep(2)
     yt.add_to_queue(vid)
