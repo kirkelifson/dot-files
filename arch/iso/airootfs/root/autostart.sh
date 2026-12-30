@@ -21,15 +21,15 @@ while true; do
 done
 echo ">>> Hostname: $NEW_HOST"
 
-# Hint the likely Arch target: disks WITHOUT a BitLocker partition
-# (BitLocker = a Windows system disk). Hardware-blind; only a HINT —
-# the user still types the target explicitly below.
+# Hint the likely Arch target: disks WITHOUT a Windows marker (BitLocker or
+# NTFS partition = a Windows system disk, with or without BitLocker enabled).
+# Hardware-blind; only a HINT — the user still types the target explicitly below.
 CANDIDATES=$(comm -23 \
   <(lsblk -drno PATH,TYPE | awk '$2 == "disk" { print $1 }' | sort -u) \
-  <(lsblk -rno PATH,TYPE,FSTYPE,PKNAME | awk '$3 == "BitLocker" && $4 != "" { print "/dev/" $4 }' | sort -u))
+  <(lsblk -rno PATH,TYPE,FSTYPE,PKNAME | awk '($3 == "BitLocker" || $3 == "NTFS") && $4 != "" { print "/dev/" $4 }' | sort -u))
 if [[ "$(echo "$CANDIDATES" | grep -c .)" -eq 1 ]]; then
   DETECTED="$CANDIDATES"
-  echo "Detected $DETECTED as the only disk without a Windows (BitLocker) install — suggested target (you still type it below)."
+  echo "Detected $DETECTED as the only disk without a Windows (BitLocker/NTFS) install — suggested target (you still type it below)."
 else
   DETECTED=""
   echo "NOTE: could not uniquely identify the Arch target disk (candidates: '$CANDIDATES')."
@@ -49,13 +49,13 @@ echo ""
 echo "Nothing about the target layout is assumed: check the MODEL/SERIAL"
 echo "columns above yourself — device enumeration is NOT guaranteed, so the"
 echo "inventory is the source of truth, not the path. A disk containing a"
-echo "BitLocker partition is a Windows system disk and will be refused."
+echo "BitLocker or NTFS partition is a Windows system disk and will be refused."
 echo ""
 
 # Boot-time protect list: mark disks that must NEVER be wiped this boot.
 # Reconfigure on every install — nothing about it is baked into the ISO.
-# The automatic BitLocker guard below complements this (a disk WITH a
-# BitLocker partition is refused regardless of this list).
+# The automatic guard below complements this (a disk WITH a BitLocker or
+# NTFS partition is refused regardless of this list).
 PROTECTED=""
 while true; do
   read -r -p "Disks to PROTECT from wiping (space-separated device paths, Enter = none): " PROTECTED
@@ -92,10 +92,12 @@ while true; do
     fi
   done
   # Hardware-blind guard (works on ANY machine — no model names in the kit):
-  # a disk with a BitLocker partition is a Windows system disk. Hard refusal;
-  # to REALLY wipe one, booted ISO users can run plain `archinstall` instead.
-  if lsblk -r -o FSTYPE "$TARGET" 2> /dev/null | grep -q BitLocker; then
-    echo "  *** THIS DISK CONTAINS A BitLocker PARTITION — refuses as a WINDOWS SYSTEM DISK (root users may run plain 'archinstall' manually in emergencies). ***"
+  # a disk with a BitLocker OR NTFS partition is a Windows system disk —
+  # BitLocker-off Windows installs (Win10 Home, or disabled on a Win11 box)
+  # still carry a bootable NTFS. Data-only NTFS disks are refused too; the
+  # escape hatch for that edge case is running plain `archinstall` manually.
+  if lsblk -r -o FSTYPE "$TARGET" 2> /dev/null | grep -Eq 'BitLocker|NTFS'; then
+    echo "  *** THIS DISK CONTAINS A BitLocker/NTFS PARTITION — refuses as a WINDOWS SYSTEM DISK (root users may run plain 'archinstall' manually in emergencies). ***"
     continue
   fi
   TARGET_MODEL=$(lsblk -d -n -o MODEL "$TARGET")

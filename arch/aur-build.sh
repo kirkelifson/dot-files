@@ -52,7 +52,7 @@ build_aur() {
     fi
   done
   if sudo -u "$TARGET_USER" bash -c "cd '$BUILD/$pkg' && makepkg -f --noconfirm" \
-     && pacman -U --noconfirm "$BUILD/$pkg/$pkg-"*.pkg.tar.zst; then
+     && pacman -U --noconfirm "$BUILD/$pkg/$pkg-"[0-9]*.pkg.tar.zst; then
     echo "  $pkg installed"
   else
     warn "$pkg: makepkg or pacman -U failed — check output above"
