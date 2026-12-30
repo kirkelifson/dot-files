@@ -34,6 +34,9 @@ the home directory; it is idempotent and safe to re-run at any time.
   target, so existing flows don't need an ISO rebuild).
 - `bin/` — utility scripts, linked to `~/bin`. Per-project search dirs for
   `tmux-sessionizer` are edited in that script.
+- Platform policy: the macOS install path targets Apple Silicon
+  (`/opt/homebrew` is hardcoded in `install` + `macos/gui-env.sh`). The only
+  non-AS machine (the Omarchy T2) runs Arch, where no brew code executes.
 - `test_install.py` — unit tests for `install`; run it after installer edits.
 - `CONTRIBUTING.md` — commit format and rules; every commit (human or agent)
   follows it.

@@ -93,6 +93,6 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 - [x] Strip inline comments in apt/pacman package readers like the bun reader does. — DONE.
 - [x] `install_fonts`: mktemp failure aborts the whole install — degrade to warning like the download-failure path. (`install:434`) — DONE.
 - [x] `ensure_git_pager`: bare `brew install` on Darwin dies under set -e on Intel/no-brew — print the fallback message like apt/pacman branches. (`install:124`) — DONE.
-- [ ] Commit to Apple Silicon-only or centralize brew-prefix detection (install:53 vs :516-518, gui-env.sh).
-- [ ] Conscious yes/no on `.gitconfig` `fetch.all = true` (heavy on multi-remote repos with pruneTags/followTags).
+- [x] Commit to Apple Silicon-only or centralize brew-prefix detection (install:53 vs :516-518, gui-env.sh). — DECIDED: Apple Silicon-only policy documented in AGENTS.md (the only Intel machine is the Omarchy T2, where no brew code runs).
+- [x] Conscious yes/no on `.gitconfig` `fetch.all = true` (heavy on multi-remote repos with pruneTags/followTags). — DECIDED: kept — plain `git fetch` should cover every remote.
 - [x] FreeBSD CI note: consider a packages.yml equivalent for freebsd.txt (see §6). — DONE in §6.
