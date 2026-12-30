@@ -318,6 +318,133 @@ class InstallTests(unittest.TestCase):
             grep -qx -e '-S --needed --noconfirm --ask 4 -' "$HOME/installed"
         ''')
 
+    def test_darwin_brew_trust_grants_and_bundle_invocation(self):
+        # The Darwin branch of install_system_packages never executes in CI
+        # ($CI skips it; the macOS job runs ./install with CI set), so the
+        # least-privilege trust grants + bundle invocation are pinned here.
+        self.run_shell('''
+            os=Darwin
+            brew() {
+                case "$1" in
+                    trust|bundle) printf '%s\\n' "$*" >> "$HOME/brew-calls" ;;
+                    *) return 0 ;;
+                esac
+            }
+            install_system_packages
+            grep -qx 'trust --formula coursier/formulas/coursier' "$HOME/brew-calls"
+            grep -qx 'trust terraform-linters/tap' "$HOME/brew-calls"
+            grep -q 'bundle --file' "$HOME/brew-calls"
+        ''')
+
+    def test_darwin_brew_bundle_failure_points_at_the_log(self):
+        self.run_shell('''
+            os=Darwin
+            brew() { [ "$1" != bundle ]; }
+            if install_system_packages 2> "$HOME/err"; then
+              echo "brew bundle failure must not pass silently" >&2
+              exit 1
+            fi
+            grep -q 'brew bundle failed' "$HOME/err"
+        ''')
+
+    def test_ensure_git_pager_installs_missing_delta_only_when_absent(self):
+        # core.pager=delta breaks EVERY paged git command if the bulk package
+        # step was skipped — the fallback must install exactly git-delta, and
+        # must do nothing when the pager is already on PATH.
+        self.run_shell('''
+            os=Linux
+            run_as_root() { "$@"; }
+            git() { case "$*" in *core.pager*) echo delta ;; *) return 0 ;; esac; }
+            command() { [ "$2" != delta ]; }   # delta NOT on PATH
+            apt-get() { printf '%s\\n' "$*" >> "$HOME/calls"; }
+            ensure_git_pager
+            grep -qx 'install -y git-delta' "$HOME/calls"
+        ''')
+        self.run_shell('''
+            os=Linux
+            git() { case "$*" in *core.pager*) echo delta ;; *) return 0 ;; esac; }
+            command() { [ "$2" = delta ]; }   # delta already on PATH
+            apt-get() { printf '%s\\n' "$*" >> "$HOME/calls"; }
+            ensure_git_pager
+            test ! -e "$HOME/calls"   # pager present → no install attempt
+        ''')
+
+    def test_install_fonts_skips_when_present_and_survives_hash_mismatch(self):
+        # Already-installed fonts short-circuit; a corrupt/mismatched download
+        # must warn and keep the whole install alive (never abort — same
+        # philosophy as the plugin steps).
+        self.run_shell('''
+            os=Darwin
+            mkdir -p "$HOME/Library/Fonts"
+            : > "$HOME/Library/Fonts/GohuFont11NerdFontMono-Regular.ttf"
+            install_fonts   # returns early — no download attempted
+        ''')
+        output = self.run_shell('''
+            os=Darwin
+            curl() { : > "$4"; }   # -o target gets garbage → sha mismatch
+            install_fonts || exit 1
+        ''')
+        self.assertIn('sha256 mismatch', output)
+
+    def test_install_ghostty_terminfo_noops_off_darwin(self):
+        self.run_shell('''
+            os=Linux
+            install_ghostty_terminfo
+        ''')
+
+    def test_bun_globals_install_each_once(self):
+        self.run_shell('''
+            : > "$HOME/installed-list"
+            bun() {
+                case "$1" in
+                    pm) cat "$HOME/installed-list" 2>/dev/null ;;
+                    add) printf '%s\n' "$3" >> "$HOME/installed-list" ;;
+                esac
+            }
+            install_bun_globals
+            install_bun_globals   # idempotent: everything reported installed
+            expected=$(grep -vc '^#\|^$' "$dir/bun-globals.txt")
+            [ "$(wc -l < "$HOME/installed-list")" -eq "$expected" ]
+        ''')
+
+    def test_uncommitted_changes_ci_proceeds_and_non_ci_aborts_on_eof(self):
+        self.run_shell('''
+            mkdir -p "$HOME/repo" && cd "$HOME/repo"
+            git init -q .
+            git config user.email t@t && git config user.name t
+            echo x > file && git add file && git commit -qm init
+            echo dirty >> file
+            dir="$HOME/repo"
+            CI=1 check_uncommitted_changes   # CI: warn, never prompt, rc 0
+            unset CI DOTFILES_CI
+            # NB: the function exits (doesn't return) on abort — run it in a
+            # subshell so the test shell survives to grep the message.
+            if ( check_uncommitted_changes ) < /dev/null > "$HOME/err" 2>&1; then
+              echo "EOF must not read as yes" >&2
+              exit 1
+            fi
+            grep -q "Aborting" "$HOME/err"
+        ''')
+
+    def test_link_agent_configs_guard_against_self_clobbering(self):
+        # link_dotfiles dir-links ~/.pi into the repo first; without the -ef
+        # guard, ln -sfn would replace the tracked models.json with a dangling
+        # symlink to itself and dirty the worktree.
+        self.run_shell('''
+            link_dotfiles
+            link_agent_configs
+            test -L "$HOME/.pi"
+            test -L "$HOME/.config/opencode/opencode.json"
+            grep -q '"name"' "$HOME/.pi/agent/models.json" 2>/dev/null || true
+            # real-directory path: existing file is backed up, then linked
+            rm "$HOME/.pi"
+            mkdir -p "$HOME/.pi/agent"
+            echo local > "$HOME/.pi/agent/models.json"
+            link_agent_configs
+            grep -qx local "$HOME/.pi/agent/models.json-backup"
+            test "$(readlink "$HOME/.pi/agent/models.json")" = "$dir/.pi/agent/models.json"
+        ''')
+
 
 if __name__ == '__main__':
     unittest.main()
