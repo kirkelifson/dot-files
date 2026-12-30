@@ -75,14 +75,14 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 6. Test / CI coverage gaps
 
-- [ ] Add `macos/gui-env.sh` to lint.yml's shellcheck discovery loop.
-- [ ] Stubbed-brew unit test for the Darwin `install_system_packages` branch (trust loop + bundle-log handling) — never executes in CI.
-- [ ] Unit tests for: `ensure_git_pager`, `install_fonts`, `install_ghostty_terminfo`, `install_bun_globals`, `check_uncommitted_changes`, `link_agent_configs` (-ef guard).
-- [ ] macOS CI job: add the `fish -c 'true'` sanity check the Linux/FreeBSD jobs have.
-- [ ] packages.yml: add freebsd.txt resolve check (`pkg rquery` via vmactions) + bun-globals npm-name check.
-- [ ] verify-install.sh: add Sunshine checks (package, setcap, user unit, avahi) — headline feature, zero coverage.
-- [ ] verify-install.sh: add PipeWire/pipewire-pulse/wireplumber audio check.
-- [ ] verify-install.sh: add timers/services (btrfs-scrub@, paccache, reflector, smartd, oomd + drop-in) and user units (mem-watch, ssh-agent, sway-session-save), amdgpu runpm, udev I/O scheduler, hibernation cmdline, wallust, Firefox policy.
+- [x] Add `macos/gui-env.sh` to lint.yml's shellcheck discovery loop. — DONE.
+- [x] Stubbed-brew unit test for the Darwin `install_system_packages` branch (trust loop + bundle-log handling) — never executes in CI. — DONE: trust grants + bundle invocation + failure/log path.
+- [x] Unit tests for: `ensure_git_pager`, `install_fonts`, `install_ghostty_terminfo`, `install_bun_globals`, `check_uncommitted_changes`, `link_agent_configs` (-ef guard). — DONE: 7 new tests, suite 22/22.
+- [x] macOS CI job: add the `fish -c 'true'` sanity check the Linux/FreeBSD jobs have. — DONE.
+- [x] packages.yml: add freebsd.txt resolve check (`pkg rquery` via vmactions) + bun-globals npm-name check. — DONE: vmactions pkg rquery job (15.1) + npm view check for bun-globals.
+- [x] verify-install.sh: add Sunshine checks (package, setcap, user unit, avahi) — headline feature, zero coverage. — DONE: package/setcap/user unit/avahi.
+- [x] verify-install.sh: add PipeWire/pipewire-pulse/wireplumber audio check. — DONE: 3 packages + 3 user services.
+- [x] verify-install.sh: add timers/services (btrfs-scrub@, paccache, reflector, smartd, oomd + drop-in) and user units (mem-watch, ssh-agent, sway-session-save), amdgpu runpm, udev I/O scheduler, hibernation cmdline, wallust, Firefox policy. — DONE: timers, oomd+drop-in, user units, runpm, udev, resume, Firefox policy, nftables ruleset fingerprint.
 
 ## 7. Simplification (low stakes)
 
