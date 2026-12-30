@@ -70,7 +70,7 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 - [x] `.config/fish/completions/mise.fish` is a tracked generated file — gitignore like grok/gork/bun completions. — DONE: gitignored, untracked.
 - [x] Drop unused cava themes (`themes/solarized_dark`, `tricolor`) — own gradient defined, only shaders referenced. — DONE.
 - [x] `cf` in bun-globals: no script/alias/doc references it — verify manual use, then drop or keep deliberately. — KEPT by decision: used manually (host-backup preserves ~/.config/cf-tokens).
-- [ ] `.ripgreprc` excludes `git/*`, probably meant `!.git/`.
+- [x] `.ripgreprc` excludes `git/*`, probably meant `!.git/`. — DONE: `--glob=!.git/`.
 - [x] Hardcoded usernames in tracked files: `update-sddm-background:19` (`xtc` fallback) and `arch/sway/config` default wallpaper `/home/xtc/...` — both violate the host-neutral rule. — DONE: $USER fallback + ~ wallpaper path (sway expands ~; waylust expanduser()s).
 
 ## 6. Test / CI coverage gaps
@@ -86,13 +86,13 @@ in place. Commit per AGENTS.md rules (one concern per commit).
 
 ## 7. Simplification (low stakes)
 
-- [ ] Collapse repeated pacman flags into a helper in `install` (3 sites) and post-install.sh (3 sites); consider dropping `--ask 4` (man page discourages it in scripts).
-- [ ] `link_managed()` helper for the symlink-with-backup idiom repeated ~8x in post-install.sh.
-- [ ] Deduplicate BitLocker-exclusion logic (3 implementations, 3 awk variants).
-- [ ] bun-globals probe: substring `grep -F` → word-boundary or `--json` check (`cf` false-positives today). (`install:676`)
-- [ ] Strip inline comments in apt/pacman package readers like the bun reader does.
-- [ ] `install_fonts`: mktemp failure aborts the whole install — degrade to warning like the download-failure path. (`install:434`)
-- [ ] `ensure_git_pager`: bare `brew install` on Darwin dies under set -e on Intel/no-brew — print the fallback message like apt/pacman branches. (`install:124`)
+- [x] Collapse repeated pacman flags into a helper in `install` (3 sites) and post-install.sh (3 sites); consider dropping `--ask 4` (man page discourages it in scripts). — DONE: pacman_install() both scripts, --ask 4 dropped, test updated.
+- [x] `link_managed()` helper for the symlink-with-backup idiom repeated ~8x in post-install.sh. — DONE: 7 sites converted.
+- [x] Deduplicate BitLocker-exclusion logic (3 implementations, 3 awk variants). — DECIDED: keep 3 implementations (different ship contexts), cross-ref comments added.
+- [x] bun-globals probe: substring `grep -F` → word-boundary or `--json` check (`cf` false-positives today). (`install:676`) — DONE: `grep -E "[[:space:]]$pkg@"`.
+- [x] Strip inline comments in apt/pacman package readers like the bun reader does. — DONE.
+- [x] `install_fonts`: mktemp failure aborts the whole install — degrade to warning like the download-failure path. (`install:434`) — DONE.
+- [x] `ensure_git_pager`: bare `brew install` on Darwin dies under set -e on Intel/no-brew — print the fallback message like apt/pacman branches. (`install:124`) — DONE.
 - [ ] Commit to Apple Silicon-only or centralize brew-prefix detection (install:53 vs :516-518, gui-env.sh).
 - [ ] Conscious yes/no on `.gitconfig` `fetch.all = true` (heavy on multi-remote repos with pruneTags/followTags).
-- [ ] FreeBSD CI note: consider a packages.yml equivalent for freebsd.txt (see §6).
+- [x] FreeBSD CI note: consider a packages.yml equivalent for freebsd.txt (see §6). — DONE in §6.
