@@ -24,7 +24,10 @@ def check(cond, msg):
     if not cond:
         errors.append(msg)
 
-cfg_path = f"{repo}/arch/iso/airootfs/root/archinstall-config/user_configuration.json"
+cfg_path = f"{repo}/arch/archinstall/user_configuration.json"
+# NOTE: validate the SOURCE, not the gitignored airootfs copy build-iso.sh
+# generates — validating a build artifact let it silently drift from the
+# source (the copy lost its disk_encryption block unnoticed).
 cfg = json.load(open(cfg_path))
 check(bool(cfg.get("hostname")), "config has hostname")
 check(bool(cfg.get("bootloader_config", {}).get("bootloader")), "bootloader_config present")

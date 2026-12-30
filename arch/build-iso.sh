@@ -56,7 +56,11 @@ if [[ -e "$WORKDIR/build._build_buildmode_iso" ]]; then
 fi
 
 # Sync archinstall configs into the airootfs (mkarchiso bundles airootfs files
-# as-is; the credentials file is copied only if present — it is gitignored).
+# as-is). Everything here is GENERATED per build and gitignored: the configs
+# are synced from ../archinstall/ (single source of truth — CI's
+# check-configs.py validates that copy, not this one), the credentials file
+# is copied only if present, and user_configuration.json gets the package
+# list injected below.
 mkdir -p "$ISO_DIR/airootfs/root/archinstall-config"
 # Purge anything stale first: a leftover layout JSON with a hardcoded device
 # must never ride along into a new ISO.

@@ -11,6 +11,7 @@ Brewfile.lock.json
 # Arch install kit — build artifacts and credentials (arch/README.md)
 arch/iso/out/
 arch/iso/airootfs/root/archinstall-config/user_credentials.json
+arch/iso/airootfs/root/archinstall-config/user_configuration.json
 arch/archinstall/user_credentials.json
 # chroot leakage into the profile — regenerated at build, never commit
 arch/iso/airootfs/etc/localtime
