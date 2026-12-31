@@ -42,7 +42,7 @@ else
 fi
 
 hdr "Display / refresh / VRR"
-if have swaymsg && [ -n "$SWAYSOCK" ]; then
+if have swaymsg && [ -n "${SWAYSOCK:-}" ]; then
   swaymsg -t get_outputs -p 2>/dev/null | grep -qE '3840x2160 @ 14[34]\.' \
     && ok "144 Hz mode active (sway)" \
     || warn "No 3840x2160@144 mode — check swaymsg -t get_outputs and DP-1/DSC"
