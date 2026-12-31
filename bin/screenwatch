@@ -9,6 +9,9 @@
 # for this when the screen is the only interface, or as a cheap text
 # pre-filter before sending anything to an LLM.
 #
+# NB (macOS): tesseract/leptonica SILENTLY returns empty on files under /tmp
+# (its open fallback chokes there) — temp files live in ~/.cache instead.
+#
 # Usage:
 #   screenwatch ocr <image>                    # OCR (PPM gets 2x upscale), print text
 #   screenwatch shot [-o out.png] [--qmp sock] # macOS screen, or a QEMU VM console
@@ -74,7 +77,7 @@ ocr_file() {
 cmd=${1:-}; shift || true
 case $cmd in
   shot)
-    out=/tmp/screenwatch.png; qmp=""
+    out=$HOME/.cache/screenwatch.png; qmp=""
     while [[ $# -gt 0 ]]; do
       case $1 in
         -o) out=$2; shift 2 ;;
@@ -124,7 +127,8 @@ PYEOF
       esac
     done
     (( ${#shotcmd[@]} )) || usage
-    tmp=$(mktemp /tmp/screenwatch-XXXXXX.ppm)
+    mkdir -p "$HOME/.cache"
+    tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX.ppm")
     deadline=$(( SECONDS + timeout ))
     while (( SECONDS < deadline )); do
       if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
