@@ -3,27 +3,61 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parent
 DEFINITIONS = (REPO / 'install').read_text().split('# --- Main ---')[0]
+PACKAGE_FIXTURE = r'''
+    mkdir -p "$HOME/repo/packages"
+    cp "$dir/packages/names.awk" "$HOME/repo/packages/"
+    dir="$HOME/repo"
+    printf '  # group\n\n  fish \t# shell\n  missing-package  \n\t tree-sitter-cli  # parser tool' > "$dir/packages/$list.txt"
+'''
+
+
+def link_snapshot():
+    """Verify a fresh CI install and emit only its sorted backup inventory."""
+    home = Path.home()
+    links = {name: name for name in (
+        '.vimrc', '.tmux.conf', '.gitconfig', 'bin', '.config/fish',
+        '.config/opencode/opencode.json', '.pi/agent/models.json', '.pi/agent/settings.json',
+    )}
+    links['.config/mise/conf.d/dot-files.toml'] = '.config/mise/config.toml'
+    if sys.platform == 'darwin':
+        links['Library/Application Support/com.mitchellh.ghostty/config'] = '.config/ghostty/config'
+    else:
+        links['.config/ghostty'] = '.config/ghostty'
+
+    for parent in ('.pi', '.pi/agent', '.config/mise'):
+        if (home / parent).is_symlink():
+            sys.exit(f'Expected a real directory at {home / parent}')
+    for dst, src in links.items():
+        link, source = home / dst, REPO / src
+        if source.is_symlink() or not link.is_symlink() or not link.exists() or not link.samefile(source):
+            sys.exit(f'Expected {link} to be a symlink to {source}')
+
+    for parent in sorted({(home / name).parent for name in links}):
+        for path in sorted(parent.iterdir()):
+            if '-backup' in path.name or '.backup' in path.name:
+                print(path)
 
 
 class InstallTests(unittest.TestCase):
-    def run_shell(self, body):
+    def run_shell(self, body, *, expected_status=0):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             definitions = home / 'definitions'
             definitions.write_text(DEFINITIONS)
             env = os.environ.copy()
-            env.update(HOME=temp, CI='', DOTFILES_CI='')
+            env.update(HOME=temp, TMPDIR=temp, CI='', DOTFILES_CI='')
             result = subprocess.run(
                 ['bash', '-c', 'source "$1"; dir="$2"; ' + body,
                  'test', str(definitions), str(REPO)],
-                env=env, cwd=temp, capture_output=True, text=True,
+                env=env, cwd=temp, stdin=subprocess.DEVNULL, capture_output=True, text=True,
             )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
             return result.stdout
 
     def test_omarchy_refresh_retains_each_backup_and_is_idempotent(self):
@@ -72,25 +106,36 @@ class InstallTests(unittest.TestCase):
             grep -qx local "$HOME/bin-backup/my-local-script"
         ''')
 
-    def test_link_only_skips_network_and_system_setup(self):
+    def test_ci_and_link_only_skip_downloads_and_system_setup(self):
         self.run_shell('''
             mkdir "$HOME/stubs"
             for cmd in git curl sudo fish vim mise bun brew apt-get pkg pacman launchctl; do
                 printf '#!/bin/sh\nprintf "%%s\\n" "$0" >> "$HOME/unexpected"\nexit 1\n' > "$HOME/stubs/$cmd"
                 chmod +x "$HOME/stubs/$cmd"
             done
-            cp -R "$dir/.vim" "$HOME/vim-fixture"
-            mkdir "$HOME/checkout"
-            cp "$dir/install" "$HOME/checkout/install"
-            mv "$HOME/vim-fixture" "$HOME/checkout/.vim"
-            ln -s "$dir/.config" "$HOME/checkout/.config"
-            ln -s "$dir/bin" "$HOME/checkout/bin"
-            ln -s "$dir/.vimrc" "$HOME/checkout/.vimrc"
-            PATH="$HOME/stubs:$PATH" bash "$HOME/checkout/install" --link-only
+            repo="$HOME/checkout"
+            mkdir -p "$repo/bin" "$repo/.pi/agent" "$repo/.config/"{fish,mise,opencode,ghostty}
+            cp "$dir/install" "$dir/test_install.py" "$repo/"
+            touch "$repo/.vimrc" "$repo/.tmux.conf" "$repo/.gitconfig" "$repo/.config/mise/config.toml"
+            touch "$repo/.pi/agent/"{models,settings}.json "$repo/.config/opencode/opencode.json" "$repo/.config/ghostty/config"
+            touch "$HOME/.vimrc"
+            export PATH="$HOME/stubs:$PATH"
+            for pass in 1 2; do
+                if [ "$pass" = 1 ]; then
+                    CI=true bash "$repo/install"
+                else
+                    bash "$repo/install" --link-only
+                fi
+                python3 "$repo/test_install.py" --link-snapshot > "$HOME/snapshot.$pass"
+                grep -Fxq "$HOME/.vimrc-backup" "$HOME/snapshot.$pass"
+            done
+            cmp "$HOME/snapshot.1" "$HOME/snapshot.2"
             test ! -e "$HOME/unexpected"
-            test -L "$HOME/.vimrc"
-            test -L "$HOME/.config/fish"
             test -d "$HOME/.vim/undo"
+            # An existing but wrong target inside the repo must fail too.
+            ln -sfn "$repo/.tmux.conf" "$HOME/.vimrc"
+            if python3 "$repo/test_install.py" --link-snapshot 2> "$HOME/err"; then exit 1; fi
+            grep -Fq '.vimrc' "$HOME/err"
         ''')
 
     def test_vim_packages_never_abort_and_recover_detached_head(self):
@@ -162,9 +207,9 @@ class InstallTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('fish'), 'fish is not installed')
     def test_arch_bin_path_in_noninteractive_fish(self):
         self.run_shell('''
-            link_dotfiles
-            mkdir -p "$HOME/stubs" "$HOME/.config" "$HOME/.local/share"
-            ln -s "$dir/.config/fish" "$HOME/.config/fish"
+            mkdir -p "$HOME/stubs" "$HOME/.config/fish" "$HOME/.local/share"
+            ln -s "$dir/bin" "$HOME/bin"
+            ln -s "$dir/.config/fish/config.fish" "$HOME/.config/fish/config.fish"
             printf '#!/bin/sh\nexit 0\n' > "$HOME/stubs/notify-send"
             chmod +x "$HOME/stubs/notify-send"
             for platform in Linux Darwin FreeBSD; do
@@ -233,35 +278,54 @@ class InstallTests(unittest.TestCase):
             test ! -e "$HOME/.config/mako"
         ''')
 
+    def test_package_ci_requires_exact_names_even_on_empty_query(self):
+        for catalog in ('', 'fish\nmissing-package-extra\ntree-sitter-cli\n'):
+            with self.subTest(catalog=catalog):
+                output = self.run_shell('list=freebsd\n' + PACKAGE_FIXTURE + f'''
+                    printf '%s' '{catalog}' | awk -v check=FreeBSD -f "$dir/packages/names.awk" - "$dir/packages/freebsd.txt"
+                ''', expected_status=1)
+                self.assertIn('::error::FreeBSD package not found: missing-package\n', output)
+                self.assertNotIn('#', output)
+        self.run_shell('list=apt\n' + PACKAGE_FIXTURE + r'''
+            printf 'fish\nmissing-package\ntree-sitter-cli\n' | awk -v check=apt -f "$dir/packages/names.awk" - "$dir/packages/apt.txt"
+        ''')
+
     def test_freebsd_package_routing_and_unavailable_package(self):
-        output = self.run_shell('''
+        output = self.run_shell('list=freebsd\n' + PACKAGE_FIXTURE + r'''
             os=FreeBSD
-            mkdir -p "$HOME/repo/packages"
-            printf '# comment\\n\\nfish\\nmissing-package\\n' > "$HOME/repo/packages/freebsd.txt"
-            dir="$HOME/repo"
             run_as_root() { "$@"; }
             pkg() {
                 case "$1" in
                     update) return 0 ;;
-                    rquery) [ "$2" = '%n' ] && [ "$3" = fish ] && echo fish; return 0 ;;
-                    install) printf '%s\\n' "$*" > "$HOME/installed" ;;
+                    rquery)
+                        printf '%s\n' "$*" >> "$HOME/queries"
+                        printf 'fish\nmissing-package-extra\ntree-sitter-cli\n' ;;
+                    install) printf '%s\n' "$*" > "$HOME/installed" ;;
                 esac
             }
             fish() { :; }; git() { :; }; vim() { :; }; tmux() { :; }
             fzf() { :; }; fd() { :; }; mise() { :; }; curl() { :; }
             install_system_packages
-            grep -qx 'install -y fish' "$HOME/installed"
+            test "$(cat "$HOME/queries")" = 'rquery -a %n'
+            grep -qx 'install -y fish tree-sitter-cli' "$HOME/installed"
             install_mise_runtimes
         ''')
         self.assertIn('missing-package (skipped)', output)
         self.assertIn('automatic runtime installs are skipped', output)
 
+    def test_freebsd_rejects_empty_or_failed_catalog_before_install(self):
+        for query in ('return 0', 'echo fish; return 1'):
+            with self.subTest(query=query):
+                output = self.run_shell('list=freebsd\n' + PACKAGE_FIXTURE + '''
+                    run_as_root() { if [ "$2" = install ]; then exit 99; fi; }
+                    pkg() { ''' + query + '''; }
+                    install_freebsd_packages 2>&1
+                ''', expected_status=1)
+                self.assertIn('FreeBSD package catalog', output)
+
     def test_apt_package_routing_and_unavailable_package(self):
-        output = self.run_shell('''
+        output = self.run_shell('list=apt\n' + PACKAGE_FIXTURE + '''
             os=Linux
-            mkdir -p "$HOME/repo/packages"
-            printf '# comment\\n\\ncurl\\nmissing-package\\nfish\\n' > "$HOME/repo/packages/apt.txt"
-            dir="$HOME/repo"
             run_as_root() { "$@"; }
             dpkg() { return 1; }
             apt-get() {
@@ -274,18 +338,15 @@ class InstallTests(unittest.TestCase):
                 [ "$2" != missing-package ]
             }
             install_system_packages
-            grep -qx 'install -y curl fish' "$HOME/installed"
+            grep -qx 'install -y fish tree-sitter-cli' "$HOME/installed"
         ''')
         self.assertIn('missing-package (skipped)', output)
 
     def test_apt_skips_update_when_everything_installed(self):
         # dpkg -s works without apt lists, so a machine that already has
         # every apt.txt entry must not pay an `apt-get update` on every run
-        self.run_shell('''
+        self.run_shell('list=apt\n' + PACKAGE_FIXTURE + '''
             os=Linux
-            mkdir -p "$HOME/repo/packages"
-            printf 'curl\\nfish\\n' > "$HOME/repo/packages/apt.txt"
-            dir="$HOME/repo"
             run_as_root() { "$@"; }
             dpkg() { return 0; }
             apt-get() { printf '%s\\n' "$*" >> "$HOME/calls"; }
@@ -298,16 +359,13 @@ class InstallTests(unittest.TestCase):
         # (question numbers can shift and auto-answer the WRONG prompt).
         # Provider conflicts are handled by post-install's vulkan-radeon-first
         # ordering instead.
-        self.run_shell('''
+        self.run_shell('list=pacman\n' + PACKAGE_FIXTURE + r'''
             os=Linux
-            mkdir -p "$HOME/repo/packages"
-            printf 'fish\\npipewire-pulse\\n' > "$HOME/repo/packages/pacman.txt"
-            dir="$HOME/repo"
             sudo() { "$@"; }
             pacman() {
                 case "$1" in
-                    -Qq) printf 'bash\\n' ;;
-                    -S) printf '%s\\n' "$*" > "$HOME/installed" ;;
+                    -Qq) printf 'bash\nmissing-package\n' ;;
+                    -S) printf '%s\n' "$*" > "$HOME/installed"; cat > "$HOME/stdin" ;;
                 esac
             }
             git() { :; }
@@ -317,6 +375,7 @@ class InstallTests(unittest.TestCase):
             command() { [ "$2" != apt-get ]; }
             install_system_packages
             grep -qx -e '-S --needed --noconfirm -' "$HOME/installed"
+            printf 'fish\ntree-sitter-cli\n' | cmp - "$HOME/stdin"
         ''')
 
     def test_darwin_brew_trust_grants_and_bundle_invocation(self):
@@ -409,43 +468,91 @@ class InstallTests(unittest.TestCase):
         ''')
 
     def test_uncommitted_changes_ci_proceeds_and_non_ci_aborts_on_eof(self):
-        self.run_shell('''
-            mkdir -p "$HOME/repo" && cd "$HOME/repo"
-            git init -q .
-            git config user.email t@t && git config user.name t
-            echo x > file && git add file && git commit -qm init
-            echo dirty >> file
+        dirty = '''
             dir="$HOME/repo"
-            CI=1 check_uncommitted_changes   # CI: warn, never prompt, rc 0
-            unset CI DOTFILES_CI
-            # NB: the function exits (doesn't return) on abort — run it in a
-            # subshell so the test shell survives to grep the message.
-            if ( check_uncommitted_changes ) < /dev/null > "$HOME/err" 2>&1; then
-              echo "EOF must not read as yes" >&2
-              exit 1
-            fi
-            grep -q "Aborting" "$HOME/err"
+            git init -q "$dir"
+            touch "$dir/untracked"
+        '''
+        self.assertIn('uncommitted changes', self.run_shell(dirty + 'CI=1 check_uncommitted_changes'))
+        # An `if` around a subshell would suppress set -e inside the function.
+        output = self.run_shell(dirty + 'check_uncommitted_changes', expected_status=1)
+        self.assertIn('Aborting.', output)
+
+    def test_agent_parent_link_cannot_replace_source_with_self_link(self):
+        self.run_shell('''
+            dir="$HOME/repo"
+            mkdir -p "$dir/.config/opencode" "$HOME/.config"
+            src="$dir/.config/opencode/opencode.json"
+            echo tracked > "$src"
+            ln -s "$dir/.config/opencode" "$HOME/.config/opencode"
+            link_agent_configs
+            test ! -L "$src"
+            echo tracked | cmp - "$src"
+            test ! -e "$src-backup"
         ''')
 
-    def test_link_agent_configs_guard_against_self_clobbering(self):
-        # link_dotfiles dir-links ~/.pi into the repo first; without the -ef
-        # guard, ln -sfn would replace the tracked models.json with a dangling
-        # symlink to itself and dirty the worktree.
-        self.run_shell('''
-            link_dotfiles
-            link_agent_configs
-            test -L "$HOME/.pi"
-            test -L "$HOME/.config/opencode/opencode.json"
-            grep -q '"name"' "$HOME/.pi/agent/models.json" 2>/dev/null || true
-            # real-directory path: existing file is backed up, then linked
-            rm "$HOME/.pi"
-            mkdir -p "$HOME/.pi/agent"
-            echo local > "$HOME/.pi/agent/models.json"
-            link_agent_configs
-            grep -qx local "$HOME/.pi/agent/models.json-backup"
-            test "$(readlink "$HOME/.pi/agent/models.json")" = "$dir/.pi/agent/models.json"
-        ''')
+    def test_agent_links_preserve_sources_and_local_state(self):
+        # Never use the checkout as the fixture: the self-link regression
+        # would replace tracked files via an existing parent symlink.
+        for layout in ('fresh', 'local', 'legacy', 'external', 'linked-agent'):
+            with self.subTest(layout=layout):
+                self.run_shell('layout=' + layout + r'''
+                    dir="$HOME/repo"
+                    mkdir -p "$dir/bin" "$dir/.pi/agent" "$dir/.config/opencode"
+                    for file in models.json settings.json; do
+                        echo "tracked $file" > "$dir/.pi/agent/$file"
+                    done
+                    echo tracked > "$dir/.config/opencode/opencode.json"
+                    case "$layout" in
+                        local) mkdir -p "$HOME/.pi/agent" ;;
+                        legacy) ln -s "$dir/.pi" "$HOME/.pi" ;;
+                        external) mkdir -p "$HOME/external/agent"; ln -s "$HOME/external" "$HOME/.pi" ;;
+                        linked-agent)
+                            mkdir -p "$HOME/.pi" "$HOME/external/agent"
+                            ln -s "$HOME/external/agent" "$HOME/.pi/agent" ;;
+                    esac
+                    if [ "$layout" != fresh ]; then echo state > "$HOME/.pi/agent/sentinel"; fi
+                    case "$layout" in
+                        local|external|linked-agent) echo local > "$HOME/.pi/agent/settings.json" ;;
+                    esac
+                    for pass in 1 2; do
+                        link_dotfiles
+                        link_agent_configs
+                        test ! -e "$HOME/.pi-backup"
+                        test -L "$HOME/.config/opencode/opencode.json"
+                        test "$HOME/.config/opencode/opencode.json" -ef "$dir/.config/opencode/opencode.json"
+                        if [ "$layout" != fresh ]; then grep -qx state "$HOME/.pi/agent/sentinel"; fi
+                        case "$layout" in
+                            legacy) test "$(readlink "$HOME/.pi")" = "$dir/.pi" ;;
+                            external) test "$(readlink "$HOME/.pi")" = "$HOME/external" ;;
+                            linked-agent) test "$(readlink "$HOME/.pi/agent")" = "$HOME/external/agent" ;;
+                            *) test ! -L "$HOME/.pi"; test ! -L "$HOME/.pi/agent" ;;
+                        esac
+                        for file in models.json settings.json; do
+                            src="$dir/.pi/agent/$file"
+                            dst="$HOME/.pi/agent/$file"
+                            test -f "$src"
+                            test ! -L "$src"
+                            echo "tracked $file" | cmp - "$src"
+                            if [ "$layout" = fresh ] || [ "$layout" = local ]; then
+                                test -L "$dst"
+                                test "$dst" -ef "$src"
+                            fi
+                        done
+                        if [ -d "$HOME/external" ]; then
+                            test ! -e "$HOME/external/agent/models.json"
+                            grep -qx local "$HOME/external/agent/settings.json"
+                        fi
+                        if [ "$layout" = local ]; then
+                            grep -qx local "$HOME/.pi/agent/settings.json-backup"
+                            test ! -e "$HOME/.pi/agent/settings.json-backup.1"
+                        fi
+                    done
+                ''')
 
 
 if __name__ == '__main__':
-    unittest.main()
+    if sys.argv[1:] == ['--link-snapshot']:
+        link_snapshot()
+    else:
+        unittest.main()

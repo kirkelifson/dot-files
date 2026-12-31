@@ -1,6 +1,6 @@
 # Essential packages for Linux (Debian/Ubuntu) — names verified against the
 # resolute (26.04) archive index, the same release CI checks (packages.yml).
-# Install with: xargs -a packages/apt.txt sudo apt-get install -y
+# Install with: awk -f packages/names.awk packages/apt.txt | xargs -r sudo apt-get install -y
 # Brewfile parity notes (NOT in resolute, install manually — brew on macOS):
 #   uv (pipx/install script), pnpm (corepack), golangci-lint (go install),
 #   actionlint (go install), ast-grep (cargo), oha (cargo), tlrc (tealdeer

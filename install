@@ -7,7 +7,8 @@ os="$(uname -s)"
 # A CI run skips the slow/heavy steps below: bulk Homebrew/apt package
 # installs and mise's language-runtime compilation. Auto-detected via the
 # standard $CI variable (set by GitHub Actions and most other CI systems);
-# set DOTFILES_CI=1 to force it elsewhere. --link-only is the offline mode.
+# DOTFILES_CI=1 keeps the guest's desktop setup. CI runners stop after
+# linking so they never download plugins, fonts or language tools.
 is_ci() {
   [ -n "${CI:-}" ] || [ -n "${DOTFILES_CI:-}" ]
 }
@@ -30,8 +31,7 @@ check_uncommitted_changes() {
         # under set -e. CI freshness is covered by the workflow's own checks.
         return
       fi
-      read -r -p "    Continue anyway? [y/N] " answer
-      if [ "$answer" != "y" ] && [ "$answer" != "Y" ]; then
+      if ! read -r -p "    Continue anyway? [y/N] " answer || [[ $answer != [yY] ]]; then
         printf '[!] Aborting.\n'
         exit 1
       fi
@@ -93,7 +93,7 @@ install_system_packages() {
       # pure friction (sudo -u contexts make the prompt especially confusing).
       missing=$(comm -13 \
         <(pacman -Qq | sort) \
-        <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$dir/packages/pacman.txt" | sort))
+        <(awk -f "$dir/packages/names.awk" "$dir/packages/pacman.txt" | sort -u))
       if [ -n "$missing" ]; then
         printf '[+] Installing pacman packages from packages/pacman.txt.\n'
         # (post-install's audio step installs vulkan-radeon first, so the
@@ -156,14 +156,13 @@ ensure_git_pager() {
 # `apt-get update` entirely; the update runs only when something is missing
 # (fresh systems need current lists before apt-cache can validate names).
 install_apt_packages() {
-  local file=$1 package
+  local file=$1 package names
   local missing=() packages=()
+  names=$(awk -f "$dir/packages/names.awk" "$file")
   while IFS= read -r package; do
-    package="${package%%#*}"   # strip inline comments like the bun reader does
-    package="$(printf '%s' "$package" | tr -d '[:space:]')"   # pacman.txt pads names to column width
-    case "$package" in ""|\#*) continue ;; esac
+    [ -n "$package" ] || continue
     dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
-  done < "$file"
+  done <<< "$names"
   [ "${#missing[@]}" -gt 0 ] || return 0
 
   run_as_root apt-get update
@@ -204,19 +203,22 @@ run_as_root() {
 
 install_freebsd_packages() {
   run_as_root pkg update
-  local package matches
+  local package names available
   local packages=()
+  names=$(awk -f "$dir/packages/names.awk" "$dir/packages/freebsd.txt")
+  # Query once. A failed catalog read is not a list of optional misses.
+  if ! available=$(pkg rquery -a '%n') || [ -z "$available" ]; then
+    echo '[!] Could not read a nonempty FreeBSD package catalog.' >&2
+    return 1
+  fi
   while IFS= read -r package; do
-    case "$package" in ""|\#*) continue ;; esac
-    # Availability varies by FreeBSD release, architecture and pkg branch.
-    # rquery matches the bare package name exactly; `pkg search -e` compares
-    # against name-version (e.g. fish-4.0.2), so it never matched anything.
-    if matches=$(pkg rquery '%n' "$package" 2>/dev/null) && [ -n "$matches" ]; then
+    [ -n "$package" ] || continue
+    if grep -Fxq -- "$package" <<< "$available"; then
       packages+=("$package")
     else
       echo "[!] FreeBSD package unavailable in this repository: $package (skipped)"
     fi
-  done < "$dir/packages/freebsd.txt"
+  done <<< "$names"
   if [ "${#packages[@]}" -gt 0 ]; then
     run_as_root pkg install -y "${packages[@]}"
   fi
@@ -247,12 +249,10 @@ link_dotfiles() {
   printf '[+] Creating soft-links to dot-files.\n'
 
   local dotfile basename target
-  # Top-level dotfiles only. The case filter replaces the old find|grep -v
-  # chain and also skips the glob's . / .. entries; behavior is unchanged
-  # (.git, .github, .config, .vim are excluded — .gitignore still links).
+  # Never link Pi's state directory. link_agent_configs manages its files.
   for dotfile in "$dir"/.*; do
     case "${dotfile##*/}" in
-      .|..|.git|.github|.config|.vim) continue ;;
+      .|..|.git|.github|.config|.vim|.pi) continue ;;
     esac
     basename="${dotfile##*/}"
     target="$HOME/$basename"
@@ -662,16 +662,21 @@ load_ssh_keys() {
 # state directory (sessions, service.json, auth) outside the repo.
 link_agent_configs() {
   local link src dst
-  for link in ".config/opencode/opencode.json" ".pi/agent/models.json"; do
+  local links=(.config/opencode/opencode.json)
+  # Don't migrate legacy links or write through an externally managed parent.
+  if [ -L "$HOME/.pi" ] || [ -L "$HOME/.pi/agent" ]; then
+    printf '\t[>] Leaving existing Pi directory link untouched\n'
+  else
+    links+=(.pi/agent/models.json .pi/agent/settings.json)
+  fi
+  for link in "${links[@]}"; do
     src="$dir/$link"
     dst="$HOME/$link"
     [ -f "$src" ] || continue
     mkdir -p "$(dirname "$dst")"
-    # If $dst already resolves to $src — e.g. ~/.pi is dir-linked into the repo
-    # by link_dotfiles before this runs — ln -sfn would replace the tracked
-    # file with a dangling symlink to itself and dirty the repo.
+    # A linked parent can make the destination the tracked source itself.
     if [ "$dst" -ef "$src" ]; then
-      printf '\t[>] %s already in place (via directory link)\n' "$link"
+      printf '\t[>] %s already in place\n' "$link"
       continue
     fi
     if [ -e "$dst" ] && [ ! -L "$dst" ]; then
@@ -736,7 +741,7 @@ fi
 link_dotfiles
 link_config_dirs
 link_agent_configs
-if [ "$link_only" -eq 1 ]; then
+if [ "$link_only" -eq 1 ] || [ -n "${CI:-}" ]; then
   printf '[+] Dotfiles linked.\n'
   exit 0
 fi
