@@ -36,6 +36,9 @@
   line-numbers = true
 [pull]
   ff = only
+  rebase = true
+[rebase]
+  autoStash = true
 [filter "lfs"]
   required = true
   clean = git-lfs clean -- %f

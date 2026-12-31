@@ -104,9 +104,10 @@ CONTRIBUTING.md):
 - `~/.config/tmux/tmux.conf` is written as a one-line REGULAR file (not a
   symlink — Omarchy's `refresh` would `cp -f` write through it) pointing at
   the linked `~/.tmux.conf`.
-- Both `~/.gitconfig` and Omarchy's `~/.config/git/config` are read; this
-  repo's `pull.ff = only` + Omarchy's `pull.rebase` means a diverged
-  `git pull` aborts instead of rebasing.
+- Both `~/.gitconfig` and Omarchy's `~/.config/git/config` are read;
+  `pull.rebase = true` (repo `.gitconfig`) wins over `pull.ff = only`, so a
+  diverged `git pull` on any machine rebases local commits onto
+  origin/master and keeps master linear — it does not abort.
 
 Note: the mise conf.d linking is NOT Omarchy-specific — `link_mise_config`
 runs on every platform (see the layout section).
