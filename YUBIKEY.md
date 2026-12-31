@@ -1,171 +1,124 @@
-# YubiKey (C Bio — FIDO Edition) on Arch + macOS
+# YubiKey Bio (FIDO Edition) — Arch and macOS
 
-Setup notes and recovery for the YubiKey C Bio (fingerprint) across the two
-machines in this dot-files ecosystem: `arch-desktop` (unattended kit) and the
-Mac. Read the model card once — most surprises below exist because of it.
+This key supports FIDO2/WebAuthn and U2F, not PIV smart-card login or OTP.
+Fingerprint templates stay on the key. A PC/SC warning from `ykman` by
+itself doesn't mean FIDO failed.
 
-## The hardware, briefly
+## Prerequisites and first use
 
-- **FIDO only**: FIDO2/WebAuthn (hardware-bound passkeys) + FIDO U2F. There is
-  **no** OTP, no PIV/CCID, no challenge-response — `ykman`'s "PC/SC not
-  available" warning is expected noise, and macOS smart-card login or
-  anything PIV-based is out of scope by design.
-- **Always Require UV is on permanently** (firmware): every operation demands
-  the fingerprint or the PIN. A bare touch on the metal never authenticates.
-- **Fingerprints live in the key** (up to 5). Enroll once, anywhere; templates
-  do not sync. Damp/atypical presentation causes misses faster than you think
-  — enroll 2–3 fingers at different angles.
-- **Throttle & recovery**: 3 consecutive fingerprint misses ⇒ biometrics
-  blocked until the **PIN** is verified. Re-plug *may* clear it; the PIN
-  always does (`ykman fido access verify-pin`). The PIN has its own budget
-  (8 attempts), and a completely wiped FIDO app is a deliberate
-  `ykman fido reset`-style operation, not an accident.
+- **Arch:** [packages/pacman.txt](packages/pacman.txt) lists `libfido2`,
+  `pam-u2f` and `yubikey-manager` for the full install, not the live ISO.
+- **macOS:** install manually with `brew install ykman pam-u2f`.
+  Neither is in the Brewfile. Check that
+  `ykman` and `pamu2fcfg` are on PATH before continuing.
 
-## 1. First-touch setup (every platform, once)
+Inspect first. Set a PIN and enroll fingers only if needed; use the device
+prompts, never pass a PIN on the command line.
 
 ```bash
-ykman fido info                       # device seen; state of PIN/fingerprints
-ykman fido access change-pin          # set PIN — Bio refuses fingerprint UV without one
-ykman fido fingerprints add "index"   # press-and-hold; repeat at angles; add a 2nd finger
+ykman fido info
+ykman fido access change-pin
+ykman fido fingerprints add index
 ykman fido fingerprints list
 ```
 
-## 2. 1Password (both machines)
+Enroll a spare finger. After repeated failed scans, check `ykman fido info`.
+If biometrics are blocked pending PIN verification, use
+`ykman fido access verify-pin`. PIN retries are limited. Stop rather than
+guess; a FIDO reset destroys credentials. Keep another sign-in method.
 
-Two things people conflate:
+## 1Password
 
-- **App unlock stays password-based** (arch: Master Password only; macOS: it
-  stays your password or Touch ID/Apple Watch). There is no YubiKey unlock
-  for the desktop app.
-- **Account sign-in on a NEW device / browser**: the key works as 2FA there
-  (replaces TOTP codes). Register it once per environment:
+Register the key **once per account** under Manage Account → Manage
+Two-Factor Authentication → Add a Security Key in the web app. Keep a
+second key or authenticator available and test sign-in in a new browser.
+This protects account sign-in; it doesn't replace desktop app unlock or
+set up PAM.
 
-  1. Open <https://my.1password.com> in a browser (Chrome/Firefox/Safari on
-     the machine you want covered), sign in with Secret Key + password.
-  2. Name (top right) → **Manage Account** → **More Actions → Manage
-     Two-Factor Authentication → Add a Security Key**.
-  3. Touch + scan when the browser prompts (alwaysUV ⇒ the Bio asks for the
-     fingerprint, PIN as fallback). Save the passkey prompt if offered.
-  4. Sign out and back in on that browser to prove the flow. Repeat on other
-     machines/browsers worth covering; add a second key or keep TOTP enabled
-     as a spare factor BEFORE removing other factors.
+## Optional fingerprint sudo
 
-## 3. Arch (arch-desktop)
+**Before editing PAM**, keep a working root shell (`sudo -s`) open in a
+separate terminal and back up each file you will change. Keep existing
+password authentication intact: a fingerprint is an alternative for sudo,
+not an additional requirement. SSH and Moonlight don't forward the client's
+USB key here. Test both the key and password fallback in a **new** terminal
+with `sudo -k && sudo true` before closing the recovery shell. Restore the
+backup from that shell if either fails.
 
-- Packages: `libfido2`, `pam-u2f`, `yubikey-manager` (already in
-  `packages/pacman.txt`; post-install installs them with the batch).
-- **Automated**: `sudo TARGET_USER=<user> bash post-install.sh` — once
-  packages exist and the key is plugged in, the "YubiKey sudo (pam_u2f)"
-  step offers the guided path: registers the key for the user (interactive
-  fingerprint scan), then writes the sudo PAM lines, then optionally arms
-  sddm. Re-runs are no-ops; every PAM edit leaves a `.yubikey.bak`.
-- **Manual equivalent** (origin/appid derive from the hostname, currently
-  `arch-desktop`):
+### Arch
 
-  ```bash
-  mkdir -p ~/.config/Yubico
-  pamu2fcfg -V -o "pam://$(hostname -s)" -i "pam://$(hostname -s)" \
-      > ~/.config/Yubico/u2f_keys        # touch + fingerprint scan (~30s window)
-  # second key later: same with -n >> (the -n is mandatory; file stays one line)
-  ```
+During [post-install](arch/README.md), plug in the key and opt in at the
+YubiKey prompt. Enter skips it. The script uses the first component of
+`/etc/hostname`, reuses a nonempty `~/.config/Yubico/u2f_keys` or enrolls
+with `pamu2fcfg -V`, and prepends three `sufficient` attempts to
+`/etc/pam.d/sudo` if `pam_u2f.so` isn't already present. It saves
+`.yubikey.bak` copies before PAM edits. An existing mapping isn't checked
+against the current hostname; verify it after a rename or restore.
 
-  `/etc/pam.d/sudo` — three `sufficient` lines FIRST (each is one fingerprint
-  chance; password fallback is the `include system-auth` line below them):
+The separate SDDM prompt adds `required ... nouserok` for mapped users:
+**password and key** at the greeter. Leave it off unless you have a tested
+recovery path. For manual sudo-only setup, use the procedure below rather
+than rerunning all of post-install.
 
-  ```
-  auth       sufficient   pam_u2f.so cue userverification=required origin=pam://arch-desktop appid=pam://arch-desktop [cue_prompt=Scan your finger — attempt 1 of 3]
-  auth       sufficient   pam_u2f.so cue userverification=required origin=pam://arch-desktop appid=pam://arch-desktop [cue_prompt=Try again — attempt 2 of 3]
-  auth       sufficient   pam_u2f.so cue userverification=required origin=pam://arch-desktop appid=pam://arch-desktop [cue_prompt=Last chance — attempt 3 of 3]
-  ```
+### macOS
 
-  **Never** make this `required` and never delete the include: remote sudo
-  (Moonlight terminal, ssh) cannot see a USB key on the host — without the
-  password fallback you would have to walk to the physical machine to
-  administer it. Optional physical-2FA arm for the *login greeter*
-  (`/etc/pam.d/sddm`, line above the `include system-login`):
+Check that `/etc/pam.d/sudo` includes `sudo_local` before using
+`/etc/pam.d/sudo_local`; preserve any existing local entries and back it up
+if present. If the include or module is missing, stop and check the system's
+PAM setup. Find the **actual** module path with `brew list pam-u2f` and
+verify that `pam_u2f.so` exists. This is not a boot or login configuration.
 
-  ```
-  auth       required     pam_u2f.so nouserok cue userverification=required origin=pam://arch-desktop appid=pam://arch-desktop
-  ```
+### Manual enrollment (Bash, as the target user)
 
-- **Bar monitoring (sway/waybar)**: `bin/arch/waybar-yubikey` (dot-files, already
-  wired in `.config/waybar/config`). Always-on 🔑; dimmed when unplugged;
-  🔐 + one sticky notification while biometrics are blocked, and the PIN
-  window opens itself the moment the blocked state is detected (systemd
-  user `yk-pin-watch.service`, ~5s probes; 5-min cooldown after a window
-  closed without a good PIN so it can't nag). A bar click opens/focuses the
-  window manually and bypasses the cooldown. The window is big and floating
-  (sway `for_window` rule for `app_id="yubikey-pin"`); PIN entry is hidden
-  by ykman's own prompt — `ykman fido access verify-pin` (3 wrong PINs
-  closes it).
-- **sudo recovery choreography**: blocked key → `ykman fido access
-  verify-pin` (or the bar click) → working again; the PAM module itself
-  never blocks sudo — worst case is the password (root shell stays a
-  required safety net while editing any PAM file: `sudo -s` in a spare
-  terminal).
+The origin and app ID must match on the registration and PAM sides. Run
+**one** host lookup for the current platform:
 
-## 4. macOS
+- Arch: `host=$(cut -d. -f1 /etc/hostname)`
+- macOS: `host=$(scutil --get LocalHostName)`
 
-- Packages: `ykman` + `pam-u2f` — NOT in the Brewfile, install manually:
-  `brew install ykman pam-u2f` (the formula
-  ships the module at `$(brew --prefix)/opt/pam-u2f/lib/pam/pam_u2f.so`).
+For the **first** registration only, protect existing mappings and install
+only a successful, nonempty result:
 
-  ```bash
-  brew bundle --file=Brewfile          # or brew install ykman pam-u2f
-  ```
+```bash
+(
+  set -eu
+  umask 077
+  : "${host:?set the short hostname first}"
+  dir="$HOME/.config/Yubico"
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/enroll.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  pamu2fcfg -V -o "pam://$host" -i "pam://$host" > "$tmp"
+  test -s "$tmp"
+  ln "$tmp" "$dir/u2f_keys"
+)
+```
 
-- Enroll per machine (keys are registered against `pam://<hostname>`; the
-  Mac's own name, from `scutil --get LocalHostName`):
+For a second key, back up the mapping and use `pamu2fcfg -n -V` with the
+same origin and app ID to append a credential **on the same user line**.
+Don't overwrite the original file on a timeout.
 
-  ```bash
-  mkdir -p ~/.config/Yubico
-  pamu2fcfg -V -o "pam://$(scutil --get LocalHostName)" \
-      -i "pam://$(scutil --get LocalHostName)" > ~/.config/Yubico/u2f_keys
-  ```
+PAM template (not a shell command):
 
-  macOS Homebrew's bottles are ad-hoc signed; if sudo ever rejects loading
-  the module, fix the signature in place
-  (`codesign -f -s - "$(brew --prefix)/opt/pam-u2f/lib/pam/pam_u2f.so"`).
-- `/etc/pam.d/sudo` — same 3-line stack, but the FULL module path (Homebrew
-  does not ship into `/usr/lib/pam`):
+```text
+auth sufficient MODULE cue userverification=required origin=pam://HOST appid=pam://HOST
+```
 
-  ```
-  auth       sufficient   $(brew --prefix)/opt/pam-u2f/lib/pam/pam_u2f.so cue userverification=required origin=pam://<LocalHostName> appid=pam://<LocalHostName> [cue_prompt=Scan your finger — attempt 1 of 3]
-  ```
-  (×3 attempts, matching the Arch stack.) Keep a root shell open (`sudo -s`)
-  while editing PAM on macOS too; revert = restore from the `.bak`. System
-  login/boot cannot use FIDO on macOS at all — Touch ID covers the quick
-  session unlock; the YubiKey's macOS coverage is sudo, browser 1Password
-  sign-ins, and account 2FA.
-- The Mac also runs Moonlight **against** arch-desktop (Sunshine): nothing
-  YubiKey-side changes — keep the key with the laptop (or plugged into the
-  Mac) and arch-desktop's sudo falls back to the password; there is no
-  USB-forwarding through Moonlight.
+Replace `HOST` twice with the **literal** short name used above. Replace
+`MODULE` with `pam_u2f.so` on Arch or the **literal absolute path** on macOS
+(e.g. `/opt/homebrew/opt/pam-u2f/lib/pam/pam_u2f.so` if verified). PAM
+doesn't expand `$(brew --prefix)`, variables or `~`. Put the line before
+password authentication in the Arch sudo stack or the included macOS local
+stack. One line gives one attempt; Arch's guided setup adds three. Don't
+remove the normal password fallback.
 
-## 5. Pitfall inventory (stuff that actually bit)
+## Waybar recovery (Arch)
 
-- **Wrong-finger runs** burn the 3-strike biometrics budget fast — then all
-  scans fail instantly until the PIN is verified. `ykman fido info` says
-  "blocked until PIN is verified" when this is your state.
-- **`ConnectionFailure: Wrong channel` tracebacks** = two processes opened
-  the key mid-exchange (a poller colliding with a scan or a PIN flow). The
-  contention discipline in `bin/arch/waybar-yubikey` handles this: probes
-  stand down whenever anything holds the key's hidraw node (`fuser` on the
-  sysfs-resolved node), and the PIN window retries HID failures free — they
-  never register on the key, so no attempt budget is ever burned.
-- **pamu2fcfg timeout** (`FIDO_ERR_USER_ACTION_TIMEOUT`) = you didn't
-  complete the touch/scan inside ~30s. Nothing was written; re-run.
-- **`-V` belongs on both sides**: register with `pamu2fcfg -V` (mirrors
-  `userverification=required`), otherwise a future key without alwaysUV
-  could pass with a bare touch.
-- **authfile is single-user** at `~/.config/Yubico/u2f_keys` — one line,
-  appended entries need `pamu2fcfg -n`, and this file never leaves the
-  machine it was registered on.
-- **The origin/appid are baked into BOTH sides** — the PAM lines
-  (`origin=pam://arch-desktop`) and the authfile credential registered under
-  that same string. Re-registering under a different hostname string means
-  updating both sides (this is why the PAM lines are literals, not
-  `$(hostname)` substitutions at ask-time).
-- **PC/SC warning from ykman is noise** on this FIDO-only key.
-- **Editing PAM** on either platform: open a root shell FIRST (`sudo -s`),
-  change, test on a NEW terminal, keep the `.bak` file until verified.
+[`waybar-yubikey`](bin/arch/waybar-yubikey) reports 🔑 present, 🔒 absent
+or 🔐 blocked. Click to request a PIN window. The optional
+[`yk-pin-watch.service`](arch/systemd/user/yk-pin-watch.service) also tries
+to open one automatically, with a five-minute cooldown after window exit.
+Treat it as a convenience: the hidraw probe can check the wrong path,
+notifications can repeat and the window PID is unreliable. If status looks
+wrong or you see “Wrong channel”, close competing prompts and use the
+`ykman` checks above directly.

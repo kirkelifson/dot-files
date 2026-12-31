@@ -151,8 +151,7 @@ Windows-side disks:
   ext4/btrfs once data is migrated. Reformat anything the system touches.
 - If Windows uses Fast Startup, disable it (`powercfg /h off`) before
   reading its NTFS volumes from Linux — Linux refuses dirty NTFS.
-- **Back up anything important before reformatting** — that step is the
-  risky one, not the Arch install.
+- Back up before installing or reformatting. Both can destroy existing data.
 
 ## 7. Gaming layer (`packages/pacman-gaming.txt`)
 
@@ -184,15 +183,14 @@ lib32-libpulse          # 32-bit audio in Proton games
 
 ## 8. Dual-boot operation
 
-Two drives, two ESPs, two NVRAM entries — there is very little to
-harden because neither OS can damage the other's bootloader.
+Two drives have separate ESPs but share the firmware boot order and keys.
 
 1. **OS selection at the firmware boot menu (F12 on Gigabyte).** Arch's
    systemd-boot defaults to Arch (`timeout 3`); Windows stays a separate
    NVRAM entry. No cross-ESP chainloading, ever.
 2. **Windows updates resetting boot order** — re-assert with
    `efibootmgr -o <arch>,<windows>` (entries via `efibootmgr -v`) or just
-   pick at F12; both entries always exist on separate drives.
+   pick at F12. Check both entries after firmware changes.
 3. **Time skew** — Arch stores hardware clock as UTC; Windows assumes
    local time. Fix once from an **admin PowerShell** in Windows:
    ```
@@ -204,30 +202,14 @@ harden because neither OS can damage the other's bootloader.
 
 ## 9. Secure Boot
 
-Enabling SB on Linux doesn't make kernel anti-cheat games run (they're
-Windows-only anyway); what it buys is hardening plus the launchers that
-merely check SB/TPM state. Cheap with sbctl, and an all-AMD build has no
-out-of-tree modules — amdgpu is in-tree — so there's no driver-signing
-maintenance at all.
-
-```bash
-pacman -S sbctl
-sbctl status                 # Setup Mode should say Disabled
-sbctl create-keys
-sbctl enroll-keys --firmware-builtin   # keeps Microsoft keys so Windows keeps booting signed
-sbctl sign -s /boot/vmlinuz-linux -s /boot/amd-ucode.img \
-  -s /boot/EFI/BOOT/BOOTX64.EFI -s /boot/EFI/systemd/systemd-bootx64.efi
-sbctl verify                 # all green
-reboot → sbctl status        # "Secure Boot: enabled"
-```
-
-- sbctl installs a pacman hook that re-signs the kernel on every update.
-- If firmware is in Setup Mode, `enroll-keys` handles it; if it refuses,
-  clear keys in firmware setup first.
-- A BIOS flash resets the keys — keep `sbctl status` in the post-update
-  checklist.
-- Signing the Windows bootloader from the Arch side is unnecessary:
-  Windows already boots fine under the retained Microsoft keys.
+The custom USB is unsigned. Plan for recovery before disabling Secure Boot.
+Disabled is **not** the same as Setup Mode. Keep the firmware's original
+keys and Windows trust chain recoverable; do not blindly clear keys.
+Decline the optional enrollment prompt until both OSes boot and you have
+reviewed `sbctl status`, the firmware's key set and the EFI binaries to sign.
+Noninteractive runs skip enrollment. A key file on disk doesn't prove
+firmware enrollment. Check `sbctl verify`, reboot, check `sbctl status`
+and test both OSes. A separate initramfs is not a signed unified kernel image.
 
 ## 10. Preconfigured Arch image
 
@@ -237,6 +219,19 @@ passwords if those copies were exposed. New builds take no password file.
 Review `arch/ssh/authorized_keys` first: each matching private key can log
 in as root on the live system. Use a trusted network and a reviewed checkout.
 Never use a legacy wrapper that requires `user_credentials.json`.
+
+From the repository root, prefer a trusted native Arch builder with `archiso`,
+Python and OpenSSH. Set `ARCH_BUILDER` to its SSH alias (default `arch-builder`;
+`REMOTE_ISO_HOST` overrides it). Run `bin/arch/remote-iso`. It stages selected
+inputs under a private run directory, then asks you to authenticate once for
+`sudo mkarchiso -v -r -w ../../work -o out .` from the staged `arch/iso`.
+This sources a profile as root and mounts filesystems. Never grant standing sudo.
+
+The builder keeps the latest production image at `~/dot-files-iso/latest.iso`.
+`REMOTE_ISO_DIR` overrides the single directory name. `bin/arch/remote-iso --fetch`
+only downloads that artifact and verifies SHA-256 before replacing the local
+copy. The digest checks transfer integrity, not trust in the builder. A failed
+root build may need manual mount inspection and cleanup at the reported path.
 
 Rebuild for changes to the live profile, `archinstall/user_configuration.json`,
 generator, or live SSH keys. `iso/packages.x86_64` supplies the live tools;
@@ -263,7 +258,7 @@ arch/
 ├── setup-hermes-gateway.sh    ← opt-in Hermes gateway as a systemd user service over SSH
 ├── local-drives               ← data drive automount from /etc/dot-files/drives.tsv (host-local, never committed; opt-in after first apply)
 ├── verify-install.sh          ← run as your user after install: health check
-├── ssh/authorized_keys        ← pubkey-only sshd (host-local copy, never symlinked)
+├── ssh/authorized_keys        ← pubkeys for the live ISO session (copied at build) and the source for user keys on installed systems
 ├── systemd/                   ← system + user units (timers, hermes TLS bridge, etc.)
 ├── llama/                     ← llama.cpp runtime: models.txt (pull manifest) + models.ini (serving presets)
 ├── starlink-tui/              ← Rust TUI for the Starlink dish status
@@ -277,7 +272,7 @@ arch/
 │   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers, waylust
 ├── archinstall/
 │   └── user_configuration.json   ← archinstall 4.x layout, packages and services
-├── test/                      ← LOCAL-ONLY test harness (never runs in CI; scripts self-guard) — see test/README.md
+├── test/                      ← LOCAL-ONLY guest harness (never boots in CI; scripts self-guard; its offline contract tests run in CI via the root test_*.py suites) — see test/README.md
 └── iso/                       ← custom archiso profile
     ├── profiledef.sh
     ├── packages.x86_64           ← packages on the LIVE ISO only
@@ -362,7 +357,7 @@ Boot via F12 on the Gigabyte board.
 - **Grub / rEFInd** — systemd-boot + firmware menu is enough, and sbctl
   integration is systemd-boot-first.
 - **Anything on the Windows ESP** — never chainload, mount, or repair it
-  from Arch; separate drives already guarantee isolation.
+  from Arch; keep each OS on its own drive.
 - **nouveau** — irrelevant on AMD, listed so nobody re-adds it.
 - **amdvlk** on the RADV path.
 - **Custom kernels (TKG/CachyOS patches)** — stock, or `linux-zen` if
@@ -385,8 +380,9 @@ Recorded here so it doesn't get re-litigated inside the kit sections:
 - Omarchy lives on the 13" MacBook only. This kit targets the desktop
   build and never ships Omarchy config.
 - The shared dot-files `./install` still supports plain Arch directly
-  (pacman path); its Omarchy detection is opt-in and only *preserves*
+  (pacman path); its Omarchy detection is automatic and only *preserves*
   Omarchy-managed configs when Omarchy is present — it never adds
-  Omarchy to a machine.
+  Omarchy to a machine, and skipping the preserve logic is what a
+  non-Omarchy install does by default.
 - Don't add Omarchy packages, themes, or management to `packages/` or
   post-install.sh; the desktop build is plain Arch (see §12).

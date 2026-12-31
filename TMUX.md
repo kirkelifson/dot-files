@@ -1,133 +1,71 @@
-# TMUX cheat sheet
+# tmux cheat sheet
 
-Every keybinding currently defined in this repo's `.tmux.conf`, plus the
-built-in defaults that still apply, with the ones worth living in called out.
+Prefix: **Ctrl+a** (`C-a`), then release and press the next key. `M-` means
+Alt/Meta. [`.tmux.conf`](.tmux.conf) starts windows and panes at 1, renumbers
+windows and enables the mouse. Helpers must be on the tmux server's PATH.
+Use `C-a ?` to see the bindings actually loaded, including plugins.
 
-Prefix is `C-a` (Ctrl+a), not the default `C-b`. The status bar shows `^A`
-when the prefix is held — if a stuck keypress ever looks like a hung
-terminal, look there.
-
-> This file restates `.tmux.conf`. The config file is the source of truth —
-> update this doc when you change a binding.
-
-## Custom bindings (defined in .tmux.conf)
+## Custom bindings
 
 | Keys | Action |
 |---|---|
-| `Alt` + arrow keys | Move between panes — no prefix, repeatable on hold |
-| `M-1` … `M-9` | Jump to window 1–9 — no prefix (numbering starts at 1 here) |
-| `M-Tab` | Next window — no prefix |
-| `C-a` `C-a` | Jump to last window (toggle between two windows) |
-| `C-a` `a` | Send prefix to the app (nested tmux needs this) |
-| `C-a` `r` | Reload .tmux.conf |
-| `C-a` `R` | Reload .tmux.conf AND re-fit the agents layout (`tmux-fit-layout`) |
-| `C-a` `h` `j` `k` `l` | Move between panes (vim-style: left/down/up/right), repeatable on hold |
-| `C-a` `H` `J` `K` `L` | Resize pane by 5, repeatable (hold prefix, keep tapping) |
-| `C-a` `|` | Duplicate the focused pane side-by-side — same command, same cwd (tai agent panes duplicate into a second agent) |
-| `C-a` `_` | Duplicate the focused pane stacked below (same helper) |
-| `C-a` `-` | Split a plain stacked pane below the focused one (no Shift needed) |
-| `C-a` `c` | New window, opening in the current pane's directory |
-| `C-a` `B` | Break the focused pane out into its own window but stay where you are (`!` jumps there; the shell keeps its cwd either way) |
-| `C-a` `f` | tmux-sessionizer — fuzzy-pick a project session in a new window |
-| `C-a` `s` | Browse other sessions by recency. Up and Down preview the active pane, Enter switches, Esc cancels. |
-| `C-a` `Backspace` | Switch straight back to the last session |
-| `C-a` `C-f` | Fuzzy-search pane titles and visible screen text across sessions. Enter jumps to the selected pane. |
-| `C-a` `A` | Launch the tai multi-agent layout (agent / grid / git / monitor / debug) for the current pane's directory |
-| `C-a` `e` | Switch Agent menu: respawn the focused pane as Claude, OpenCode, Gemini, Grok, Hermes, monitor, or ops |
-| `C-a` `G` / `M` / `D` | Jump to the git / monitor / debug window by name, regardless of index |
-| `C-a` `W` | Prompt for a branch name, create a git worktree + its own agents session |
-| `C-a` `T` | Tile all panes evenly (wide external display) |
-| `C-a` `V` | One main pane + a stack beside it (laptop screen) |
-| `C-a` `C-s` | Save session state (tmux-resurrect): sessions, windows, pane layouts, each pane's cwd |
-| `C-a` `C-r` | Restore the last snapshot. You rarely need it: tmux-continuum auto-saves every 15 min and a fresh server (reboot) auto-restores — panes come back as fresh shells in their saved cwd |
+| Alt + arrows | Focus a pane without the prefix |
+| `M-1` … `M-9`, `M-Tab` | Select window by number, or next window |
+| `C-a C-a` / `C-a a` | Last window / send the prefix through (nested tmux) |
+| `C-a r` / `C-a R` | Reload config / reload and run `tmux-fit-layout` |
+| `C-a h/j/k/l` | Focus left/down/up/right (repeatable) |
+| `C-a H/J/K/L` | Resize 5 cells in that direction (repeatable) |
+| `C-a \|` / `C-a _` | Split beside / below, re-running the pane's **start command** in its current directory. A shell gets another shell, not a copy of its foreground job. |
+| `C-a -` | Plain split below (no duplicate command) |
+| `C-a c` | New window in this pane's directory |
+| `C-a B` | Break pane into a window without following it (`!` follows) |
+| `C-a f` | Run `tmux-sessionizer` in a new window to pick a project |
+| `C-a s` / `C-a Backspace` | Preview recent sessions and switch / return to the last session |
+| `C-a C-f` | Search pane titles and visible text across sessions, then jump |
+| `C-a A` | Create or attach the current directory's [`tmux-agents`](bin/tmux-agents) session (`agent`, `agents`, `git`, `monitor`, `debug` windows) |
+| `C-a e` | Switch Agent menu: Claude, OpenCode, Gemini, Grok, Hermes, monitor or ops. **Kills the old process** (`respawn-pane -k`); also revives dead panes. |
+| `C-a G` / `C-a M` / `C-a D` | Select an existing `git` / `monitor` / `debug` window by name |
+| `C-a W` | Create or reuse a branch worktree and open its `tmux-agents` session |
+| `C-a T` / `C-a V` | Tile the current window / main pane with a vertical stack |
 
-Attaching auto-fits the agents window layout to the screen you attached from
-(`tmux-fit-layout` via the client-attached hook) — `T`/`V` are the manual
-overrides.
+On attach, [`tmux-fit-layout`](bin/tmux-fit-layout) targets only the `agents`
+window of `*-agents` sessions: tiled at 180 columns or wider, main-vertical
+otherwise. [`tai`](README.md#project-sessions) is a separate shell command
+with its own single-window layout and resize hook.
 
-## Built-in defaults that still work
+## Built-in shortcuts
 
-| Keys | Action |
+After `C-a`:
+
+| Key | Action |
 |---|---|
-| `C-a` `"` | Split pane horizontally (new pane below) |
-| `C-a` `%` | Split pane vertically (side-by-side) |
-| `C-a` `1`–`9` | Jump to window by number |
-| `C-a` `n` / `p` | Next / previous window |
-| `C-a` `o` | Next pane |
-| `C-a` `;` | Last active pane |
-| `C-a` `z` | Zoom the focused pane full-screen (toggle) |
-| `C-a` `q` | Flash pane numbers to aim with |
-| `C-a` `x` | Kill pane (confirm) |
-| `C-a` `&` | Kill window |
-| `C-a` `,` / `$` | Rename window / session |
-| `C-a` `w` | Window-and-pane tree |
-| `C-a` `d` | Detach (session keeps running) |
-| `C-a` `[` | Enter copy mode (scrollback; vi keys) |
-| `C-a` `]` | Paste buffer |
-| `C-a` `{` / `}` | Swap pane with previous / next |
-| `C-a` `!` | Break pane out into its own window (jumps to it) |
-| `C-a` `m` | Toggle mouse mode |
-| `C-a` `Space` | Cycle layouts |
-| `C-a` `<` / `>` | Move window left/right in the list |
+| `"` / `%` | Plain split below / beside |
+| `1` … `9`, `n` / `p` | Window by number, next / previous |
+| `o` / `;` / `q` | Next pane / last pane / show pane numbers |
+| `z` / `Space` | Zoom pane / cycle layouts |
+| `{` / `}` / `!` | Swap pane with previous / next, or break into a new window |
+| `x` / `&` | Kill pane / window (confirm) |
+| `,` / `$` / `w` | Rename window / session, or show tree |
+| `d` | Detach without ending the session |
+| `[` / `]` | Enter copy mode / paste tmux buffer |
 
-## Inside copy mode (`C-a` `[`)
+## Copy mode
 
-| Keys | Action |
-|---|---|
-| `v` | Start selection |
-| `V` | Select whole line |
-| `Ctrl-v` | Rectangle selection |
-| `y` | Yank into the system clipboard and exit |
-| `Esc` / `q` | Exit |
+`v` starts a selection, `V` selects a line, `Ctrl+v` toggles rectangle mode,
+`y` copies and exits. `/` searches, `n`/`N` repeat, `q` exits. Plain mouse
+drag selects within a pane; release copies **without exiting** copy mode.
+Shift-drag may bypass tmux in the terminal. System clipboard output uses
+`pbcopy` on macOS, otherwise `wl-copy` on Wayland when available or `xclip`
+with X11. This doesn't by itself forward a remote clipboard.
 
-Mouse: plain left-drag selects inside the pane and copy-on-release plants the
-selection in the system clipboard without leaving copy mode (the view doesn't
-snap to the bottom). Shift-drag bypasses tmux and selects across panes into
-the terminal — use it only inside TUIs that grab the mouse; the pane-safe
-fallback there is `C-a` `[` `v` `y`.
+## Persistence and status
 
-## The ones worth having memorized
+With TPM, tmux-resurrect and tmux-continuum installed, `C-a C-s` saves and
+`C-a C-r` restores. Continuum is configured for 15-minute saves and restore
+on server startup. Expect layouts and working directories, not live
+processes or agent conversations. `./install --link-only` skips plugin setup.
 
-Most-used day to day:
-
-- `Alt` + arrows — pane movement with zero chords; the default way now
-- `C-a` `|` / `_` / `-` — split, duplicating the pane (`|`/`_`) or plain
-  (`-`); a second agent of the same kind is one keystroke
-- `C-a` `hjkl` — pane movement with the same muscle memory as vim
-- `M-1` … `M-9` — straight to window N, browser-style
-- `C-a` `z` — zoom a pane; the fastest way to read agent output
-- `C-a` `f` — sessionizer; one jump to any project
-- `C-a` `A` — stand up the whole agent layout for the repo you're in
-- `C-a` `HJKL` (repeatable) — when a split isn't the size you want, no
-  re-splitting needed
-- Mouse drag + release — copy to the system clipboard with zero mode changes
-
-Useful but easy to miss:
-
-- `C-a` `C-a` — flip between the last two windows (e.g. agent ↔ its git
-  window) without typing the index
-- `C-a` `G` / `M` / `D` — by-role jumps that survive renumbering
-  (`renumber-windows` is on, so indexes shift)
-- `C-a` `e` — swap which CLI runs in a pane in place; `respawn-pane -k`
-  kills the old one, so same pane, new brain, same scrollback cwd
-- `C-a` `W` — worktrees per branch instead of one checkout contended by
-  parallel agents
-- `C-a` `B` vs `!` — same break-out, but `B` keeps your focus where you
-  were (stash a pane without following it)
-- `C-a` `o` / `;` — cycling panes is faster than aiming hjkl on a
-  two-pane window
-- `C-a` `[` then `/` — search scrollback; `n`/`N` repeat forward/backward
-- The status bar tells you state: `^A` prefix held, `COPY` in copy mode,
-  `ZOOM` pane zoomed, left side shows session + host + the focused pane's
-  directory; a red window entry = an agent in that window needs you (or rang
-  the bell), health segment appears only on dead panes or failed units. Pane
-  borders show agent state (bin/tmux-agent-state): red `● <app> needs you`
-  is sticky — it stays until the agent starts a new turn or closes — accent
-  `●` = working, dim `○` = idle at its prompt
-- `C-a` `r` after editing `.tmux.conf` — no need to re-attach
-
----
-
-Prefix choice rationale: `C-a` sits under the home row and matches screen's
-historical prefix, so tmux/screen muscle memory transfers; `a` sends it
-through when inside a nested tmux.
+`^A`, `COPY` and `ZOOM` show prefix, copy and zoom state. The status line
+also reports Git state, dead panes and failed units. For recognized agents,
+a red `●` means waiting, accent `●` working and dim `○` idle. Red window
+entries can also signal a bell.

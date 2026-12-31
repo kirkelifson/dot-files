@@ -1,148 +1,110 @@
-## dot-files
+# dot-files
 
-Personal dotfiles for Fish shell + Ghostty terminal, managed via symlinks. Supports macOS, Debian/Ubuntu, Arch/Omarchy, and a smaller FreeBSD setup.
-The kit is host-neutral: docs refer to roles (gateway host, NAS) and SSH
-aliases — machine names, LAN IPs, and usernames are not hardcoded.
+Symlink-managed Fish, Ghostty, Vim/Neovim, tmux and Git settings for Apple
+Silicon macOS, Debian/Ubuntu, Arch/Omarchy and a smaller FreeBSD setup.
 
-### Quick Start
+## Quick start
+
+Use your normal account with Bash, Git, network access and permission to
+install packages. On FreeBSD see [bootstrap prerequisites](#freebsd) first.
+For a new Arch system, use the [Arch install guide](arch/README.md) instead.
 
 ```bash
-git clone https://github.com/kirkelifson/dot-files.git
-cd dot-files
+git clone https://github.com/kirkelifson/dot-files.git ~/dot-files
+cd ~/dot-files
 ./install
 ```
 
-The install script is idempotent — safe to run multiple times. It will:
+Review [install](install) and the package lists first. A full run uses the
+platform package manager, links configs and `~/bin`, installs Vim and tmux
+plugins, tries to set Fish as the login shell and installs mise tools (except
+on FreeBSD). It also tries to install missing [global JS CLIs](bun-globals.txt)
+when Bun is available. On macOS it sets the GUI environment at login and can
+load default keys into a reachable SSH agent. Restart the terminal afterwards.
 
-- Install system packages using Homebrew, apt, pacman, or FreeBSD pkg
-- Symlink dotfiles and configs to your home directory
-- Install GohuFont Nerd Font (required for Ghostty config)
-- Install and set Fish as default shell
-- Install language runtimes via mise (Ruby, Node, Python, Go, Elixir, Rust; automatic runtime installation is skipped on FreeBSD)
-- Install vim packages
+- `./install --link-only` relinks offline without package, plugin, font or
+  shell setup. It **does** change your home directory. Keep the clone in place:
+  edits through links change the checkout. The installer numbers colliding
+  backup names (`.1`, `.2`, …); back up important local state first.
+- `CI` stops after linking. `DOTFILES_CI` skips bulk packages, `mise install`
+  and `chsh` but still sets up plugins and fonts; it is **not** offline mode.
+- Pi uses individual links for `models.json` and `settings.json`. An
+  existing symlink at `~/.pi` or `~/.pi/agent` is left alone, not migrated.
+  Check those paths before using Pi on an older install.
+- Omarchy keeps its own Ghostty and Neovim configs. Its tmux config becomes
+  a regular file sourcing the linked `~/.tmux.conf`.
 
-Use `./install --link-only` for an offline relink without package, plugin, font, or shell setup. `CI` and `DOTFILES_CI` select the CI path, which skips bulk system packages, `mise install`, and `chsh` while still exercising the rest of the installer.
+## What's included
 
-### What's Included
-
-| File/Dir | Purpose |
+| File or guide | Purpose |
 |---|---|
-| `.config/fish/` | Fish shell config, prompt, abbreviations, aliases; failed-command handler lives in the interactive block of `config.fish` |
-| `.config/fish/functions/fish_prompt.fish` | Prompt: hostname, last 2 dirs, git branch + status |
-| `.config/fish/functions/ssh-load.fish` | `ssh-load`: add default SSH keys to the agent, keychain-backed on macOS |
-| `.config/ghostty/` | Ghostty terminal config (theme, font, OSC 52, keybindings) |
-| `.tmux.conf` | tmux config (C-a prefix, vi copy mode, sessionizer) |
-| `.vimrc` | Vim config (Sierra theme) |
-| `.gitconfig` | Git aliases and settings |
-| `bin/` | Utility scripts (tmux-sessionizer, password, etc.) |
-| `bin/arch/` | Arch desktop and maintenance helpers; on PATH in Linux fish |
-| `Brewfile` | Homebrew packages (macOS) |
-| `YUBIKEY.md` | YubiKey (C Bio) notes: fingerprint sudo (Arch + macOS), 1Password security-key 2FA, recovery/troubleshooting |
-| `packages/` | Package lists: apt, pacman (+gaming), AUR, FreeBSD |
-| `arch/` | Unattended Arch install kit — see `arch/README.md`; tools/scripts catalogue at `arch/USAGE.md`, keybindings at `arch/KEYBOARD.md` |
-| `.config/mise/config.toml` | mise language versions |
-| `.config/opencode/opencode.json` | opencode coding agent: LM Studio provider + models |
-| `.config/mako/` | Notification daemon config (persistent top-right toasts; linked on Linux only, not Omarchy) |
-| `.config/gtk-3.0/`, `.config/gtk-4.0/` | Dark-theme defaults for GTK apps (linked on Linux only, not Omarchy) |
-| `bun-globals.txt` | JS packages installed globally on every platform with bun (pi coding agent, Cloudflare CLI) |
-| `.config/nvim/` | Neovim config (vim.pack plugins; the daily driver) |
-| `.config/waybar/` | Waybar status bar config + wifi module helper |
-| `.config/fastfetch/` | fastfetch sysinfo config |
-| `.config/cava/` | cava audio visualizer (gradient + spectrogram shaders) |
-| `.config/mpv/mpv.conf` | mpv subtitle/OSD font size (~10% of player height, scales with the window) |
+| [Fish](.config/fish/config.fish) and [functions](.config/fish/functions/) | Prompt, aliases, abbreviations, SSH key loading and integrations |
+| [Ghostty](.config/ghostty/config) | Fonts, colors, keybindings and OSC 52 clipboard access |
+| [tmux shortcuts](TMUX.md) | `Ctrl+a` prefix, vi copy mode, sessions and agent layouts |
+| [Vim](.vimrc), [Neovim](.config/nvim/init.lua), [Git](.gitconfig) | Editor settings, plugins, aliases and Git defaults |
+| [mise](.config/mise/config.toml) | Shared runtime and tool versions |
+| [OpenCode](.config/opencode/opencode.json), [Pi models](.pi/agent/models.json) and [settings](.pi/agent/settings.json) | Agent configuration; supply credentials separately |
+| [Utilities](bin/), [Arch helpers](bin/arch/) | Session pickers, maintenance and desktop tools |
+| [Brewfile](Brewfile), [packages](packages/) | Platform package lists, separate Arch gaming and AUR lists; macOS vendored rarlab rar/unrar (installer) |
+| [YubiKey](YUBIKEY.md) | Optional Bio enrollment, sudo and recovery |
+| [Arch kit](arch/README.md) · [Tools](arch/USAGE.md) · [Keys](arch/KEYBOARD.md) | Installation, Sway, Waybar, streaming and optional services |
+| [Waybar](.config/waybar/), [fastfetch](.config/fastfetch/), [cava](.config/cava/), [mpv](.config/mpv/) | Status bar, system info, visualizer and player settings |
+| [mako](.config/mako/), [GTK 3](.config/gtk-3.0/), [GTK 4](.config/gtk-4.0/) | Notifications and dark defaults; linked on Linux outside Omarchy |
 
-### FreeBSD
+## FreeBSD
 
-On a fresh FreeBSD machine, first run `pkg install bash sudo git curl` as root.
-Give your normal account sudo access, clone this repo as that account, then run
-`bash ./install`. Avoid running the whole installer as root unless you want root's
-home configured. `/usr/local/bin` and `/usr/local/sbin` are added to PATH.
+As root, run `pkg install bash sudo git curl` and grant your regular account
+sudo access. Clone as that account and use `bash ./install`. The installer
+adds `/usr/local/bin` and `/usr/local/sbin` to its PATH. It checks the active
+pkg repository for the [reduced list](packages/freebsd.txt); unavailable
+packages are reported and skipped, but missing core commands (`fish`, `git`,
+`vim`, `tmux`, `fzf`, `fd`, `mise`, `curl`) stop the install.
 
-The smaller `packages/freebsd.txt` set keeps Fish, Vim, Git, tmux, sessionizer,
-search tools, clipboard helpers, fonts, and mise. The installer queries the active
-pkg repository, reports unavailable packages by name, and skips them. Missing
-core commands (fish, git, vim, tmux, fzf, fd, mise, curl) stop installation. Package availability
-varies by FreeBSD release, architecture, and quarterly/latest repository.
+Install runtimes and build dependencies per project (`mise use tool@version`);
+backend support varies. Ghostty config is linked but the terminal isn't
+installed. Clipboard tools need a local display. Use `tmux-sessionizer` for
+the core workflow: `tmux-agents` expects agent CLIs and GNU `watch`, not
+FreeBSD's `watch`; some `tai` monitors use Linux tools.
 
-| Area | FreeBSD support in this repo |
-|---|---|
-| mise | Installed via the [FreeBSD port](https://cgit.freebsd.org/ports/tree/sysutils/mise/); activated in Fish. Automatic installation of the shared Ruby/Node/Python/Go/Elixir/Rust/usage pins is skipped. Install and validate each project's tools with `mise use tool@version`; backend/binary support varies. |
-| Development extras | GHC, cabal, Haskell LSP, Lua, golangci-lint, pnpm, CMake, Ninja, and GDB are omitted from this smaller package set. This does not mean they are unavailable in FreeBSD Ports; add them per project. (gh, git-delta, git-absorb, gopls, delve, uv, ast-grep, awscli, hyperfine, age, yt-dlp, weechat, and cmatrix ARE included — names verified against the ports tree; anything missing at install time is reported and skipped. ollama was removed 2026-12-30; llama.cpp is the local runtime elsewhere.) |
-| Databases and media | PostgreSQL, Valkey/Redis, libvips, ImageMagick, Graphviz, FFmpeg, and additional runtime build libraries are omitted; install per project. |
-| Containers and desktop | Podman and the Omarchy/Hyprland desktop setup are outside this FreeBSD bootstrap. Homebrew casks and VS Code extensions are macOS-only installer features. Ghostty is not installed; its shared config is linked for an independently installed terminal. |
-| Clipboard | `wl-clipboard` for a local Wayland session, `xclip` for X11. Over SSH these need access to a display; the package set does not configure clipboard forwarding. |
-| Agent layout | `tmux-agents` requires separately installed AI CLIs and GNU `watch`; FreeBSD base `watch` is a different utility. `tai` needs the same agent CLIs plus Linux tooling (`journalctl`/`ss`) for its monitor pane. Use `tmux-sessionizer` for the supported core session workflow. |
-| Platform utilities | `apt-gpg` and `update-server` remain Debian/Ubuntu-only; `osx-restart-*` remain macOS-only. |
+## Local settings and common surprises
 
-### Machine-Specific Config
+- **Fish:** `~/.config/fish/local.fish` is gitignored and sourced only in
+  interactive shells. Put secret exports (`set -gx`) in a private
+  `~/.fish_secrets` outside the checkout; Fish sources it even non-interactively.
+  Avoid secrets in command arguments: the interactive postexec hook records
+  failed commands in `~/.local/share/fish/failed_history`, removes the latest
+  failed history entry and usually restores it at the prompt. Exit 130 is
+  ignored. Interactive `cp` and `mv` expand to `cp -Rv` and `mv -v`.
+- **Git:** `pull.ff = only` rejects divergent pulls. Choose how to reconcile
+  the branches explicitly.
+- **mise:** `~/.config/mise/conf.d/dot-files.toml` links to the shared file
+  without replacing `config.toml`. `node = "26"` selects a **major series**,
+  not a reproducible patch release. Other tools also use ranges or `latest`.
+  Use a project `mise.toml` for overrides; `mise use -g` may edit the linked
+  file. Fish adds shims, not `mise activate`, and skips that step when
+  `DEVENV_PROFILE` or `DEVENV_ROOT` is set.
+- **Ghostty:** the first family is **Hack Nerd Font Mono**. The installer
+  tries to download **GohuFont 14 Nerd Font Mono**, not Hack. Additional
+  families cover missing glyphs; don't rely on them to replace an absent
+  primary face. Install Hack separately or adjust `font-family`. The config
+  lives at `~/Library/Application Support/com.mitchellh.ghostty/config` on
+  macOS and `~/.config/ghostty/config` elsewhere.
 
-**Fish:** Create `~/.config/fish/local.fish` for settings that shouldn't be committed (API keys, work-specific aliases, etc.). It's gitignored and sourced automatically by `config.fish` if it exists.
+## Project sessions
 
-**Secret environment variables:** Create `~/.fish_secrets` with `set -gx` entries for API keys, tokens, etc. Sourced on every shell start (including non-interactive).
-
-### tmux Sessionizer
-
-Fuzzy-find project directories and create/switch tmux sessions:
+`tmux-sessionizer` (`Ctrl+a f`) searches existing roots in
+[`search_dirs`](bin/tmux-sessionizer). `Ctrl+a A` runs `tmux-agents`, **not**
+[`tai`](bin/tai). The latter creates a single `agents` window: two harness
+panes, `tai-monitor`, `tai-ops` and a full-width shell. Set `TAI_PROJECTS_DIR`
+(default `~/projects`) or `TAI_HARNESS` (default `hermes`) to change defaults.
 
 ```bash
-tmux-sessionizer          # or prefix+f inside tmux
+tai --new myproj         # create directory and Git repo; try Hermes project registration
+tai myproj               # attach to a matching session, or create one
+tai -H pi --force myproj # separate session using Pi
+tai .                    # use the current directory
 ```
 
-Edit `search_dirs` in `bin/tmux-sessionizer` to configure which directories to search. The defaults (`~/code`, `~/projects`, `~/work`, `~/src`, `~/dot-files`) are skipped silently if they don't exist — add your actual project dirs.
-
-### tai — agentic project sessions
-
-Project-centric tmux sessions named after the leading agent harness (`hermes-myproj`, `pi-myproj`, ...): a 2x2 grid of equal panes above a full-width free shell along the bottom — the two agent panes stacked in the left column, lazygit top-right (btop / network log / lazydocker / the `tai-ops` health watcher on its in-pane menu via `bin/tai-monitor`) and the `bin/tai-ops` watcher bottom-right (failed services, journal errors, running containers — refreshed passively, no CPU/mem duplication of waybar). Agent/monitor/ops panes have `remain-on-exit failed`: a crashed pane keeps its scrollback and raises `! N dead pane` in the status bar, while a clean quit (Ctrl+C/Ctrl+D) closes the pane. Agent panes run through `bin/tai-hermes`: it starts hermes fresh — a conversation stays open by keeping its tmux pane open (nothing auto-respawns; any pane can be brought back by hand via `ctrl+a e`); `tai-hermes --resume` opts back into the pane dropping into the project's latest conversation (off by default: the grid's two agent panes raced for the same session and the loser died on a SESSION_NOT_OWNED refusal).
-
-```bash
-tai --new myproj          # mkdir + git init + hermes project + session
-tai myproj                # attach (any harness), or create if not running
-tai --force myproj        # duplicate session even if one exists
-tai -H pi myproj          # pick the leading harness (default hermes)
-```
-
-Edit the projects root and default harness via env vars `TAI_PROJECTS_DIR` / `TAI_HARNESS` (in-script defaults live at the top of `bin/tai`). An uninstalled harness degrades to a plain shell in its panes. Splitting with `ctrl+a |` / `ctrl+a _` duplicates the focused pane (the agent harness or `tai-monitor` relaunches; shell panes open a plain shell) and preserves the cwd (`bin/tai-dup-split`).
-
-**Notifications carry the source workspace.** A `bin/arch/notify-send` wrapper shadows `/usr/bin` (Linux fish puts `~/bin/arch` ahead of `/usr/bin`): it resolves the calling process to a sway window (direct pids in the tree, or for tmux panes via `$TMUX` → session → client pty → window) and prefixes the notification body with `[wN]`. Windowless daemons send untagged notifications — resolution is best-effort and never blocks or drops an alert.
-
----
-
-### Known Traps & Gotchas
-
-**`cp` and `mv` are aliased** to verbose/recursive variants (`cp -Rv`, `mv -v`). If you expect silent copies or moves, you'll get output. These aliases only apply to interactive shells.
-
-**`pull.ff = only` in `.gitconfig`** means `git pull` will refuse to create a merge commit if the branch has diverged. You'll get an error and need to rebase manually.
-
-**Failed commands come back on your command line.** The postexec hook in
-`config.fish` (`__log_failed_commands`) removes failed commands from history
-— logged separately to `~/.local/share/fish/failed_history` — and restores
-them to the command line so you can fix and re-run. Ctrl+C-terminated
-commands (exit 130) are left alone. It can feel surprising the first time a
-failed command "comes back."
-
-**`node` is pinned in `.config/mise/config.toml`** (currently `node = "26"`), like the other tools — no dynamic `lts`/`latest` resolution, so reinstalls reproduce the same version.
-
-**mise can detect idiomatic version files** (`.nvmrc`, `.ruby-version`, `Gemfile`, `go.mod`, etc.) inside a project directory and prefers them over `~/.config/mise/config.toml`. Enable the relevant tools with `mise settings set idiomatic_version_file_enable_tools ruby,node,python,go`, or use an explicit project `mise.toml`.
-
-**mise manages runtime selection.** Repo defaults are linked at
-`~/.config/mise/conf.d/dot-files.toml`, preserving an existing `config.toml` such
-as Omarchy's. `mise use` writes project settings; `mise use -g` may edit the
-linked repo fragment when it declares that tool. These repo changes are allowed;
-review them before committing. No rbenv, RVM, or asdf initialization is used. The legacy virtualenvwrapper
-loader has been removed; use project virtual environments with mise/uv instead.
-
-**Backups are retained.** Replaced configs use the usual backup name, then `.1`,
-`.2`, and so on when that name already exists. Omarchy tmux backups follow the
-same rule (`tmux.conf.omarchy-default`, `.omarchy-default.1`, ...).
-
-**GohuFont Nerd Font is required** for the Ghostty config. The install script downloads it automatically, but if you configure Ghostty before running `./install`, it will fall back through the font stack (`SF Mono` → `DejaVu Sans Mono` → `monospace`). Nerd Font glyphs (used by some prompts/tools) won't render without it.
-
-**Ghostty config location differs by platform:**
-- macOS: `~/Library/Application Support/com.mitchellh.ghostty/config` (symlinked by install)
-- Linux: `~/.config/ghostty/config` (symlinked by install, except on Omarchy, where Omarchy's own themed config is left in place)
-
-The repo stores the config at `.config/ghostty/config` — don't edit the symlink target directly on macOS.
-
-**`ulimit -n 4096`** is raised in interactive shells to avoid "too many open files" errors in Rails/dev. It does not affect non-interactive shells or scripts.
-
-**mise is skipped when devenv is active.** If `$DEVENV_PROFILE` or `$DEVENV_ROOT` is set, the mise shims dir is not added to PATH (shims-first policy — config.fish never uses `mise activate`). This prevents conflicts when using Nix/devenv for per-project tooling.
+A missing harness falls back to a shell. `tai-hermes` starts fresh unless
+invoked with `--resume`. A nonzero exit leaves agent/monitor/ops panes for
+inspection; `Ctrl+a e` replaces the selected pane's process.

@@ -134,4 +134,6 @@ the repo-tracked config.
   names, LAN IPs, or usernames — docs refer to roles (the gateway host,
   the NAS) and SSH aliases; service names (e.g. `hermes.marg.town`) are
   DNS aliases with documented overrides. This install's concrete values
-  live on the host or in local.fish, not in tracked files.
+  live on the host or in local.fish, not in tracked files. Known
+  exception: generated GUI configs that need absolute paths (waybar's
+  wallust theme `@import`); user-specific scripts use `$HOME`.

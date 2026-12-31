@@ -1,110 +1,81 @@
-# Arch Install — Suggestions
+# Arch kit and dot-files suggestions
 
-Ideas for the arch kit (`arch/`) and the installed desktop, grounded in the
-current state of the kit and the machine. Item numbers are permanent — kit
-comments and commit messages reference them — so completed items collapse
-into the register at the bottom instead of being renumbered.
+Stable IDs, not a deployment report. Preserve IDs when moving items into
+the register. The original ISO item keeps **#35**; the later SSH template
+from the retired root list is **#40** to resolve the collision. See the
+[kit guide](README.md) for installation and [tool guide](USAGE.md) for
+current behavior.
 
 ## Security
 
-1. **Add a firewall — the biggest gap.** post-install hardens sshd
-   (pubkey-only, port 8631, AllowUsers) but nothing filters traffic: every
-   LAN host can reach SSH and any future service (the Hermes webapp binds
-   loopback only since the gateway migration, so it is not LAN-exposed).
-   Add an nftables base chain in post-install: default
-   drop, allow established/loopback + the LAN subnet (10.0.0.0/24).
-   If the webapp ever goes LAN-wide (`webapp.host: 0.0.0.0`), note plain
-   HTTP there disables browser secure-context features; loopback + SSH
-   tunnel stays the safer default.
-   Verified on the machine: nftables and iptables are already installed
-   (deps of podman and iproute2, not new kit packages), nftables.service
-   is disabled, and /etc/nftables.conf is the untouched Arch example — it
-   allows only port 22, so switching it on as-is would lock out the real
-   8631 listener. The kit should rewrite that conf and enable the unit.
+1. **Verify firewall enforcement on the target.** [Post-install](post-install.sh)
+   includes nftables rules for SSH on 8631, Sunshine and discovery. Confirm
+   the actual active rules and effective SSH policy after reboot, including
+   the custom-firewall path. Preserve existing policy and test access before
+   ending a recovery session. Don't assume every private network is trusted
+   or open optional Hermes ports by default.
+2. **Pin remaining mutable downloads.** The gaming list is required locally,
+   not piped from a raw URL. Production still clones or updates a moving
+   checkout; define a reviewed revision for code and lists. Review unpinned
+   Grok and Antigravity installers running as the target user and AUR sources
+   (see #4). Use reviewed versions and independent digests where available.
+3. **Finish Secure Boot.** The kit offers interactive `sbctl` enrollment and
+   signing. Verify firmware state, actual boot artifacts and automatic
+   re-signing after kernel and bootloader upgrades; add missing hooks if
+   needed. Keep a tested recovery path.
+4. **Review AUR upgrades.** The [builder](aur-build.sh) clones recipes for
+   missing packages and builds as the target user; pacman installs as root.
+   Review PKGBUILD changes and dependencies before builds and upgrades;
+   consider recording reviewed commits rather than tracking branch tips.
 
-2. **Pin every unversioned fetch in post-install.** Unversioned URLs run
-   unreviewed future content into a root context on every fresh install;
-   pin each to a commit SHA or tag + checksum (Sunshine — now pinned in
-   post-install.sh with tag + SHA256 — is the worked example):
-   - `arch/post-install.sh:8` pulls `packages/pacman-gaming.txt` from
-     raw.githubusercontent.com/**master** and pipes it to pacman **as
-     root** — the worst of the three (pin to a full commit SHA).
-   - `arch/post-install.sh:7,84` clones dot-files from **master** and
-     then runs the post-install script out of that checkout — pin to a
-     commit SHA the way the ISO pins its own files.
-   - The AUR recipe clones PKGBUILDs at git master — same class of
-     exposure; overlapping with item 4's review pass, but pinning commits
-     in `packages/aur.txt` closes it fully.
-
-3. **Finish Secure Boot.** post-install's sbctl step is interactive and
-   hasn't been run on this machine (sbctl isn't installed). Beyond enrolling
-   keys: add the sbctl pacman hook so kernel/systemd-boot updates re-sign
-   automatically, otherwise the next kernel update bricks the boot.
-
-4. **AUR upgrade review pass.** The post-install paru recipe builds AUR
-   packages from git master. Suggest eyeballing PKGBUILD diffs before
-   re-running post-install on the installed machine, or pinning commits in
-   `packages/aur.txt` for the small set it installs. (1password already
-   verifies its PGP signature — good.)
+### Encrypted boot
 
 6. **Complete the LUKS recovery and TPM2 plan.** The [disk layout](archinstall/user_configuration.json)
    already requests LUKS for the btrfs root, not the ESP. Verify physical
    keyboard unlock and recovery first. Evaluate optional `systemd-cryptenroll`
    TPM2 unlock, required initramfs changes and an independently stored
    recovery key. A VM-only unlock shortcut is not a hardware test.
-
-7. **Unified kernel image (UKI) + measured boot.** Pairs with LUKS + Secure
-   Boot: a single signed UKI (kernel + initrd + cmdline as one EFI binary)
-   closes the initrd tampering gap, eliminates the per-file re-sign hook
-   maintenance, and enables measured boot (TPM2 PCR 11) so the LUKS key
-   only unseals when the boot chain is intact. systemd-boot supports UKI
-   natively under `/boot/EFI/Linux`. Kit files: `/etc/mkinitcpio.d/linux.preset`
-   (`uki=` line), `post-install.sh` (sbctl sign one EFI instead of three
-   files), archinstall config (no separate initrd line needed).
+7. **Evaluate a signed UKI and measured boot.** Combine kernel, initrd and
+   command line, test update/re-signing via the mkinitcpio preset and
+   systemd-boot, then assess TPM2 sealing against measured state (PCR 11)
+   with a recovery path for changes. Coordinate with #3 and #6.
 
 ## Development
 
-8. **`just` as the repo task runner.** The ISO build, VM-test invocations,
-   and lint commands are long one-liners living in README prose.
-   A `justfile` at the repo root makes them runnable and discoverable.
-
-9. **`atuin`.** Synced, full-text-searchable shell history (Ctrl-R that
-    actually works). One conflict to resolve first: `fish_postexec`
-    deletes failed commands from history — decide whether atuin's history
-    is filtered the same way.
-
-10. **Container orchestration.** podman is installed but nothing
-    composes: add `podman-compose` (or docker-compose against the podman
-    socket). Rootless podman looks configured (subuid present) — worth a
-    verify-install check that it actually works (`podman run hello-world`).
+8. **Add a `justfile`.** Make lint, ISO preparation/build and explicitly
+   local VM stages discoverable without bypassing safety gates.
+9. **Evaluate `atuin`.** Decide how opt-in history sync should interact with
+   Fish's failed-command removal, private commands and `Ctrl+R`.
+10. **Container orchestration.** Evaluate `podman-compose` or Compose against
+    the Podman socket; add a real rootless container check rather than
+    assuming subordinate UID/GID entries prove the runtime works.
 
 ## Gaming
 
-12. **`gamescope`.** Not installed, and sway/wlroots has no HDR —
-    `gamescope --hdr-enabled` is the only HDR path (arch/README.md notes this).
-    It also solves per-game fractional scaling and tearing quirks.
+12. **Evaluate `gamescope`.** Test HDR support on the actual display stack,
+    per-game scaling and tearing behavior.
+13. **Evaluate Heroic Games Launcher** for GOG/Epic alongside Steam and the
+    listed `protonup-qt` package.
+14. **Benchmark Proton synchronization.** Compare supported NTSYNC settings
+    using repeatable CPU-bound workloads and frame times. Consider enabling
+    MangoHud per game instead of globally.
 
-13. **`heroic-games-launcher` (AUR)** — GOG/Epic front-end next to Steam;
-    pairs with protonup-qt (already installed) for ProtonGE management.
+## Appearance
 
-14. **Proton experiments**: with a 7900 XT, try `PROTON_USE_NTSYNC=1` on
-    modern Proton builds (kernel supports ntsync) for throughput in
-    CPU-bound titles; measure with `hyperfine`-style before/after frametime
-    via the MangoHud overlay. MangoHud is installed but opt-in — consider
-    `MANGOHUD=1` in a game-launch wrapper instead of globally.
+17. **Restyle SDDM.** The [theme helper](sway/scripts/update-sddm-background)
+    adapts elarun's background and accent. Consider a minimal Qt 6 QML
+    greeter matching Waybar, with a clock and no user list.
+18. **Pacman cosmetics.** Consider `Color` and `ILoveCandy` in addition to
+    the existing parallel-download tuning. Preserve local settings.
 
-## Look & feel (joy)
+## Image generation
 
-17. **Restyle the sddm theme.** The login screen is a cloned elarun with a
-    swapped background — functional but dated. A minimal custom QML
-    matching the waybar palette (dark panel, no user list, clock) would
-    make the login feel like the rest of the setup.
+21. **ISO checksums and reproducibility.** Emit `SHA256SUMS` beside the ISO,
+    consider signing with a dedicated release key and compare independent
+    builds. Investigate pinned inputs, `SOURCE_DATE_EPOCH` and normalized
+    timestamps; a checksum alone doesn't make a build reproducible.
 
-18. **pacman.conf cosmetics.** Still at defaults: add `Color` and
-    `ILoveCandy` (the pacman progress bar becomes Pac-Man — free joy).
-    post-install can write these idempotently.
-
-## Install kit / image generation
+### Credential lifecycle
 
 35. **Keep credentials off reusable media.** [Profile preparation](build-iso.sh)
     uses the minimal [bootstrap list](iso/packages-bootstrap.txt); the
@@ -114,150 +85,70 @@ into the register at the bottom instead of being renumbered.
     including stale build inputs. Previously generated sensitive media and
     workspaces still need an owner decision; don't assume they're sanitized.
 
-21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
-    `SHA256SUMS` next to the ISO (and optionally a signed digest once
-    sbctl keys exist). Setting `SOURCE_DATE_EPOCH` / normalizing mtimes
-    gets close to reproducible ISOs, so two builds of the same commit are
-    byte-comparable — a strong tamper check for a security-sensitive image.
+## Optional services and backups
 
-## Machine-state gaps — working here, not automated
+23. **Make Hermes installation reproducible without making it mandatory.**
+    [Gateway setup](setup-hermes-gateway.sh) and [restore](HERMES-RESTORE.md)
+    already bootstrap an absent launcher. Consider one reviewed, pinned
+    user-level installation step shared by both. Keep gateway enrollment,
+    messaging and LAN TLS opt-in. The separately gated proxy isn't a gateway.
 
-23. **Hermes Agent is still half-invisible to the kit.** Current state: the
-    gateway is installed by
-    arch/setup-hermes-gateway.sh (`hermes gateway install` writes and owns
-    hermes-gateway.service — no ports or paths baked in; the web UI is the
-    gateway webapp, configured by webapp.port/webapp.host in
-    ~/.hermes/config.yaml), the TLS bridge units ship in
-    arch/systemd/user/hermes-tls*, hermes-proxy.service ships as a kit unit
-    (post-install-gated on the launcher + free port), and the old standalone
-    hermes-dashboard.service is retired (disabled in place by the gateway
-    migration). Still hand-written and unshipped: the vendor-installer step
-    (install.sh run as $TARGET_USER with -H, gated on the hermes launcher
-    path). Secrets live in ~/.hermes, none in units.
+### Off-host backup
 
-27. **Nothing backs anything up.** The NAS exposes a backup share
-    (the NAS backup share, automounted via local-drives) and there is no
-    rsync/restic/borg, no timer, no script anywhere — snapper covers bit
-    rot and bad updates; it is not a copy of the data. Opt-in kit
-    candidate (tool in the kit like local-drives, machine config local):
-    (Partial 2026-12-19: `bin/arch/host-backup` + `bin/arch/hermes-backup`
-    export the private state + Hermes home to a gzip the user must store
-    off-machine — they do not schedule anything.)
-    a small borg (or plain rsync) timer pushing ~/dot-files, ~/.pi,
-    ~/.config and chosen data dirs to the share. Decide the scope before
-    automating so it doesn't grow into a whole-system sync project.
+27. **Schedule opt-in backups.** `host-backup` and `hermes-backup` are manual
+    exports, not automatic off-host copies. Decide which project, Pi, config
+    and data directories to include, how to protect credentials, retention
+    and restore tests before adding a Borg or rsync timer for a host-local
+    NAS destination. Local snapshots aren't an independent backup.
 
-## Repo-wide (merged from the retired root SUGGESTIONS.md, 2026-12-30)
+## Repo-wide
 
-35. **SSH config template** — add a base `~/.ssh/config` to the repo with
-    common settings: keepalive intervals, connection multiplexing
-    (`ControlMaster`), agent forwarding defaults; install links or merges it.
-36. **`gitconfig` lacks `includeIf` for machine-specific identity** —
-    `.gitconfig` hardcodes the personal email. Add an
-    `[includeIf "gitdir:~/work/"]` block pointing at an uncommitted
-    `~/.gitconfig-work` with a different `user.email`; install could template it.
-37. **`gui-env.sh` hardcodes `/opt/homebrew`** — breaks on Intel Macs; derive
-    the prefix (`brew --prefix` with a fallback) instead.
-38. **PATH/env triplicated** across fish config, gui-env.sh, and `install`,
-    kept in sync by hand — add a drift self-check (e.g. gui-env.sh warns when
-    its list disagrees with a marker in `config.fish`).
+36. **Conditional Git identity.** Consider `includeIf` for work trees and
+    a local, uncommitted identity file such as `~/.gitconfig-work`.
+37. **Intel Mac portability (deferred).** The current policy deliberately
+    targets Apple Silicon. Only if support expands, derive the Homebrew
+    prefix consistently in `install` and `macos/gui-env.sh`.
+38. **Check PATH and environment drift.** Compare the shared requirements
+    of Fish, `gui-env.sh` and `install` without erasing platform differences.
 39. **Consider Dependabot for GitHub Actions updates.** The workflows now
     pin actions by commit SHA and note each release tag alongside it.
+40. **SSH config template.** Consider an optional base include for keepalives,
+    connection multiplexing and explicit agent-forwarding policy. Preserve
+    local hosts and existing config; don't enable forwarding globally.
 
 ## Done register (numbers kept for cross-references)
 
-All shipped 2026-12-09 unless noted:
+These are changes shipped in the repository, not claims about a live host.
 
-- **#20** (2026-12-13) CI smoke-boot for the ISO —
-  `.github/workflows/iso-smoke.yml`: builds the ISO in docker (same
-  `build-iso.sh` path, throwaway keypair + dummy credentials for the
-  gitignored preflight files), boots headless in QEMU/TCG and asserts over
-  SSH that the live env is up and `autostart.sh` is running. Triggered only
-  by `arch/iso/**` / `build-iso.sh` pushes or manual dispatch. The assert
-  is OCR-free: two failed runs proved tesseract output differs per engine
-  build (Arch merges 'rm'->'n', Ubuntu's fast model renders 'new'->'neu');
-  build-iso.sh now bakes the user pubkey into the live env for SSH rescue
-  + this assert. First green run: 49117519695 (2026-12-13).
+- **#5** btrfs scrub timer.
+- **#11** CLI tools: tshark, xh, aria2 and ethtool coverage.
+- **#15** systemd-oomd swap policy and memory tools. See [notification
+  limitations](USAGE.md#memory-storage-and-backups).
+- **#16** `waylust` palette generation and host-local [wallpaper and accent](USAGE.md#wallpaper-and-color).
+- **#19** reflector configuration and timer.
+- **#20** [ISO smoke workflow](../.github/workflows/iso-smoke.yml) for live
+  boot. The [full VM chain](test/README.md) remains local only.
+- **#22** PipeWire/WirePlumber user-unit setup; verify sockets and playback
+  separately.
+- **#24** Xwayland listed in the gaming set.
+- **#25** paccache timer.
+- **#26** version-digit anchors in the paru and AUR package globs avoid
+  sweeping up matching `-debug` packages.
+- **#28** firmware check in the weekly [update notifier](USAGE.md#updates).
+- **#29** smartmontools and scheduled smartd tests.
+- **#30** LACT listed for GPU controls.
+- **#31** EasyEffects listed; personal DSP presets remain local.
+- **#32** wf-recorder and the region recording toggle.
+- **#33** `pkg-drift` report, allowlist, interactive triage and JSON output.
+- **#34** Arch news in the weekly check, alongside #28.
 
-- **#16** (2026-12-10) waylust — `set-wallpaper` runs wallust (`arch/wallust/`
-  config, template dumps the palette as JSON) and repaints the sway
-  `client.focused` accent (persisted via the `set $accent` line), the waybar
-  accents (generated stylesheet imported at the bottom of style.css;
-  `reload_style_on_change` picks the rewrite up live), the foot 16-color
-  palette (foot.ini include target — new windows only, the pre-forked foot
-  server bakes its config at start) and the swaylock indicator colors
-  (managed block in ~/.config/swaylock/config); update-sddm-background
-  accents the greeter's hostname/clock text. `wallust` is in
-  packages/aur.txt.
+**Recorded decisions:** skip distrobox; keep #10 as the Compose proposal.
+[YubiKey PAM](../YUBIKEY.md) is guided and optional, with host-local
+registration. Firmware updates stay manual. Keep oomd swap-based; broader
+memory-pressure killing was declined.
 
-- **#5** btrfs scrub timer — post-install enables it (live machine already had it).
-- **#11** small sharp tools — tshark/xh/aria2 were already listed; ethtool backfilled.
-- **#15** systemd-oomd — enabled with a user@.service `ManagedOOMSwap=kill`
-  drop-in; plus mem-watch/mem-purge (below) as the warn-and-purge layer.
-- **#19** reflector — package listed; post-install writes
-  /etc/xdg/reflector/reflector.conf locked to US + EU mirrors and enables
-  reflector.timer.
-- **#22** PipeWire user units — post-install enables the five units
-  (`sudo -u $TARGET_USER env XDG_RUNTIME_DIR=…` pattern next to sunshine);
-  fresh installs get sound.
-- **#24** xorg-xwayland — added to packages/pacman-gaming.txt.
-- **#25** paccache.timer — post-install enables it (live machine already had it).
-- **#26** AUR `-debug` glob sweep — both `pacman -U` globs anchored to the
-  base package name (`paru-[0-9]*`, `"$pkg/"$pkg-*`).
-- **#28** fwupd in the weekly check — check-updates gathers three signals
-  independently: pacman/AUR updates, device firmware (`fwupdmgr refresh` +
-  `get-updates --json`), Arch news (RSS, state file in ~/.cache; `--dry-run`
-  prints). Baseline verified: all 8 updatable devices at current firmware.
-- **#29** smartmontools + smartd — package listed; post-install writes a
-  managed /etc/smartd.conf (DEVICESCAN, short daily 02:00, long Mondays
-  06:00, journal logging) and enables smartd.service.
-- **#30** LACT — extra/ (not AUR); listed next to corectrl (CPU side) for
-  7900 XT fan curves/VRAM/power on Wayland.
-- **#31** easyeffects — package listed; DSP presets stay a hand setup
-  (kit ships the tool, not personal presets).
-- **#32** wf-recorder + rec-region — package listed; rec-region script in
-  arch/sway/scripts with a `$mod+Ctrl+s` toggle binding (same key stops and
-  finalizes); check-configs asserts the binding.
-- **#33** pkg-drift — bin/arch/pkg-drift (+ allowlist) diffs `pacman -Qqe`
-  against the union of packages/*.txt; interactive triage (backfill /
-  allowlist / queue a printed `sudo pacman -Rns`), `--json` for agents,
-  orphans reported. Baseline seeded from the 42-package drift found here:
-  reflector/ethtool/xorg-xwayland/wev backfilled; archinstall base set,
-  post-install GPU provider set, and chatgpt-bin's promoted deps allowlisted.
-- **#34** Arch news before a blind -Syu — part of #28.
-- **mem-watch/mem-purge** (follow-up to #15) — swap ≥ 60% fires one mako
-  warning with the top 3 consumers; click opens mem-purge (fzf multi-select
-  killer, session-critical processes protected). oomd stays the backstop.
-
-**Decisions recorded (do not re-propose):** distrobox — considered and
-skipped (podman-compose, #10, stays the container story). YubiKey
-pam_u2f — already kit-ified: post-install.sh has a guided opt-in
-enrollment step; packages ride the pacman batch, while the authfile and
-/etc/pam.d edits stay host-local (nothing personal in the repo). fwupd —
-already in post-install; #28 covers the recurring check. oomd memory-
-pressure kill — declined as too eager for an interactive desktop; swap
-pressure only (#15).
-
-## Verified non-issues
-
-Checked and found healthy — recorded so they aren't re-investigated:
-
-- **SSD trim**: `/` mounts with `discard=async` (btrfs default on recent
-  kernels), so the disabled `fstrim.timer` is redundant, not a miss.
-- **snapper + snap-pac**: timeline snapshots and pacman pre/post snapshots
-  are both configured.
-- **journald** is persistent (`/var/log/journal` exists).
-- **GPU stack is complete**: mesa + vulkan-radeon + all lib32 companions,
-  with the virtual-provider ordering handled explicitly in post-install.
-- **Rootless podman**: subuid/subgid are configured.
-- **Boot security posture**: sshd is pubkey-only on a nonstandard port
-  with AllowUsers; credentials and SSH keys are gitignored with gitleaks
-  in CI.
-- **wpa_supplicant**: absent from the kit lists but a hard dependency of
-  NetworkManager — fresh installs get it automatically (not a gap).
-- **Terminal/UI fonts**: foot and waybar both use JetBrains Mono Nerd
-  Font, which the kit lists install; the otf-commit-mono/monaspace fonts
-  explicit on this machine are unused extras.
-- **zram/RTC/microcode**: 32 GB zstd zram active (prio 100), RTC in UTC
-  (no Windows dual-boot time bug), amd-ucode installed.
-- **paru-debug** (from #26): no longer installed on this machine.
+**Earlier host checks, not guarantees:** previous observations covered
+async discard, Snapper/snap-pac, persistent journals, GPU drivers, rootless
+Podman IDs, SSH policy, Wi-Fi dependencies, fonts, zram, RTC, microcode and
+absence of `paru-debug`. Recheck on a new target rather than treating those
+observations as installer tests.
