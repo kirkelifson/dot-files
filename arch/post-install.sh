@@ -194,10 +194,10 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-pacman_install - < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' packages/pacman.txt)
+pacman_install - < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' packages/pacman.txt)
 
 step "Gaming packages"
-pacman_install - < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' packages/pacman-gaming.txt)
+pacman_install - < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' packages/pacman-gaming.txt)
 
 step "zram (zram-generator, zstd, 32 GB)"
 cat > /etc/systemd/zram-generator.conf <<'EOF'
@@ -276,12 +276,25 @@ printf 'timeout 3\ndefault arch.conf\n' > "$CONF"
 bootctl update --no-variables 2>/dev/null || bootctl install --no-variables
 
 step "Fallback initramfs (archinstall only builds 'default'; re-enable fallback)"
+# archinstall 4.x generates HOOKS without 'keyboard' — with an encrypted
+# root the initramfs then has no input driver and the LUKS passphrase
+# prompt can never be answered. Insert 'keyboard' before 'keymap'; the
+# mkinitcpio -P below (or the fallback step's) rebuilds the images.
+if grep -q '^HOOKS=' /etc/mkinitcpio.conf \
+   && ! grep '^HOOKS=' /etc/mkinitcpio.conf | grep -qw keyboard; then
+  # archinstall writes the parenthesized array form: HOOKS=(base udev ... keymap ...)
+  sed -i '/^HOOKS=/s/\bkeymap\b/keyboard keymap/' /etc/mkinitcpio.conf
+  echo "  Added the missing 'keyboard' hook (archinstall 4.x omits it — encrypted root was unbootable)."
+fi
 PRESET=/etc/mkinitcpio.d/linux.preset
 if grep -q "^PRESETS=('default')$" "$PRESET" 2>/dev/null; then
   sed -i "s/^PRESETS=('default')$/PRESETS=('default' 'fallback')/" "$PRESET"
   sed -i 's/^#fallback_image/fallback_image/' "$PRESET"
   mkinitcpio -P
   echo "  Fallback initramfs rebuilt."
+elif grep '^HOOKS=' /etc/mkinitcpio.conf | grep -qw keyboard && [[ ! -f /boot/initramfs-linux-fallback.img ]]; then
+  mkinitcpio -P
+  echo "  Initramfs rebuilt with the keyboard hook."
 elif [[ -f /boot/initramfs-linux-fallback.img ]]; then
   echo "  Fallback initramfs already present."
 else
@@ -349,13 +362,17 @@ install -d -m 755 "$SSHD_DIR"
 # day, and a stale address makes sshd fail to bind at every boot (seen in
 # the field). Port 8631 + pubkey-only + AllowUsers is the hardening; bind
 # all interfaces and let the nftables step below enforce LAN-only inbound.
-# Gated on absence: once written, this file may carry host-local edits (e.g.
-# an explicit ListenAddress after a static-IP change) — a re-run must not
-# revert them. Delete the file to have the kit regenerate it.
+# Gated on a managed marker, not mere existence: a killed run can leave an
+# EMPTY file behind (the `cat >` redirect creates it, then the session dies
+# before the heredoc lands) — an empty conf means sshd keeps port 22 and the
+# kit's LAN-only hardening silently never applies. Delete the file to have
+# the kit regenerate it.
 HARD_CONF="$SSHD_DIR/10-lan-hardening.conf"
-if [[ -f $HARD_CONF ]]; then
+if grep -q "Managed by dot-files" "$HARD_CONF" 2>/dev/null; then
   echo "  $HARD_CONF already present — left untouched (edit it by hand if needed)."
 else
+  [[ -e $HARD_CONF ]] && warn "$HARD_CONF exists but is not kit-managed (empty/corrupt from a killed run?) — regenerating it."
+  rm -f "$HARD_CONF"
   LISTEN="# ListenAddress intentionally not set — a baked-in DHCP address goes stale and breaks sshd at boot"
   warn "sshd will listen on all interfaces (LAN-only binding is fragile with DHCP — use a firewall)."
   cat > "$HARD_CONF" <<EOF

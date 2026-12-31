@@ -93,7 +93,7 @@ install_system_packages() {
       # pure friction (sudo -u contexts make the prompt especially confusing).
       missing=$(comm -13 \
         <(pacman -Qq | sort) \
-        <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$dir/packages/pacman.txt" | sort))
+        <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$dir/packages/pacman.txt" | sort))
       if [ -n "$missing" ]; then
         printf '[+] Installing pacman packages from packages/pacman.txt.\n'
         # (post-install's audio step installs vulkan-radeon first, so the
@@ -160,6 +160,7 @@ install_apt_packages() {
   local missing=() packages=()
   while IFS= read -r package; do
     package="${package%%#*}"   # strip inline comments like the bun reader does
+    package="$(printf '%s' "$package" | tr -d '[:space:]')"   # pacman.txt pads names to column width
     case "$package" in ""|\#*) continue ;; esac
     dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
   done < "$file"
