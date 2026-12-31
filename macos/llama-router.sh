@@ -8,21 +8,26 @@
 # mix models without exhausting unified memory). The preset and GGUFs are
 # host-local: curate them with bin/arch/llama-pull, then re-run this script.
 #
-# Plain HTTP on the LAN (0.0.0.0), matching what "Serve on Local Network" did
-# for LM Studio. TLS termination via the OPNsense DNS-01 pipeline can be
-# layered on later the same way the Arch unit does it.
+# Native HTTPS on the LAN (0.0.0.0), mirroring the Arch unit: certs are pushed
+# by the OPNsense DNS-01 pipeline into ~/.config/llama-tls/$TLS_NAME/ (register
+# with TLS_NAME=llama-prometheus.marg.town TLS_SFTP_PORT=8631
+# TLS_CERT_DIR=~/.config/llama-tls bin/arch/opnsense-cert-register). The
+# tls-watch agent restarts the router when pushed cert material changes —
+# the macOS equivalent of llama-tls-reload.path.
 #
 # Usage:
-#   macos/llama-router.sh            install/refresh the LaunchAgent + start
+#   macos/llama-router.sh            install/refresh the LaunchAgents + start
 #   macos/llama-router.sh no-agent   run the server in the foreground (agent)
-#   macos/llama-router.sh stop       unload the LaunchAgent
+#   macos/llama-router.sh stop       unload the LaunchAgents
 set -euo pipefail
 
 PLIST_LABEL="dev.marg.llama-router"
+WATCH_LABEL="dev.marg.llama-tls-watch"
 PLIST_DIR="$HOME/Library/LaunchAgents"
-PLIST="$PLIST_DIR/$PLIST_LABEL.plist"
 PRESET="$HOME/.config/llama.cpp/models.ini"
 PORT="8080"
+TLS_NAME="${LLAMA_TLS_NAME:-llama-prometheus.marg.town}"
+TLS_DIR="$HOME/.config/llama-tls/$TLS_NAME"
 
 server_path() {
   if command -v llama-server > /dev/null 2>&1; then
@@ -36,9 +41,24 @@ server_path() {
 
 if [ "${1:-}" = "stop" ]; then
   launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2> /dev/null || true
-  rm -f "$PLIST"
-  echo "llama-router LaunchAgent removed."
+  launchctl bootout "gui/$(id -u)/$WATCH_LABEL" 2> /dev/null || true
+  rm -f "$PLIST_DIR/$PLIST_LABEL.plist" "$PLIST_DIR/$WATCH_LABEL.plist"
+  echo "llama-router LaunchAgents removed."
   exit 0
+fi
+
+if [ "${1:-}" = "tls-watch" ]; then
+  # Exit quietly when the host has no registered cert yet.
+  [ -d "$TLS_DIR" ] || exit 0
+  last=$(stat -f %m "$TLS_DIR" "$TLS_DIR"/* 2>/dev/null | sort -n | tail -1)
+  while :; do
+    sleep 60
+    cur=$(stat -f %m "$TLS_DIR" "$TLS_DIR"/* 2>/dev/null | sort -n | tail -1)
+    if [ -n "$cur" ] && [ "$cur" != "$last" ]; then
+      last=$cur
+      launchctl kickstart -k "gui/$(id -u)/$PLIST_LABEL" 2> /dev/null || true
+    fi
+  done
 fi
 
 if [ "${1:-}" = "no-agent" ]; then
@@ -49,13 +69,20 @@ if [ "${1:-}" = "no-agent" ]; then
   # Small fit margin: macOS wired-limits a process to ~75% of unified memory
   # (~24GB on 32GB) and the preset models are 15-20GB — a bigger margin would
   # make them unfittable.
+  TLS_FLAGS=()
+  if [ -f "$TLS_DIR/fullchain.pem" ] && [ -f "$TLS_DIR/key.pem" ]; then
+    TLS_FLAGS=(--ssl-cert-file "$TLS_DIR/fullchain.pem" --ssl-key-file "$TLS_DIR/key.pem")
+  else
+    echo "[!] no TLS cert at $TLS_DIR — serving plain HTTP" >&2
+  fi
   exec "$SERVER" \
     --models-preset "$PRESET" \
     --models-max 1 \
     --models-memory-margin 3072 \
     --fit-target 2048 \
     --host 0.0.0.0 \
-    --port "$PORT"
+    --port "$PORT" \
+    "${TLS_FLAGS[@]}"
 fi
 
 # --- installer (no arguments) ---
@@ -75,6 +102,7 @@ fi
 
 mkdir -p "$PLIST_DIR"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+PLIST="$PLIST_DIR/$PLIST_LABEL.plist"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -99,9 +127,44 @@ cat > "$PLIST" <<EOF
 </dict>
 </plist>
 EOF
+if [ -d "$TLS_DIR" ]; then
+  WLIST="$PLIST_DIR/$WATCH_LABEL.plist"
+  cat > "$WLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$WATCH_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>$SELF</string>
+        <string>tls-watch</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$HOME/.local/state/llama-router.log</string>
+    <key>StandardErrorPath</key>
+    <string>$HOME/.local/state/llama-router.log</string>
+</dict>
+</plist>
+EOF
+fi
 mkdir -p "$HOME/.local/state"
 # bootout first so a re-run picks up plist edits (KeepAlive restarts it).
 launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2> /dev/null || true
+launchctl bootout "gui/$(id -u)/$WATCH_LABEL" 2> /dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "[+] llama-router LaunchAgent installed — endpoint: http://$(hostname -s):$PORT/v1"
+if [ -d "$TLS_DIR" ]; then
+  launchctl bootstrap "gui/$(id -u)" "$WLIST"
+  echo "[+] llama-router LaunchAgent installed — endpoint: https://$TLS_NAME:$PORT/v1"
+  echo "    (tls-watch agent installed: auto-restarts on pushed cert renewals)"
+else
+  echo "[+] llama-router LaunchAgent installed — endpoint: http://$(hostname -s):$PORT/v1"
+  echo "    (no TLS cert at $TLS_DIR — register with bin/arch/opnsense-cert-register)"
+fi
 echo "    (preset: $PRESET)"
