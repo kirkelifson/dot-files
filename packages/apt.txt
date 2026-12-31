@@ -12,6 +12,7 @@
 coreutils
 curl
 wget
+rsync
 git
 git-lfs
 jq

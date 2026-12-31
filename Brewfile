@@ -9,6 +9,7 @@ tap "terraform-linters/tap"
 
 # --- Core CLI Tools ---
 brew "coreutils"        # GNU core utilities (gdate, gls, etc.)
+brew "rsync"            # openrsync replacement: incremental syncs, resumable transfers
 brew "fd"               # Fast find alternative
 brew "fzf"              # Fuzzy finder
 brew "tree-sitter-cli"  # Compiles nvim treesitter parsers

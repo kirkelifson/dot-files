@@ -10,6 +10,7 @@ curl
 git
 git-lfs
 fish
+rsync
 neovim
 vim
 tree-sitter-cli # compiles nvim-treesitter parsers (nvim config auto-installs them on filetype)
