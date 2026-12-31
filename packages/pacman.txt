@@ -121,6 +121,7 @@ gnupg
 qrencode
 age
 openssh
+nftables                 # host firewall; post-install preserves custom rules
 
 # Cron daemon (cronie.service is enabled in arch/post-install.sh)
 cronie
@@ -137,6 +138,7 @@ bluez-utils
 pipewire
 pipewire-alsa
 pipewire-pulse
+wireplumber
 pavucontrol
 # Audio DSP: per-device EQ/presets (Edifier speakers, BT headphones) —
 # the kit ships the tool, not presets (SUGGESTIONS #31)
@@ -225,6 +227,7 @@ fuse2
 yazi
 
 # System tuning (arch/README.md §11 — CPU/GPU control, fan curves)
+pciutils                 # verify-install: numeric GPU inventory, including VM passthrough
 corectrl
 # GPU side on Wayland: fan curves / VRAM / power for the 7900 XT
 # (corectrl covers the CPU side) — extra/, not AUR (SUGGESTIONS #30)
@@ -241,6 +244,7 @@ zram-generator
 
 # Firmware updates (NVMe/GPU/motherboard via fwupdmgr; post-install refreshes metadata)
 fwupd
+efibootmgr               # boot order and NVRAM verification
 # SMART disk health: smartd self-tests to the journal (post-install writes
 # /etc/smartd.conf and enables smartd.service) — SUGGESTIONS #29
 smartmontools

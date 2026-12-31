@@ -58,9 +58,7 @@ die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; FAILS=$((FAILS+1)); exit 1
 
 # systemctl enable --now with warn-not-die per unit: optional services must
 # not abort the run, one failed unit must not hide the others, and the
-# warning always carries the manual command. The rare enable-only units
-# (sddm, the sunshine user unit) call systemctl directly instead — enabling
-# must not start them inside this script.
+# warning always carries the manual command. sddm must not start here.
 enable_system_unit() {
   local unit
   for unit in "$@"; do
@@ -69,13 +67,28 @@ enable_system_unit() {
   done
 }
 
-# User-unit twin: runs as $TARGET_USER with the session runtime dir.
+# Install per-user links on disk even before the first login. Do not create a
+# session or enable lingering just to talk to a manager that isn't running.
 enable_user_unit() {
-  local unit
+  local unit source runtime
+  runtime="/run/user/$(id -u "$TARGET_USER")"
+  local -a user_env=(sudo -H -u "$TARGET_USER" env "XDG_RUNTIME_DIR=$runtime")
   for unit in "$@"; do
-    sudo -u "$TARGET_USER" env "XDG_RUNTIME_DIR=/run/user/$(id -u "$TARGET_USER")" \
-      systemctl --user enable --now "$unit" 2>/dev/null \
-      || warn "could not enable user unit $unit — run: systemctl --user enable --now $unit"
+    source=$unit
+    # The kit's own units are linked from outside the unit search path.
+    if [[ -f /home/$TARGET_USER/dot-files/arch/systemd/user/$unit ]]; then
+      source="/home/$TARGET_USER/dot-files/arch/systemd/user/$unit"
+    fi
+    if ! "${user_env[@]}" SYSTEMCTL_INSTALL_CLIENT_SIDE=1 systemctl --user --no-reload enable "$source"; then
+      warn "could not enable user unit $unit — run: systemctl --user enable $source"
+      continue
+    fi
+    [[ -S $runtime/bus ]] || continue
+    "${user_env[@]}" systemctl --user daemon-reload || warn "could not reload user manager for $unit"
+    case $unit in
+      *Sunshine.service|sunshine.service|sway-session-save.timer|waybar-alerts.service|yk-pin-watch.service) continue ;;
+    esac
+    "${user_env[@]}" systemctl --user start "$unit" || warn "$unit enabled but not started — check at next login"
   done
 }
 
@@ -137,6 +150,20 @@ fi
 id "$TARGET_USER" >/dev/null 2>&1 || die "Could not determine the target user (guessed: '${TARGET_USER:-none}'). Re-run with: sudo TARGET_USER=<name> bash post-install.sh"
 step "Target user: $TARGET_USER"
 TREE="/home/$TARGET_USER/dot-files"
+case ${DOTFILES_VM_TEST:-0} in
+  0) ;;
+  1)
+    # The harness supplies a tracked-file snapshot, not a git repository.
+    # Reject a bad handoff before changing packages; never fall back to upstream.
+    if ! virt=$(systemd-detect-virt --vm) || [[ $virt != qemu && $virt != kvm ]]; then
+      die "DOTFILES_VM_TEST=1 is only for a QEMU/KVM guest"
+    fi
+    KIT_DIR="$TREE/arch"
+    [[ -x $TREE/install && -s $KIT_DIR/post-install.sh && -s $KIT_DIR/verify-install.sh ]] \
+      || die "Missing VM test checkout at $TREE"
+    ;;
+  *) die "DOTFILES_VM_TEST must be 0 or 1" ;;
+esac
 
 step "Multilib repository"
 if ! grep -q '^\[multilib\]' /etc/pacman.conf; then
@@ -170,13 +197,16 @@ step "GPU driver (AMD — RADV via mesa; amdgpu is in the kernel, nothing DKMS)"
 pacman -S --needed --noconfirm mesa vulkan-radeon vulkan-tools vulkan-mesa-layers \
   lib32-mesa lib32-vulkan-radeon lib32-vulkan-icd-loader lib32-vulkan-mesa-layers libva-utils
 
-step "Dot-files: clone and run installer"
-if [[ -d "/home/$TARGET_USER/dot-files" ]]; then
-  sudo -u "$TARGET_USER" git -C "/home/$TARGET_USER/dot-files" pull --ff-only || true
+step "Dot-files: prepare checkout"
+if [[ ${DOTFILES_VM_TEST:-0} == 1 ]]; then
+  echo "  Using the staged VM test checkout at $TREE (no clone/pull)."
+elif [[ -d $TREE ]]; then
+  [[ -e $TREE/.git ]] || die "$TREE is not a git checkout"
+  sudo -u "$TARGET_USER" git -C "$TREE" pull --ff-only || warn "git pull failed — using existing checkout"
 else
-  sudo -u "$TARGET_USER" git clone "$REPO_URL" "/home/$TARGET_USER/dot-files"
+  sudo -u "$TARGET_USER" git clone "$REPO_URL" "$TREE"
 fi
-cd "/home/$TARGET_USER/dot-files"
+cd "$TREE"
 
 # Preflight: the kit files post-install (and the session it sets up) need,
 # checked BEFORE any package installs. Report ALL missing files at once.
@@ -321,24 +351,12 @@ step "Windows clock: RealTimeIsUniversal (fixes time skew)"
 warn "In Windows (admin): reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation\" /v RealTimeIsUniversal /t REG_DWORD /d 1 /f"
 
 step "Secure Boot (sbctl) — interactive"
-# sbctl keys live under /usr/share/sbctl/keys after `sbctl create-keys`.
-# Gated: keys present means the sbctl side is done — re-enrolling would
-# demand another firmware confirmation. The only remaining action (flipping
-# Secure Boot on in firmware) cannot be done from the OS; sbctl status reads
-# the efivars, so "keys enrolled + status says enabled" IS complete, right
-# here, with no reboot needed.
-SB_KEYS=/usr/share/sbctl/keys
-if [[ -f $SB_KEYS/db/db.db && -f $SB_KEYS/KEK/KEK.db && -f $SB_KEYS/PK/PK.db ]]; then
-  echo "  sbctl keys already present — skipping create-keys/enroll."
-  sbctl status || true
-  # Matches "Secure Boot: enabled"; "Disabled" never matches ("disabled"
-  # does not contain "enabled").
-  if sbctl status 2>/dev/null | grep -i 'secure boot:.*enabled' >/dev/null; then
-    echo "  Secure Boot is enabled in firmware — setup fully complete."
-  else
-    warn "Keys are enrolled but firmware Secure Boot is not confirmed enabled."
-    warn "Reboot into firmware setup, enable Secure Boot, then verify: sbctl status && vulkaninfo --summary"
-  fi
+# A key directory (including a partial/legacy setup) does not prove enrollment.
+# Never replace existing keys or silently enroll them a second time.
+if [[ -d /var/lib/sbctl/keys || -d /usr/share/sbctl/keys ]]; then
+  echo "  Existing sbctl keys — skipping key creation and enrollment."
+  sbctl status || warn "Cannot read Secure Boot status. Check the firmware before enabling it."
+  sbctl verify || warn "Review sbctl verify before enabling Secure Boot."
 else
   # Detached/automated runs (stdin not a tty) must not die here: a bare
   # `read` hits EOF, set -e aborts the script, and every step after this
@@ -353,17 +371,16 @@ else
     pacman -S --needed --noconfirm sbctl
     sbctl status || true
     sbctl create-keys
-    # Keep Microsoft keys so the Windows half keeps booting
+    # Preserve firmware certificates. Verify Windows trust separately (§9).
     sbctl enroll-keys --firmware-builtin
     sbctl sign -s /boot/vmlinuz-linux
-    sbctl sign -s /boot/amd-ucode.img
     sbctl sign -s /boot/EFI/BOOT/BOOTX64.EFI
     sbctl sign -s /boot/EFI/systemd/systemd-bootx64.efi
     sbctl verify
     warn "Reboot into firmware, confirm Secure Boot is ON, then check: sbctl status && vulkaninfo --summary"
     warn "AMD-only build: amdgpu is in-tree, so no module-signing work under lockdown."
   else
-    warn "Skipped. Run later — steps in arch/README.md §10."
+    warn "Skipped. Review Secure Boot separately — arch/README.md §9."
   fi
 fi
 
@@ -437,20 +454,33 @@ for keypair in id_ed25519:ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
     warn "ssh-keygen -t $KEY_TYPE failed (OpenSSH too old for PQ keys?) — continuing without it"
   fi
 done
-sshd -t || die "sshd config test failed — fix $SSHD_DIR/10-lan-hardening.conf"
-enable_system_unit sshd.service
+# -T includes syntax validation. Require effective values, including *all*
+# additive Port/AllowUsers directives, before changing a running listener.
+# OpenSSH 10.7 dump mode prints directives in mixed case ("Port 8631") where
+# 10.6 and earlier were all lowercase — normalize so the checks below are
+# version-independent. pipefail makes an sshd failure still fail the pipeline.
+SSH_CONFIG=$(sshd -T | tr '[:upper:]' '[:lower:]') || die "sshd config test failed — check $HARD_CONF"
+for expected in 'port 8631' "allowusers $TARGET_USER" 'pubkeyauthentication yes' \
+    'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no' \
+    'x11forwarding no' 'maxauthtries 3'; do
+  [[ $(grep "^${expected%% *} " <<< "$SSH_CONFIG") == "$expected" ]] \
+    || die "sshd -T: expected '$expected' — check Include order and other sshd directives"
+done
+systemctl enable sshd.service
+# Reload only the listener, including on units with no ExecReload. Existing
+# SSH sessions must survive the transition away from the bootstrap port.
 if systemctl is-active --quiet sshd; then
-  # Restart OUTSIDE this script's cgroup: a plain `systemctl restart sshd`
-  # from a detached post-install (running under the very sshd being
-  # restarted) kills the run in sshd's cgroup before nftables and every
-  # step after it. A 2s one-shot timer restarts sshd from its own cgroup.
-  systemd-run --on-active=2 --unit=sshd-hardening-restart systemctl restart sshd >/dev/null 2>&1 \
-    || warn "could not schedule the sshd restart — reboot to apply the hardened port"
-  sleep 3   # let the timer fire before the listen check below
+  systemctl reload sshd || systemctl kill --kill-whom=main --signal=HUP sshd.service
 else
-  systemctl start sshd 2>/dev/null || true
+  systemctl start sshd
 fi
-ss -tlnp | grep -E ':8631\b' || warn "sshd is not listening on 8631 yet — check: systemctl status sshd"
+for attempt in {1..10}; do
+  if ss -Hltnp | awk '/"sshd",/ {if ($4 ~ /:8631$/) found=1; else other=1} END {exit !found || other}'; then
+    break
+  fi
+  (( attempt < 10 )) || die "sshd is not listening exclusively on 8631 — check systemctl status sshd"
+  sleep 1
+done
 
 step "nftables: enforce LAN-only inbound (ssh 8631, Sunshine, avahi)"
 # The host firewall makes the "LAN-only" claim real on the box itself, not
@@ -461,15 +491,10 @@ step "nftables: enforce LAN-only inbound (ssh 8631, Sunshine, avahi)"
 # (established, ICMP, DHCP client replies, IPv6 NDP). Other inbound IPv6 is
 # dropped: "LAN" is only expressible for v4, so v6 stays outbound-only.
 # Applied after sshd is up; established connections are allowed first, so
-# the session this script runs over survives. Replace rule: stock sample
-# (all-accept) or our own marker → rewrite; anything else = host-local
-# edits → warn and skip (delete the file to regenerate).
+# the session this script runs over survives. A marker or a policy on one
+# chain is NOT proof that the rest of the configuration is unmodified.
 NFT_CONF=/etc/nftables.conf
-if [[ -f $NFT_CONF ]] && ! grep -q 'dot-files arch/post-install' "$NFT_CONF" \
-   && ! grep -q 'policy accept;' "$NFT_CONF"; then
-  warn "$NFT_CONF has host-local rules — leaving it alone (delete it to regenerate)"
-else
-  cat > "$NFT_CONF" <<'EOF'
+NFT_RULES=$(cat <<'EOF'
 #!/usr/sbin/nft -f
 # Managed by dot-files arch/post-install.sh — delete to regenerate.
 flush ruleset
@@ -507,9 +532,34 @@ table inet filter {
     }
 }
 EOF
-  nft -c -f "$NFT_CONF" || die "nftables ruleset failed validation — NOT applied; inspect $NFT_CONF"
+)
+# pacman compares backup files to the installed package's original checksum.
+# Preserve even a locally edited copy of our template, and never flush other
+# runtime policy (for example, a firewall managed by a different service).
+stock_nft_config() {
+  LC_ALL=C pacman -Qii nftables | awk -v path="$NFT_CONF" '
+    $1 == "UNMODIFIED" && $2 == path {stock=1}
+    NF >= 2 && $(NF-1) == path && $NF == "[unmodified]" {stock=1}
+    END {exit !stock}'
+}
+if [[ -L $NFT_CONF || ( -e $NFT_CONF && ! -f $NFT_CONF ) ]]; then
+  warn "Not replacing non-regular $NFT_CONF — review firewall policy manually"
+elif [[ -f $NFT_CONF && $(< "$NFT_CONF") != "$NFT_RULES" ]] && ! stock_nft_config; then
+  warn "$NFT_CONF is not verified stock or kit policy — leaving firewall untouched"
+elif ! LIVE_RULES=$(nft list ruleset); then
+  die "Cannot inspect the current nftables ruleset — firewall untouched"
+elif [[ -n $LIVE_RULES ]]; then
+  if [[ -f $NFT_CONF && $(< "$NFT_CONF") == "$NFT_RULES" ]] && systemctl is-active --quiet nftables.service; then
+    systemctl enable nftables.service
+    echo "  Kit configuration present; keeping active rules. Check enforcement with verify-install.sh."
+  else
+    warn "Existing live nftables rules — not flushing them or replacing $NFT_CONF"
+  fi
+else
+  nft -c -f - <<< "$NFT_RULES" || die "Kit nftables rules failed validation — firewall untouched"
+  printf '%s\n' "$NFT_RULES" > "$NFT_CONF"
   nft -f "$NFT_CONF"
-  enable_system_unit nftables.service
+  systemctl enable --now nftables.service
   echo "  nftables active: inbound LAN-only (8631/tcp, Sunshine, avahi). Verify from another host before closing this session."
 fi
 
@@ -517,6 +567,10 @@ step "sway config: symlink config + scripts → ~/.config/sway"
 # Symlinks, not copies: edits in the repo apply live, and local edits are
 # easy to see/commit. Back up any pre-existing regular files first.
 SWAY_DIR="/home/$TARGET_USER/.config/sway"
+# install -d only assigns the requested owner to the final component. Make
+# every parent writable by the target user *before* enabling any user units.
+USYS="/home/$TARGET_USER/.config/systemd/user"
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "/home/$TARGET_USER/.config" "${USYS%/*}" "$USYS"
 install -d -o "$TARGET_USER" -g "$TARGET_USER" "$SWAY_DIR/scripts"
 # The config itself plus EVERY script shipped in arch/sway/scripts — the glob
 # keeps this in sync with the directory, so a new script needs only its sway
@@ -636,25 +690,16 @@ usermod -aG video "$TARGET_USER" 2>/dev/null \
   || warn "could not add $TARGET_USER to the video group — KMS capture will fail"
 # Autostart with the session (sway config starts graphical-session.target and
 # imports WAYLAND_DISPLAY for it — without that the unit runs display-less).
-# Enable by the packaged unit's real name, not the Alias (sunshine.service):
-# the first enable writes the alias symlink into ~/.config/systemd/user/, and
-# on a re-run systemd then sees the alias as a linked unit — which enable
-# refuses ("Refusing to operate on linked unit file"). `show -p Id` resolves
-# any alias/link to the real packaged unit name.
-UENV="XDG_RUNTIME_DIR=/run/user/$(id -u "$TARGET_USER")"
-SUNSHINE_UNIT="$(sudo -u "$TARGET_USER" env "$UENV" \
-  systemctl --user show -p Id --value sunshine.service 2>/dev/null || true)"
-sudo -u "$TARGET_USER" env "$UENV" \
-  systemctl --user enable "${SUNSHINE_UNIT:-app-dev.lizardbyte.app.Sunshine.service}" \
-  || warn "could not enable the sunshine user unit — run: systemctl --user enable app-dev.lizardbyte.app.Sunshine.service"
+# Prefer the actual packaged unit. The alias may not exist until first enable;
+# `show -p Id` can return the name of a *missing* unit.
+SUNSHINE_UNIT=app-dev.lizardbyte.app.Sunshine.service
+if [[ ! -f /usr/lib/systemd/user/$SUNSHINE_UNIT && -f /usr/lib/systemd/user/sunshine.service ]]; then
+  SUNSHINE_UNIT=sunshine.service
+fi
+enable_user_unit "$SUNSHINE_UNIT"
 
-step "PipeWire user units (no preset ships them — a fresh install had no sound)"
-# packages/pacman.txt installs the stack but nothing ships a systemd preset
-# (/usr/lib/systemd/user-preset holds only 90-systemd.preset), so the units
-# stay off on a fresh install and audio is Dummy Output until enabled by hand.
-# enable --now is idempotent, so this is safe on every re-run.
-enable_user_unit pipewire.socket pipewire-pulse.socket pipewire-pulse.service \
-  wireplumber.service p11-kit-server.socket
+step "PipeWire user units (socket activation + session policy)"
+enable_user_unit pipewire.socket pipewire-pulse.socket wireplumber.service p11-kit-server.socket
 # BT audio A2DP-only drop-in: pins bluez5.roles so HSP/HFP (headset) profiles
 # are never created and no app can drop a BT headset to mic quality. Applies
 # on wireplumber restart / next login.
@@ -928,8 +973,6 @@ fi
 step "Update nudges: weekly checkupdates+paru check + notify-send (user systemd timer)"
 # Arch never auto-updates; this only makes pending upgrades visible. The
 # script/units live in the repo and are symlinked (edits apply live).
-USYS="/home/$TARGET_USER/.config/systemd/user"
-install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USYS"
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
   mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target sway-session-save.service sway-session-save.timer \
@@ -965,11 +1008,10 @@ fi
 # hermes-proxy: opt-in OpenAI proxy for pi/opencode against the Nous Portal.
 # Gated on the hermes launcher AND a free port — an ad-hoc `hermes proxy
 # start` holding 8645 makes the unit crash-loop on 'address already in use'.
-if [[ -x /home/$TARGET_USER/.hermes/hermes-agent/.hermes/bin/hermes ]] \
-  && ! ss -tln 2>/dev/null | grep ':8645 ' >/dev/null; then
-  enable_user_unit hermes-proxy.service
-elif ss -tln 2>/dev/null | grep ':8645 ' >/dev/null; then
+if ss -tln 2>/dev/null | grep ':8645 ' >/dev/null; then
   warn "port 8645 already bound — stop the ad-hoc 'hermes proxy start' first, then: systemctl --user enable --now hermes-proxy.service"
+elif [[ -x /home/$TARGET_USER/.hermes/hermes-agent/.hermes/bin/hermes ]]; then
+  enable_user_unit hermes-proxy.service
 fi
 
 # acme-renew: only meaningful where ~/.acme.sh exists (certs for OTHER
@@ -1113,7 +1155,14 @@ else
   install -d -m 755 /var/lib/dot-files
   : > "$FIRST_RUN_STAMP"
 fi
-sudo -u "$TARGET_USER" bash -c 'cd ~/dot-files && ./install' || warn "./install had warnings — review output above"
+if [[ ${DOTFILES_VM_TEST:-0} == 1 ]]; then
+  # A transient job has no terminal. Packages are installed above; the test
+  # user has no provisioning sudo privileges and cannot answer chsh prompts.
+  sudo -H -u "$TARGET_USER" env DOTFILES_CI=1 bash -c 'cd ~/dot-files && ./install' \
+    || die "VM dot-files installer failed"
+else
+  sudo -H -u "$TARGET_USER" bash -c 'cd ~/dot-files && ./install' || warn "./install had warnings — review output above"
+fi
 
 # Dark theme by default: the XDG settings portal (org.freedesktop.appearance
 # color-scheme) is what Firefox and friends read for prefers-color-scheme,
