@@ -243,6 +243,8 @@ smartmontools
 # mirrorlist automation: fresh fast mirrors for pacman (enable reflector.timer
 # by hand post-install) — SUGGESTIONS #19
 reflector
+# ISO builder for bin/arch/remote-iso — small; harmless on machines that never build
+archiso
 
 # checkupdates for the weekly update-visibility timer (arch/systemd/user)
 pacman-contrib
