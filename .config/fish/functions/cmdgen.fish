@@ -12,11 +12,13 @@ It may use pipes, redirections, semicolons, &&, ||, subshells, etc. \
 Reply with ONLY the command itself: no prose, no explanation, no markdown code fences. \
 Wish: $text"
 
-    # -z = oneshot (print only the final response). No --ignore-rules:
-    # AGENTS.md / project rules + memory DO shape the generated command.
-    # Flags must come BEFORE -z: argparse treats any '--'-prefixed token
-    # after -z as a flag.
-    set -l out (hermes -m z-ai/glm-5.3-flash --provider nous --reasoning medium -z "$prompt" 2>/dev/null | string collect)
+    # -z = oneshot (print only the final response). --ignore-rules skips
+    # AGENTS.md/memory loading — the prompt is self-contained and command
+    # generation does not need repo rules; cutting that context is what
+    # keeps ctrl+g under ~2.5s (measured 2026-12-31: 5-6s with rules+medium
+    # reasoning vs ~2s here). Flags must come BEFORE -z: argparse treats
+    # any '--'-prefixed token after -z as a flag.
+    set -l out (hermes -m z-ai/glm-5.3-flash --provider nous --reasoning low --ignore-rules -z "$prompt" 2>/dev/null | string collect)
 
     # Strip markdown fences if the model added them anyway.
     set -l lines (string match -v --regex '^```' -- $out)
