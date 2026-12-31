@@ -35,7 +35,6 @@ GUI_PATH_ENTRIES=(
     '/opt/homebrew/sbin?'
     '/opt/homebrew/opt/openjdk/bin?'
     '/Applications/Visual Studio Code.app/Contents/Resources/app/bin?'
-    '$HOME/.opencode/bin'
     '$HOME/.grok/bin?'
     '$HOME/.lmstudio/bin?'
     '$HOME/.local/share/mise/shims?'

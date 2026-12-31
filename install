@@ -759,16 +759,27 @@ install_bun_globals() {
   # freshly installed binaries don't resolve for the "already installed" probe.
   [ -d "$HOME/.bun/bin" ] && export PATH="$HOME/.bun/bin:$PATH"
   echo "[+] Installing global JS packages with bun (bun-globals.txt)."
+  # Packages whose postinstall is REQUIRED to work — bun blocks lifecycle
+  # scripts by default, and @opencode/cli links its platform binary there
+  # (bun add --trust also records the trust for future installs).
+  local needs_scripts=" @opencode/cli "
   local pkg
   while IFS= read -r pkg; do
     pkg="${pkg%%#*}"
     pkg="$(echo "$pkg" | tr -d '[:space:]')"
     [ -n "$pkg" ] || continue
-    # grep -E " $pkg@" anchors on the space before the name in `bun pm ls`
+    # Pin seeds carry an @version suffix; probe the BARE name so a re-run
+    # recognizes an installed package even when `bun update -g` has floated
+    # it past the pin — matching on the full pinned spec would re-add the
+    # old version and downgrade the machine on every ./install.
+    probe="$(printf '%s' "$pkg" | sed -E 's/@[0-9][0-9A-Za-z.+_-]*$//')"
+    # grep -E " $probe@" anchors on the space before the name in `bun pm ls`
     # tree output and the version @: a bare substring match would let `cf`
     # false-positive on any installed name containing "cf".
-    if bun pm ls -g 2> /dev/null | grep -E "[[:space:]]$pkg@" > /dev/null; then
+    if bun pm ls -g 2> /dev/null | grep -E "[[:space:]]$probe@" > /dev/null; then
       printf '\t[>] %s already installed\n' "$pkg"
+    elif [[ $needs_scripts == *" $probe "* ]]; then
+      bun add -g --trust "$pkg"
     else
       bun add -g "$pkg"
     fi

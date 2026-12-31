@@ -73,7 +73,6 @@ if test "$os" = Darwin
     fish_add_path "/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
 end
 
-fish_add_path $HOME/.opencode/bin
 fish_add_path -a $HOME/.lmstudio/bin
 
 # mise - only load if devenv is not active
@@ -101,7 +100,6 @@ end
 # gui-env: /opt/homebrew/sbin?
 # gui-env: /opt/homebrew/opt/openjdk/bin?
 # gui-env: /Applications/Visual Studio Code.app/Contents/Resources/app/bin?
-# gui-env: $HOME/.opencode/bin
 # gui-env: $HOME/.grok/bin?
 # gui-env: $HOME/.lmstudio/bin?
 # gui-env: $HOME/.local/share/mise/shims?

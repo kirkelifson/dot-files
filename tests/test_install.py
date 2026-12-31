@@ -456,7 +456,11 @@ class InstallTests(unittest.TestCase):
             bun() {
                 case "$1" in
                     pm) sed 's/^/├── /' "$HOME/installed-list" 2>/dev/null ;;  # tree-prefixed like real `bun pm ls -g`
-                    add) printf '%s@1.0.0\n' "$3" >> "$HOME/installed-list" ;;  # name@version like real `bun pm ls -g`
+                    # bare name + a version that has DRIFTED from any pin in
+                    # bun-globals.txt (as after `bun update -g`): the install
+                    # probe must still recognize it instead of re-adding the
+                    # stale pinned version
+                    add) n="${@: -1}"; printf '%s@9.9.9\n' "${n%@*}" >> "$HOME/installed-list" ;;
                 esac
             }
             install_bun_globals
