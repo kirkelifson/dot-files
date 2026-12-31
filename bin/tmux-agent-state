@@ -29,16 +29,36 @@ waiting only after a latched real turn (a fresh pane's startup never alerts).
 Not-agent panes have no option set, so they fall back to the plain
 index/path border.
 
+Needs-you notifications carry a "[wN] " body prefix naming the sway
+workspace of the terminal displaying the pane's tmux session — resolved
+TARGET-side (session -> attached client tty -> sway window via the shared
+bin/arch/sway-window module), never caller-side: the caller here is the
+tmux status hook, whose own environment points at the wrong place. The
+toast also ships a "↗ wN" action: clicking it (mako invoke-default on
+left click) focuses that window via bin/arch/notify-jump.
+
 Modes: sweep (status bar, every status-interval: classify all panes + per-
 window @agent-worst), classify <pane> (one pane), debug (human-readable
 table). All tmux writes are pane/window user options only; capture-pane/
 list-panes are read-only.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+# Shared sway-window resolution (bin/arch/sway-window, the somafm loader
+# pattern): session tty -> window/workspace mapping lives in ONE file.
+_loader = importlib.machinery.SourceFileLoader(
+    "sway_window", str(Path(__file__).resolve().parent / "arch" / "sway-window"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+sway_window = importlib.util.module_from_spec(_spec)
+_loader.exec_module(sway_window)
 
 # Hermes TUI markers (kept in sync with bin/hermes-follow).
 HERMES_TITLE_RE = re.compile(r"^hermes\b", re.IGNORECASE)
@@ -109,20 +129,65 @@ def capture_tail(pane):
     return (cap.stdout or "").splitlines()[-PROMPT_WINDOW:]
 
 
+def session_target(label):
+    """(con_id, workspace-num) of the terminal showing the pane's tmux session.
+
+    TARGET-side resolution (same mapping as bin/hermes-follow's focus
+    target): session -> attached client ttys -> first window with a matching
+    sway container. con_id is the click-to-focus target of the needs-you
+    toast (bin/arch/notify-jump); the workspace number is the fallback.
+    Detached sessions (no client) and headless callers resolve to
+    (None, None) — the toast goes out untagged rather than mis-pointing.
+    """
+    session = label.partition(":")[0]
+    if not session:
+        return None, None
+    out = tmux("list-clients", "-t", session, "-F", "#{client_tty}")
+    ttys = [ln for ln in (out.stdout or "").splitlines() if ln.startswith("/dev/pts/")]
+    if not ttys:
+        return None, None
+    tree = sway_window.sway_tree()
+    for tty in ttys:
+        con_id, _, workspace = sway_window.window_for_tty(tree, tty)
+        if con_id is not None and isinstance(workspace, int) and workspace >= 1:
+            return con_id, workspace
+    return None, None
+
+
 def notify(app, pane, title):
     """Desktop notification when codex needs attention (missing in tmux:
-    codex's OSC-9 desktop notifications don't reach Wayland compositors)."""
+    codex's OSC-9 desktop notifications don't reach Wayland compositors).
+    /usr/bin/notify-send ON PURPOSE: the ~/bin/arch wrapper tags by CALLER,
+    and the caller here is the tmux status hook — the target is resolved
+    above instead, and the toast goes through bin/arch/notify-jump detached
+    so a click focuses the agent's window (the sweep must not block on
+    libnotify's implied --wait)."""
     global _notify_cmd
     if _notify_cmd is None:
         _notify_cmd = "/usr/bin/notify-send"
         if not os.path.exists(_notify_cmd):
             return
+    body = f"{pane} — {title}"
+    con_id, ws = session_target(pane)
+    if ws is not None:
+        body = f"[w{ws}] {body}"
+    args = ["-u", "low", "-t", "8000", "-a", "tmux-agent-state",
+            f"{app} ▸ needs you", body]
+    jumper = Path(__file__).resolve().parent / "arch" / "notify-jump"
     try:
-        subprocess.run(
-            [_notify_cmd, "-u", "low", "-t", "8000", "-a", "tmux-agent-state",
-             f"{app} ▸ needs you", f"{pane} — {title}"],
-            timeout=5, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if ws is not None and jumper.exists():
+            argv = [str(jumper)]
+            if con_id is not None:
+                argv += ["--focus-con-id", str(con_id)]
+            # notify-jump appends the real binary itself: args only after --.
+            argv += ["--workspace", str(ws), "--", *args]
+            subprocess.Popen(argv, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run([_notify_cmd, *args],
+                           timeout=5, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         pass
 

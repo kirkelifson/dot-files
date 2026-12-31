@@ -67,17 +67,29 @@ PROMPT_WINDOW = 12  # card footers sit above the metrics status line at the bott
 _tmux_cmd = None
 
 
-def notify(msg, workspace):
+def notify(msg, workspace, con_id=None):
     if isinstance(workspace, int) and workspace >= 1:
         msg = f"[w{workspace}] {msg}"
+    args = ["-u", "low", "-t", str(TOAST_MS), "-a", "hermes-follow",
+            "hermes-follow", msg]
+    jumper = _repo_bin / "notify-jump"
     try:
         # Skip caller-based tagging: only the target window is authoritative.
-        subprocess.run(
-            ["/usr/bin/notify-send", "-u", "low", "-t", str(TOAST_MS), "-a", "hermes-follow",
-             "hermes-follow", msg],
-            timeout=5, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        # The toast carries a "↗ wN" action — clicking focuses the target
+        # window immediately instead of waiting out the grace period.
+        if isinstance(workspace, int) and workspace >= 1 and jumper.exists():
+            argv = [str(jumper)]
+            if con_id is not None:
+                argv += ["--focus-con-id", str(con_id)]
+            # notify-jump appends the real binary itself: args only after --.
+            argv += ["--workspace", str(workspace), "--", *args]
+            subprocess.Popen(argv, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(["/usr/bin/notify-send", *args],
+                           timeout=5, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -207,14 +219,14 @@ def grace_focus(session):
     STATEFILE.write_text(f"pending:{session}")
     poke_waybar()
     try:
-        _, _, workspace = session_window(session)
-        notify(f"focus → {session} in {GRACE_SECONDS:.0f}s", workspace)
+        con_id, _, workspace = session_window(session)
+        notify(f"focus → {session} in {GRACE_SECONDS:.0f}s", workspace, con_id)
         time.sleep(GRACE_SECONDS)
         # Re-resolve: the client may have moved or detached during the grace window.
         con_id, name, workspace = session_window(session)
         if con_id is not None and con_id != sway_focused_id():
             sway_focus(con_id)
-            notify(f"focus → {name or session} ({session})", workspace)
+            notify(f"focus → {name or session} ({session})", workspace, con_id)
     finally:
         STATEFILE.unlink(missing_ok=True)
         poke_waybar()

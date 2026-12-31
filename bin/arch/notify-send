@@ -92,9 +92,10 @@ def ancestors(limit=12):
     return out
 
 
-def tmux_workspace():
-    """Workspace of the sway window showing the tmux session the caller was
-    in — read from the caller's ($TMUX) session id, not from commands' paths."""
+def tmux_target():
+    """(con_id, title, workspace-num) of the sway window showing the tmux
+    session the caller was in — read from the caller's ($TMUX) session id,
+    not from commands' paths."""
     envs = [os.environ.get("TMUX")]
     for pid in ancestors():
         e = proc_environ_tmux(pid)
@@ -125,19 +126,23 @@ def tmux_workspace():
         for tty in ttys:
             if not tty.startswith("/dev/pts/"):
                 continue
-            got = sway_window.window_for_tty(tree, tty)[2]
-            if got is not None:
+            got = sway_window.window_for_tty(tree, tty)
+            if got[0] is not None:
                 return got
-    return None
+    return None, None, None
 
 
-def resolve_workspace():
+def resolve_target():
+    """(con_id, title, workspace-num) of the caller's window, best effort.
+
+    con_id feeds click-to-jump (bin/arch/notify-jump); workspace-num feeds
+    the [wN] tag."""
     tree = sway_window.sway_tree()
     for pid in [os.getpid()] + ancestors():  # own pid: an exec'd wrapper keeps
-        got = sway_window.workspace_for_pid(tree, pid)   # the caller's pid
-        if got is not None:
+        got = sway_window.window_for_pid(tree, pid)   # the caller's pid
+        if got[0] is not None:
             return got
-    return tmux_workspace()
+    return tmux_target()
 
 
 def shift_positional(argv):
@@ -170,17 +175,49 @@ def main():
     argv = sys.argv[1:]
     real = find_real()
     try:
-        # Only tag when the notification will actually go out.
+        # Only tag/jump when the notification will actually go out.
         if os.path.exists(real):
             si, bi = shift_positional(argv)
-            ws = resolve_workspace()
+            con_id, name, ws = resolve_target()
             if ws is not None and (si is not None):
                 tag = f"[w{ws}] "
                 if bi is not None:
                     argv[bi] = tag + argv[bi]
                 else:
                     argv.append("[w" + str(ws) + "]")
+            # Click-to-jump: hand the toast to the detached activation
+            # watcher (libnotify -A implies --wait, so the SENDER must not
+            # carry it). Callers that manage their own lifecycle (actions,
+            # --wait) or have no resolvable window keep the plain exec.
+            has_action = any(a in ("-A", "--action") for a in argv)
+            has_wait = any(a in ("-w", "--wait") for a in argv)
+            emit_id = any(a in ("-p", "--print-id") for a in argv)
+            if ws is not None and not has_action and not has_wait:
+                jumper = str(Path(__file__).resolve().with_name("notify-jump"))
+                jargv = [jumper]
+                if emit_id:
+                    jargv.append("--emit-id")
+                    argv = [a for a in argv if a not in ("-p", "--print-id")]
+                if con_id is not None:
+                    jargv += ["--focus-con-id", str(con_id)]
+                jargv += ["--workspace", str(ws), "--"]
+                out = subprocess.PIPE if emit_id else subprocess.DEVNULL
+                proc = subprocess.Popen(jargv + argv, start_new_session=True,
+                                        stdout=out, stderr=subprocess.DEVNULL)
+                if emit_id:
+                    # --print-id contract: one id line on stdout, fast (the
+                    # watcher forwards --id-fd the moment the toast shows).
+                    try:
+                        line = proc.stdout.readline()
+                        if line:
+                            sys.stdout.buffer.write(line)
+                            sys.stdout.buffer.flush()
+                    except (OSError, ValueError):
+                        pass
+                sys.exit(0)
         os.execv(real, [real] + argv)
+    except SystemExit:
+        raise
     except Exception:
         try:
             os.execv(real, [real] + argv)

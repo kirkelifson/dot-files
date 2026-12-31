@@ -76,17 +76,22 @@ def window_for_tty(tree, tty):
     return walk(tree, None) or (None, None, None)
 
 
-def workspace_for_pid(tree, pid):
-    """Workspace `num` of the sway window whose surface pid is `pid`, else None."""
+def window_for_pid(tree, pid):
+    """(con_id, title, workspace-num) of the sway window whose surface pid is
+    `pid`, else (None, None, None). Same walk as window_for_tty: consumers
+    that jump on click (bin/arch/notify-jump via bin/arch/notify-send) need
+    the container id, not just the workspace number."""
     def walk(node, num):
         if node.get("type") == "workspace" and isinstance(node.get("num"), int):
             num = node["num"]
-        if node.get("type") in ("con", "floating_con") and node.get("pid") == pid:
-            return num if num is not None and num >= 1 else None
+        if (node.get("type") in ("con", "floating_con")
+                and node.get("pid") and node["pid"] == pid):
+            workspace = num if num is not None and num >= 1 else None
+            return node["id"], node.get("name"), workspace
         for child in node.get("nodes", []) + node.get("floating_nodes", []):
             got = walk(child, num)
             if got is not None:
                 return got
         return None
 
-    return walk(tree, None)
+    return walk(tree, None) or (None, None, None)

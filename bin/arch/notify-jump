@@ -1,0 +1,125 @@
+#!/usr/bin/python3
+"""notify-jump — detached watcher: focus a sway window when a toast is clicked.
+
+Callers spawn me DETACHED (Popen + start_new_session) because libnotify's
+-A implies --wait: the sender process must outlive the toast, and a
+status-bar sweep or agent turn must never block on it.
+
+    notify-jump [--emit-id] [--focus-con-id N] [--workspace N] -- <notify-send args...>
+
+I run the real /usr/bin/notify-send with an added `-A default=<label>`
+(mako renders it as a button; on-button-left already defaults to
+invoke-default-action, so clicking the toast body works too) and watch
+--selected-action-fd. When the action fires I focus the window — the
+con_id wins, the workspace number is the fallback for a container that
+died between toast and click — then exit.
+
+--emit-id supports --print-id callers (the linux-notify plugin closes its
+approval toasts on resolve): the real notify-send writes the notification
+ID to --id-fd the moment the toast shows, and I forward that line to MY
+stdout, which the notify-send wrapper reads from a pipe before exiting.
+Close-on-resolve keeps working while the detached toast lives on.
+
+Fail-open everywhere: if the toast dies early, mako restarts or the pipe
+EOFs without an action, I exit quietly — a click helper must never cost
+the notification it decorates.
+"""
+
+import os
+import subprocess
+import sys
+
+REAL = "/usr/bin/notify-send"
+
+
+def parse(argv):
+    """(--emit-id, con_id, workspace, notify-send args). `--` ends my flags."""
+    emit_id, con_id, workspace, rest = False, None, None, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            rest.extend(argv[i + 1:])
+            # Contract: notify-send ARGUMENTS after -- (I prepend the real
+            # binary myself). A binary pasted there silently becomes the
+            # summary and extra positionals — notify-send then errors and
+            # the toast never shows. Tolerate that drift instead.
+            if rest and os.path.basename(rest[0]) == "notify-send":
+                rest = rest[1:]
+            break
+        elif a == "--emit-id":
+            emit_id = True
+        elif a == "--focus-con-id" and i + 1 < len(argv):
+            con_id = int(argv[i + 1])
+            i += 1
+        elif a == "--workspace" and i + 1 < len(argv):
+            workspace = int(argv[i + 1])
+            i += 1
+        else:
+            rest.append(a)
+        i += 1
+    return emit_id, con_id, workspace, rest
+
+
+def jump(con_id, workspace):
+    if con_id is not None:
+        try:
+            r = subprocess.run(["swaymsg", f"[con_id={con_id}] focus"],
+                               capture_output=True, timeout=10).returncode
+            if r == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if workspace is not None:  # stale container, or no container ever known
+        try:
+            subprocess.run(["swaymsg", f"workspace number {workspace}"],
+                           capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def main():
+    emit_id, con_id, workspace, args = parse(sys.argv[1:])
+    label = f"↗ w{workspace}" if workspace is not None else "↗"
+    act_r, act_w = os.pipe()
+    cmd = [REAL, *args, "-A", f"default={label}", "--selected-action-fd", str(act_w)]
+    pass_fds = [act_w]
+    if emit_id:
+        id_r, id_w = os.pipe()
+        cmd += ["--id-fd", str(id_w)]
+        pass_fds.append(id_w)
+    try:
+        proc = subprocess.Popen(cmd, pass_fds=pass_fds, start_new_session=True,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    except OSError:
+        return  # nothing was shown; nothing to watch
+    os.close(act_w)
+    if emit_id:
+        os.close(id_w)
+        # The id is written as soon as the toast shows — forward it so the
+        # (short-lived) wrapper caller can hand it to --print-id callers.
+        with os.fdopen(id_r, "rb", closefd=True) as f:
+            line = f.readline()
+        if line:
+            try:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+            except BrokenPipeError:
+                pass  # caller gone (e.g. it only wanted the id); keep watching
+    action = b""
+    try:
+        with os.fdopen(act_r, "rb", closefd=True) as f:
+            action = f.read().strip()
+    except OSError:
+        pass
+    if action == b"default":
+        jump(con_id, workspace)
+    try:
+        proc.wait(timeout=30)  # reap; the toast usually outlives the click
+    except subprocess.TimeoutExpired:
+        pass
+
+
+if __name__ == "__main__":
+    main()
