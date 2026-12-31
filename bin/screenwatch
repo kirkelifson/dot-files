@@ -77,7 +77,9 @@ PYEOF
 ocr_file() {
   local img=$1 up
   up=$(upscale2x "$img")
-  tesseract "$up" stdout --psm 6
+  # stderr silenced: libpng iCCP warnings on macOS screenshots are noise;
+  # a real failure shows up as empty OCR output anyway.
+  tesseract "$up" stdout --psm 6 2>/dev/null
 }
 
 cmd=${1:-}; shift || true
