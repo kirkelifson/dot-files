@@ -62,6 +62,12 @@ w, h, maxval = int(fields[0]), int(fields[1]), int(fields[2])
 px = data[pos:]
 if maxval != 255 or len(px) < w * h * 3:
     print(path); sys.exit(0)
+# The 2x upscale exists for small console fonts (a 1280-wide VM console
+# misreads m->n at 1x). Big captures (4K Retina desktops) already have
+# large text — upscaling them to 8K triples disk writes and OCR time for
+# nothing, so pass them through at native resolution.
+if w >= 2400:
+    print(path); sys.exit(0)
 out = bytearray()
 for y in range(h):
     row = px[y*w*3:(y+1)*w*3]
@@ -81,6 +87,65 @@ ocr_file() {
   # stderr silenced: libpng iCCP warnings on macOS screenshots are noise;
   # a real failure shows up as empty OCR output anyway.
   tesseract "$up" stdout --psm 6 2>/dev/null
+}
+
+# wait: poll a shot command until the anchor appears on screen.
+do_wait() {
+  local pattern=${1:-}; shift
+  [[ -n $pattern ]] || usage
+  local timeout=60 every=5 b64=0
+  local shotcmd=()
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --timeout) timeout=$2; shift 2 ;;
+      --every) every=$2; shift 2 ;;
+      --b64) b64=1; shift ;;
+      --) shift; shotcmd=("$@"); break ;;
+      *) echo "unknown arg: $1" >&2; exit 2 ;;
+    esac
+  done
+  (( ${#shotcmd[@]} )) || usage
+  # --b64: the pattern arrives encoded so the invoking terminal never
+  # displays the plaintext the OCR is searching for.
+  if (( b64 )); then
+    pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
+  fi
+  mkdir -p "$HOME/.cache"
+  # Self-detection guard: wipe the invoking terminal INCLUDING scrollback so
+  # the typed anchor is gone from the screen the OCR is about to read.
+  [[ -t 1 ]] && printf '\033[3J\033[2J\033[H'
+  echo "screenwatch: watching for the anchor (terminal cleared so it can't self-match)"
+  # NB: the X's must be the LAST chars of the mktemp template — a suffix
+  # after them makes mkstemp fail. tesseract detects format by content.
+  local tmp
+  tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
+  export SCREENWATCH_OUT=$tmp   # the shot command writes here
+  local deadline=$(( SECONDS + timeout ))
+  while (( SECONDS < deadline )); do
+    if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
+      if ocr_file "$tmp" | grep -qiF -- "$pattern"; then
+        echo "FOUND: $pattern"; exit 0
+      fi
+    fi
+    sleep "$every"
+  done
+  echo "TIMEOUT waiting for $pattern after ${timeout}s" >&2
+  exit 1
+}
+
+# highlight: draw red boxes around every matching line (needs ImageMagick).
+do_highlight() {
+  local pattern=${1:-} img=${2:-}
+  [[ -n $pattern && -f $img ]] || usage
+  local boxes out draw=""
+  boxes=$(locate "$pattern" "$img" boxes) || { echo "not found"; exit 1; }
+  command -v magick >/dev/null || { echo "error: highlight needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
+  out="${img%.*}-highlighted.png"
+  while read -r l t w h; do
+    draw+=" rectangle $l,$t $((l+w)),$((t+h))"
+  done <<< "$boxes"
+  magick "$img" -stroke red -strokewidth 4 -fill none -draw "$draw" "$out" 2>/dev/null \
+    && echo "highlighted: $out"
 }
 
 cmd=${1:-}; shift || true
@@ -145,23 +210,25 @@ PYEOF
 }
 
 case $cmd in
+  live)
+    # The everyday case: wait for the pattern on screen, then highlight the
+    # frame it appeared in and pop it open. Pass-through flags for wait.
+    pattern=${1:-}; shift
+    [[ -n $pattern ]] || usage
+    mkdir -p "$HOME/.cache"
+    shot_out=$HOME/.cache/screenwatch.png
+    if do_wait "$pattern" --timeout 120 "$@" -- "$0" shot; then
+      highlight "$pattern" "$shot_out"
+      if [[ $(uname) == Darwin ]]; then open "${shot_out%.*}-highlighted.png"; fi
+    fi
+    ;;
   where)
     pattern=${1:-}; img=${2:-}
     [[ -n $pattern && -f $img ]] || usage
     locate "$pattern" "$img" where || { echo "not found"; exit 1; }
     ;;
   highlight)
-    pattern=${1:-}; img=${2:-}
-    [[ -n $pattern && -f $img ]] || usage
-    boxes=$(locate "$pattern" "$img" boxes) || { echo "not found"; exit 1; }
-    command -v magick >/dev/null || { echo "error: highlight needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
-    out="${img%.*}-highlighted.png"
-    draw=""
-    while read -r l t w h; do
-      draw+=" rectangle $l,$t $((l+w)),$((t+h))"
-    done <<< "$boxes"
-    magick "$img" -stroke red -strokewidth 4 -fill none -draw "$draw" "$out" 2>/dev/null \
-      && echo "highlighted: $out"
+    do_highlight "$@"
     ;;
   shot)
     out=${SCREENWATCH_OUT:-$HOME/.cache/screenwatch.png}; qmp=""
@@ -202,44 +269,7 @@ PYEOF
     ocr_file "$1"
     ;;
   wait)
-    pattern=${1:-}; shift
-    [[ -n $pattern ]] || usage
-    timeout=60; every=5; b64=0; shotcmd=()
-    while [[ $# -gt 0 ]]; do
-      case $1 in
-        --timeout) timeout=$2; shift 2 ;;
-        --every) every=$2; shift 2 ;;
-        --b64) b64=1; shift ;;
-        --) shift; shotcmd=("$@"); break ;;
-        *) echo "unknown arg: $1" >&2; exit 2 ;;
-      esac
-    done
-    (( ${#shotcmd[@]} )) || usage
-    # --b64: the pattern arrives encoded so the invoking terminal never
-    # displays the plaintext the OCR is searching for.
-    if (( b64 )); then
-      pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
-    fi
-    mkdir -p "$HOME/.cache"
-    # Self-detection guard: wipe the invoking terminal INCLUDING scrollback so
-    # the typed anchor is gone from the screen the OCR is about to read.
-    [[ -t 1 ]] && printf '\033[3J\033[2J\033[H'
-    echo "screenwatch: watching for the anchor (terminal cleared so it can't self-match)"
-    # NB: the X's must be the LAST chars of the mktemp template — a suffix
-    # after them makes mkstemp fail. tesseract detects format by content.
-    tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
-    export SCREENWATCH_OUT=$tmp   # the shot command writes here
-    deadline=$(( SECONDS + timeout ))
-    while (( SECONDS < deadline )); do
-      if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
-        if ocr_file "$tmp" | grep -qiF -- "$pattern"; then
-          echo "FOUND: $pattern"; exit 0
-        fi
-      fi
-      sleep "$every"
-    done
-    echo "TIMEOUT waiting for $pattern after ${timeout}s" >&2
-    exit 1
+    do_wait "$@"
     ;;
   *) usage ;;
 esac
