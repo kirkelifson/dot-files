@@ -336,7 +336,15 @@ if [[ -f $SB_KEYS/db/db.db && -f $SB_KEYS/KEK/KEK.db && -f $SB_KEYS/PK/PK.db ]];
     warn "Reboot into firmware setup, enable Secure Boot, then verify: sbctl status && vulkaninfo --summary"
   fi
 else
-  read -rp "Set up Secure Boot now? [y/N] " SB
+  # Detached/automated runs (stdin not a tty) must not die here: a bare
+  # `read` hits EOF, set -e aborts the script, and every step after this
+  # one (sshd hardening, nftables, user timers) never runs.
+  if [[ -t 0 ]]; then
+    read -rp "Set up Secure Boot now? [y/N] " SB
+  else
+    warn "No interactive terminal — Secure Boot setup skipped (re-run post-install interactively to enroll)."
+    SB=n
+  fi
   if [[ ${SB,,} == y ]]; then
     pacman -S --needed --noconfirm sbctl
     sbctl status || true
