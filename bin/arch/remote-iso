@@ -19,6 +19,12 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE=${REMOTE_ISO_HOST:-xeno}
 REMOTE_DIR=${REMOTE_ISO_DIR:-/tmp/dot-files-iso-build}
 CREDS="$REPO_DIR/arch/archinstall/user_credentials.json"
+START=$SECONDS
+
+# Timestamped banner so silent stretches are distinguishable from a hang.
+banner() {
+  printf '\n[remote-iso +%dm%02ds] %s\n' $(( (SECONDS-START)/60 )) $(( (SECONDS-START)%60 )) "$1"
+}
 
 [[ -f $CREDS ]] || { echo "error: $CREDS missing — copy user_credentials.json.example and set a real password first" >&2; exit 1; }
 
@@ -30,7 +36,7 @@ esac
 
 # 1. sync the repo working tree via tar-over-ssh (no rsync dependency on
 #    either side); full copy each build — the tree is a few MB without .git
-echo "[remote-iso] syncing repo to $REMOTE:$REMOTE_DIR"
+banner "syncing repo to $REMOTE:$REMOTE_DIR (silent, ~5-15s)"
 ssh "$REMOTE" "rm -rf '$REMOTE_DIR' && mkdir -p '$REMOTE_DIR'"
 # COPYFILE_DISABLE=1: bsdtar otherwise emits AppleDouble ._* twins for files
 # with extended attributes; a ._archiso.conf once landed in the airootfs and
@@ -46,7 +52,7 @@ ssh "$REMOTE" "chmod 600 '$REMOTE_DIR/arch/archinstall/user_credentials.json'"
 
 if [[ ${FETCH_ONLY:-0} != 1 ]]; then
   # 3. prep (package lists, airootfs sync, config patching) — no root needed
-  echo "[remote-iso] running profile prep"
+  banner "profile prep (~10s, no root)"
   ssh "$REMOTE" "cd '$REMOTE_DIR' && ./arch/build-iso.sh --prep-only"
 
   # 4. mkarchiso as root on the builder — one sudo prompt per build (asked
@@ -54,12 +60,12 @@ if [[ ${FETCH_ONLY:-0} != 1 ]]; then
   # because pacstrap installs packages into a chroot and mounts proc/sysfs
   # there; rootless containers can't (no owned netns with network for
   # sysfs). No passwordless sudo is required or configured.
-  echo "[remote-iso] building ISO (sudo password prompt for the build step)"
+  banner "building ISO — SUDO PROMPT (~1-2 min; done when 'Done!' prints)"
   ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && sudo mkarchiso -v -w /tmp/archiso-work-remote ."
 fi
 
 # 5. fetch the newest ISO back
-echo "[remote-iso] fetching ISO"
+banner "fetching ISO back to the Mac (1.1G over LAN, ~10-30s)"
 mkdir -p "$REPO_DIR/arch/iso/out"
 NEWEST=$(ssh "$REMOTE" "ls -t '$REMOTE_DIR'/arch/iso/out/*.iso 2>/dev/null | head -1")
 [[ -n $NEWEST ]] || { echo "error: no ISO found on $REMOTE" >&2; exit 1; }
@@ -68,5 +74,5 @@ scp -q "$REMOTE:$NEWEST" "$REPO_DIR/arch/iso/out/"
 # 6. credentials never persist on the builder
 ssh "$REMOTE" "rm -f '$REMOTE_DIR/arch/archinstall/user_credentials.json'"
 
-echo "[remote-iso] done:"
+banner "done:"
 ls -lht "$REPO_DIR/arch/iso/out/"*.iso | head -3

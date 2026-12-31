@@ -19,11 +19,18 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE=${REMOTE_VM_HOST:-xeno}
 REMOTE_DIR=${REMOTE_VM_DIR:-'~/dot-files-vm-test'}
 CREDS="$REPO_DIR/arch/archinstall/user_credentials.json"
+START=$SECONDS
+
+# Timestamped banner: what is happening now + how long it typically takes,
+# so a silent stretch is distinguishable from a hang.
+banner() {
+  printf '\n[remote-vm-test +%dm%02ds] %s\n' $(( (SECONDS-START)/60 )) $(( (SECONDS-START)%60 )) "$1"
+}
 
 [[ -f $CREDS ]] || { echo "error: $CREDS missing" >&2; exit 1; }
 [[ -d $REPO_DIR/arch/test/keys ]] || { echo "error: arch/test/keys missing (throwaway VM keys)" >&2; exit 1; }
 
-echo "[remote-vm-test] syncing kit + harness to $REMOTE:$REMOTE_DIR"
+banner "syncing kit + harness to $REMOTE:$REMOTE_DIR (silent, ~15-30s)"
 ssh "$REMOTE" "rm -rf '$REMOTE_DIR' && mkdir -p '$REMOTE_DIR'"
 COPYFILE_DISABLE=1 tar -C "$REPO_DIR" \
   --exclude .git --exclude 'arch/iso/out' --exclude 'arch/iso/.pkg-cache' \
@@ -31,22 +38,25 @@ COPYFILE_DISABLE=1 tar -C "$REPO_DIR" \
   --exclude 'test_install.py' --exclude '.github' \
   -cf - . | ssh "$REMOTE" "tar --warning=no-unknown-keyword -C '$REMOTE_DIR' -xf -"
 
-echo "[remote-vm-test] prep + native ISO build (sudo prompt)"
+banner "profile prep on the builder (~10s, no root)"
 ssh "$REMOTE" "cd '$REMOTE_DIR' && ./arch/build-iso.sh --prep-only"
-ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && sudo mkarchiso -v -w /tmp/archiso-work-vmtest ."
 
-echo "[remote-vm-test] chain stage 1/4: unattended install (KVM)"
+banner "native ISO build — SUDO PROMPT (~1-2 min; done when 'Done!' prints)"
+ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && sudo mkarchiso -v -w /tmp/archiso-work-vmtest ."
+ssh "$REMOTE" "ls -lh '$REMOTE_DIR'/arch/iso/out/*.iso"
+
+banner "stage 1/4: unattended install in KVM (~4-8 min; OCR drives the installer prompts — the harness prints as it waits)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh install"
 
-echo "[remote-vm-test] chain stage 2/4: LUKS-aware chroot prep"
+banner "stage 2/4: LUKS chroot prep (~1-2 min)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh prep-ssh"
 
-echo "[remote-vm-test] chain stage 3/4: detached post-install"
+banner "stage 3/4: post-install detached in the guest (~3-6 min; polls the 9p-share log)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh post-install"
 
-echo "[remote-vm-test] chain stage 4/4: verify"
+banner "stage 4/4: verify (~1 min)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh verify"
 
-echo "[remote-vm-test] cleaning creds + throwaway keys from the builder"
+banner "cleaning creds + throwaway keys from the builder"
 ssh "$REMOTE" "rm -f '$REMOTE_DIR/arch/archinstall/user_credentials.json' && rm -rf '$REMOTE_DIR/arch/test/keys'"
-echo "[remote-vm-test] done — full logs in $REMOTE:$REMOTE_DIR/arch/test/"
+banner "DONE — full logs in $REMOTE:$REMOTE_DIR/arch/test/"
