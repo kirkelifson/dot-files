@@ -129,7 +129,8 @@ brew "graphviz"         # Graph visualization (dot)
 cask "antigravity-cli"   # Google Antigravity CLI
 # (claude-code cask removed 2026-12-30 — installed via bun-globals on every
 #  platform; one channel, no PATH-order shadowing)
-brew "opencode"          # AI coding agent (uses LM Studio via opencode.json)
+brew "llama.cpp"         # local LLM runtime + router (llama-server; OpenAI API)
+brew "opencode"          # AI coding agent (uses llama.cpp router via opencode.json)
 
 # --- Other ---
 brew "astroterm"        # Terminal astronomy

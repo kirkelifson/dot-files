@@ -49,8 +49,12 @@ the home directory; it is idempotent and safe to re-run at any time.
   and `arch/test/README.md`.
 - `macos/gui-env.sh` — launchd GUI environment (PATH, EDITOR, locales) for
   apps launched from Finder/Dock; run by `install` and a LaunchAgent.
-- `lmstudio/` — LM Studio hub config (serves opencode/pi/Hermes; see
-  `bin/lmstudio-sync`).
+- `macos/llama-router.sh` — installs the llama.cpp router LaunchAgent on macOS
+  (same router mode as the Arch kit's `llama-router.service`); the model
+  preset (`~/.config/llama.cpp/models.ini`) and GGUFs stay host-local.
+- `lmstudio/` — OPTIONAL LM Studio hub config + `bin/lmstudio-sync` tuning
+  (no longer a default provider: opencode/pi/hermes are wired to llama.cpp
+  routers; kept for machines that still run LM Studio).
 - `.pi/agent/models.json` — pi agent models (file-level link, like
   `.config/opencode/opencode.json`).
 - `bun-globals.txt` — global JS CLIs installed with bun on every platform.

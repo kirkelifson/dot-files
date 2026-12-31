@@ -444,6 +444,26 @@ class InstallTests(unittest.TestCase):
         ''')
         self.assertIn('sha256 mismatch', output)
 
+    def test_llama_router_agent_invokes_kit_script_on_darwin_only(self):
+        # Darwin: setup_llama_router_macos must exec the repo's
+        # macos/llama-router.sh (stubbed in the temp cwd — run_shell sets
+        # $0='test', so the function resolves the script against it).
+        self.run_shell('''
+            os=Darwin
+            mkdir -p macos
+            cat > macos/llama-router.sh <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/llama-router-calls"
+EOF
+            setup_llama_router_macos
+            test -s "$HOME/llama-router-calls"
+        ''')
+        # Linux/FreeBSD: silent no-op, nothing invoked.
+        self.run_shell('''
+            os=Linux
+            setup_llama_router_macos
+        ''')
+
     def test_install_ghostty_terminfo_noops_off_darwin(self):
         self.run_shell('''
             os=Linux
