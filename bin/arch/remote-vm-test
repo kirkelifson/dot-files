@@ -49,7 +49,8 @@ ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && sudo mkarchiso -v -w /tmp/archiso
 ssh "$REMOTE" "ls -lh '$REMOTE_DIR'/arch/iso/out/*.iso"
 
 banner "stage 1/4: unattended install in KVM (~4-8 min; OCR drives the installer prompts — the harness prints as it waits)"
-ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh install"
+# Pass resource overrides through: VM_SMP=8 VM_MEM=8192 bin/arch/remote-vm-test
+ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && VM_SMP=${VM_SMP:-8} VM_MEM=${VM_MEM:-8192} ./run-vm-test.sh install"
 
 banner "stage 2/4: LUKS chroot prep (~1-2 min)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh prep-ssh"

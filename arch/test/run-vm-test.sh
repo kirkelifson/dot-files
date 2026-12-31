@@ -29,6 +29,10 @@ SSH_PORT=2222
 # Host side of post-install's in-guest sshd (:8631). Host 8631 is taken by
 # this Mac's own sshd, so the host side maps to 18631; guest stays 8631.
 SSH_PORT_POST=18631
+# Guest resources: override per-run, e.g. VM_SMP=8 VM_MEM=8192 ./run-vm-test.sh install
+# With KVM each vCPU is a host thread, so scale to the builder's free cores.
+VM_SMP=${VM_SMP:-4}
+VM_MEM=${VM_MEM:-4096}
 SHARE_TAG=vmshare
 SHARE_DIR="$DIR/vm-share"
 KEY="$DIR/keys/test_key"
@@ -144,7 +148,7 @@ launch_vm() {
     CPUOPT=host
   fi
   "$QEMU" \
-    -accel "$ACCEL" -cpu "$CPUOPT" -smp 4 -m 4096 -machine q35 \
+    -accel "$ACCEL" -cpu "$CPUOPT" -smp "$VM_SMP" -m "$VM_MEM" -machine q35 \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$VARS" \
     ${DISK_ARGS[@]+"${DISK_ARGS[@]}"} \
