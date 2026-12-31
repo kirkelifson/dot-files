@@ -98,7 +98,7 @@ else
   fi
 fi
 
-# --- 5. AI coding CLIs (pi, claude-code, codex, grok, agy, opencode) ---
+# --- 5. AI coding CLIs (pi, claude-code, codex, opencode, grok, agy) ---
 # bin/arch/agent-updates: exit 0 = current, 1 = stale (tab-separated
 # name/installed/latest/update-cmd lines on stdout), 2 = nothing probed
 # (offline or no tools — stay quiet).

@@ -236,7 +236,8 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
 ## AI and model tools
 
 - `llama-router.service` uses [llama.cpp presets](llama/models.ini) at
-  `127.0.0.1:8080/v1`, one resident model at a time. Post-install links
+  `0.0.0.0:8080/v1` (LAN-reachable, unauthenticated — restrict with the
+  OPNsense firewall / WireGuard peers), one resident model at a time. Post-install links
   presets and attempts to enable the unit with `llama-cpp` installed;
   **weights are separate**.
 - [`llama-pull`](../bin/arch/llama-pull) downloads missing [manifest](llama/models.txt)
@@ -275,10 +276,10 @@ success of every stage. Firmware updates remain manual.
 | `apply` | Root operation. Downloads over HTTPS, computes a SHA-256 from those bytes, installs with pacman and edits [post-install.sh](post-install.sh). The computed digest is **not** compared against an independent checksum before installing. Review the source and resulting Git diff. |
 
 [`agent-updates`](../bin/arch/agent-updates) detects stale user-level AI
-coding CLIs: bun globals (pi, Claude Code, Codex) against the npm registry,
-plus vendor installs (grok, agy; opencode when present) via their own
-checkers or release manifests. Detection only — apply with `bun update -g`,
-`grok update`, `opencode upgrade` or `agy update`. Failed probes are
+coding CLIs: bun globals (pi, Claude Code, Codex, opencode — pinned seeds in
+`bun-globals.txt`) against the npm registry, plus vendor installs (grok,
+agy) via their own checkers or release manifests. Detection only — apply
+with `bun update -g`, `grok update` or `agy update`. Failed probes are
 skipped; when nothing can be probed (offline or no tools installed) the
 check stays quiet.
 

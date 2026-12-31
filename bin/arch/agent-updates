@@ -2,16 +2,17 @@
 # agent-updates — detect pending updates for user-level AI coding CLIs.
 # Covers the install channels the kit actually uses (see bun-globals.txt and
 # post-install.sh's AI-CLIs step):
-#   - bun globals: @earendil-works/pi-coding-agent (pi), claude-code, codex
-#     — installed version read from ~/.bun, latest from the npm registry
+#   - bun globals (bun-globals.txt, sha512-verified by bun against the npm
+#     registry): @earendil-works/pi-coding-agent (pi), claude-code, codex,
+#     @opencode/cli (opencode) — installed version read from ~/.bun, latest
+#     from the npm registry
 #   - vendor installers: grok (its own `grok update --check --json`) and
-#     opencode (npm registry `opencode-ai`) — skipped when absent
-#   - vendor installers: agy (Antigravity) — no check-only mode, so the
+#     agy (Antigravity; no npm package exists — the registry names are
+#     placeholders) — no check-only mode, so the
 #     installed version is compared against the same manifest the official
 #     installer reads (linux_<arch>.json); skipped when absent
-# Notify only, never installs: apply with `bun update -g`, `grok update`,
-# `opencode upgrade` or `agy update` (keep this in sync with the check-updates
-# philosophy).
+# Notify only, never installs: apply with `bun update -g`, `grok update` or
+# `agy update` (keep this in sync with the check-updates philosophy).
 #
 # Output: one "<name><TAB><installed><TAB><latest><TAB><update command>" line
 # per stale tool on stdout.
@@ -43,14 +44,20 @@ BUN_UPDATE="bun update -g"
 # probed = attempts that yielded an installed+latest pair; stale = findings.
 probed=0
 stale=0
-for pkg in @earendil-works/pi-coding-agent @anthropic-ai/claude-code @openai/codex; do
+for pkg in @earendil-works/pi-coding-agent @anthropic-ai/claude-code \
+           @openai/codex @opencode/cli; do
   inst=$(bun_installed "$pkg") || continue
   [[ -n $inst ]] || continue
   latest=$(npm_latest "$pkg")
   [[ -n $latest ]] || continue
   probed=$((probed + 1))
   if [[ $inst != "$latest" ]]; then
-    printf '%s\t%s\t%s\t%s %s\n' "pi $pkg" "$inst" "$latest" "$BUN_UPDATE" "$pkg"
+    case "$pkg" in
+      @earendil-works/pi-coding-agent) label=pi ;;
+      @opencode/cli)                   label=opencode ;;
+      *)                               label="${pkg##*/}" ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$label" "$inst" "$latest" "$BUN_UPDATE"
     stale=$((stale + 1))
   fi
 done
@@ -80,26 +87,7 @@ except Exception: pass' <<<"$gjson" 2>/dev/null || echo '?')
   fi
 fi
 
-# --- 3. opencode (vendor installer; only checked when present) -----------
-OC_BIN="$HOME/.opencode/bin/opencode"
-[[ -x $OC_BIN ]] || OC_BIN=$(command -v opencode 2>/dev/null || true)
-if [[ -n ${OC_BIN:-} && -x $OC_BIN ]]; then
-  # Output format varies across releases; only report a parseable pair.
-  over=$(timeout 20 "$OC_BIN" --version 2>/dev/null |
-    grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?' | head -n 1 || true)
-  if [[ -n $over ]]; then
-    olat=$(npm_latest opencode-ai)
-    if [[ -n $olat ]]; then
-      probed=$((probed + 1))
-      if [[ $over != "$olat" ]]; then
-        printf '%s\t%s\t%s\t%s\n' 'opencode' "$over" "$olat" 'opencode upgrade'
-        stale=$((stale + 1))
-      fi
-    fi
-  fi
-fi
-
-# --- 4. agy (Antigravity vendor installer at ~/.local/bin) ---------------
+# --- 3. agy (Antigravity vendor installer at ~/.local/bin) ---------------
 # `agy update` installs unconditionally (no --check), so detect via the
 # manifest the official installer itself queries.
 AGY_BIN="$HOME/.local/bin/agy"

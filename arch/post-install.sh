@@ -764,8 +764,12 @@ fi
 step "AI coding CLIs — official user-level installers (grok, agy)"
 # Grok (xAI) and Antigravity (Google) ship curl|bash installers that run as
 # the target user, no root and no pacman/npm package: grok -> ~/.grok/bin,
-# agy -> ~/.local/bin. Both installers are idempotent; updates are handled
-# by the tools themselves (`grok update`, re-run the agy installer).
+# agy -> ~/.local/bin. Both installers sha512-verify their downloads against
+# their own release manifests; updates are handled by the tools themselves
+# (`grok update`, re-run the agy installer). opencode is NOT here: it ships
+# as a proper npm package (@opencode/cli) and is a pinned seed in
+# bun-globals.txt instead — the registry names agy/antigravity are
+# placeholders, not Google's CLI.
 if [[ -x /home/$TARGET_USER/.grok/bin/grok ]]; then
   echo "  grok already installed — updates come from 'grok update'"
 else
@@ -1206,7 +1210,7 @@ else
   warn "hibernate-setup missing from the kit checkout — enable later: sudo ~/bin/arch/hibernate-setup"
 fi
 
-step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 127.0.0.1:8080)"
+step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 0.0.0.0:8080, LAN-reachable)"
 # Router mode serves every GGUF listed in the preset behind ONE endpoint; only
 # one model is resident at a time (LLMU eviction), which is what a single
 # 20GB card needs. The preset ships in the kit and is symlinked per-user.
