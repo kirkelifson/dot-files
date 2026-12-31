@@ -81,7 +81,7 @@ ocr_file() {
 cmd=${1:-}; shift || true
 case $cmd in
   shot)
-    out=$HOME/.cache/screenwatch.png; qmp=""
+    out=${SCREENWATCH_OUT:-$HOME/.cache/screenwatch.png}; qmp=""
     while [[ $# -gt 0 ]]; do
       case $1 in
         -o) out=$2; shift 2 ;;
@@ -138,7 +138,10 @@ PYEOF
       pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
     fi
     mkdir -p "$HOME/.cache"
-    tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX.ppm")
+    # NB: the X's must be the LAST chars of the mktemp template — a suffix
+    # after them makes mkstemp fail. tesseract detects format by content.
+    tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
+    export SCREENWATCH_OUT=$tmp   # the shot command writes here
     deadline=$(( SECONDS + timeout ))
     while (( SECONDS < deadline )); do
       if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
