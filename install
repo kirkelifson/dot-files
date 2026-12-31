@@ -149,6 +149,58 @@ ensure_git_pager() {
   esac
 }
 
+# rarlab's official RAR/UnRAR CLI. macOS needs it: Homebrew's sevenzip AND
+# p7zip formulas delete the unRAR codec from the source tree ("Remove
+# non-free unRAR code"), so brew 7z decodes only stored (never compressed)
+# RAR members — verified 2026-12-31 against real RAR4/RAR5 volumes that
+# Arch's 7zip extracted fine. Homebrew can't supply rar either: the `rar`
+# cask is disabled (Gatekeeper) and homebrew-core dropped unrar over its
+# license. Arch's `7zip` package DOES include the codec, so pacman.txt
+# carries no unrar. Creating RAR archives needs `rar` (multilib on Arch).
+# User-level install into ~/.local/bin (on fish's PATH) — never into ~/bin,
+# which is a symlink into this repo, so binaries would dirty the git tree.
+# rarlab publishes no checksums — pins below, bump deliberately per release.
+install_unrar() {
+  is_ci && return 0
+  [ "$os" = "Darwin" ] || return 0
+  command -v unrar > /dev/null 2>&1 && return 0
+  local tarball sha
+  case "$(uname -m)" in
+    arm64)
+      tarball=rarmacos-arm64-730.tar.gz
+      # RAR 7.30 macOS ARM64 (shasum -a 256), downloaded 2026-12-30
+      sha=c13cb0b0c28c20c2665183641cb98e603208f4ed0bce25eadaffa757ef4c2a49
+      ;;
+    *)
+      # rarlab ships no Intel Mac build at 7.30: p7zip may still extract
+      # RARs, or pin an older rarmacos-x64-* release here.
+      printf '[!] No rarlab unrar package for %s; skipping (p7zip may still extract RARs).\n' "$(uname -m)" >&2
+      return 0
+      ;;
+  esac
+  local tmp
+  tmp="$(mktemp -d)"
+  if ! curl -fsSL "https://www.rarlab.com/rar/${tarball}" -o "$tmp/rar.tgz"; then
+    printf '[!] rarlab download failed; skipping unrar install.\n' >&2
+    rm -rf "$tmp"
+    return 0
+  fi
+  if ! printf '%s  %s\n' "$sha" "$tmp/rar.tgz" | shasum -a 256 -c - > /dev/null 2>&1; then
+    printf '[!] rarlab checksum mismatch for %s — skipping. Verify upstream and bump the pin.\n' "$tarball" >&2
+    rm -rf "$tmp"
+    return 0
+  fi
+  printf '[+] Installing rarlab rar/unrar into %s/.local/bin.\n' "$HOME"
+  if ! mkdir -p "$HOME/.local/bin"; then
+    printf '[!] cannot create %s/.local/bin — skipping unrar install.\n' "$HOME" >&2
+  elif ! tar -xzf "$tmp/rar.tgz" -C "$tmp"; then
+    printf '[!] rarlab archive extraction failed; skipping unrar install.\n' >&2
+  elif ! install -m 755 "$tmp/rar/rar" "$tmp/rar/unrar" "$HOME/.local/bin/"; then
+    printf '[!] could not install rar/unrar into %s/.local/bin — check PATH.\n' "$HOME" >&2
+  fi
+  rm -rf "$tmp"
+}
+
 # apt: one unknown name aborts the whole xargs batch with no report, so check
 # each entry with apt-cache first (same treatment as the FreeBSD pkg branch),
 # install the resolvable ones, and report the missing by name. dpkg -s works
@@ -739,6 +791,7 @@ printf 'Installing dot-files:\n'
 if [ "$link_only" -eq 0 ]; then
   install_system_packages
   ensure_git_pager
+  install_unrar
 fi
 link_dotfiles
 link_config_dirs
