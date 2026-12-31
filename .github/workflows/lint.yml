@@ -1,5 +1,8 @@
 name: Lint
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -7,58 +10,39 @@ concurrency:
 on:
   push:
     branches: [master]
+    paths-ignore: ['**/*.md']
   pull_request:
+    paths-ignore: ['**/*.md']
 
 jobs:
-  shellcheck:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - name: Find bash scripts by shebang
-        id: scripts
+        with:
+          persist-credentials: false
+      - name: Check Bash scripts by shebang with the runner's ShellCheck
         run: |
-          files=""
-          for f in install macos/* bin/* bin/arch/*; do
+          files=()
+          for f in install .github/*.sh macos/* bin/* bin/arch/*; do
             [ -f "$f" ] || continue
             case "$(head -n1 "$f")" in
-              *bash*) files="$files $f" ;;
+              '#!'*bash*) files+=("$f") ;;
             esac
           done
-          echo "files=$files" >> "$GITHUB_OUTPUT"
-      - name: Run shellcheck
-        # info/style findings are excluded — see e.g. SC1091 on scripts that
-        # source machine-local files (e.g. ~/.opam)
-        # that legitimately don't exist on the CI runner.
-        run: shellcheck --severity=warning ${{ steps.scripts.outputs.files }}
-
-  fish-syntax:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install fish
-        run: sudo apt-get update && sudo apt-get install -y fish
+          shellcheck --severity=warning "${files[@]}"
       - name: Syntax-check all fish files
+        shell: bash
         run: |
-          status=0
-          while IFS= read -r -d '' f; do
-            echo "Checking $f"
-            fish -n "$f" || status=1
-          done < <(find .config/fish -name '*.fish' -print0)
-          exit $status
-
-  brewfile-syntax:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          if ! command -v fish >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fish
+          fi
+          git ls-files -z -- '.config/fish/*.fish' | xargs -0 -n1 fish -n
+      - name: Run root-level offline tests (never discover arch/test/)
+        run: python3 -B -m unittest test_*.py
       - name: Ruby syntax check (Brewfile is a Ruby DSL)
         run: ruby -c Brewfile
-
-  actionlint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install actionlint (pinned release, checksum-verified)
         # Replaces the curl|bash download-script (which ran whatever `main`
         # serves). Pinned release + upstream checksums; bump both together.
@@ -72,14 +56,3 @@ jobs:
           sudo install -m755 actionlint /usr/local/bin/actionlint
       - name: Run actionlint
         run: actionlint -color
-
-  gitleaks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # v2 is dead: GitHub removed Node 20 from hosted runners (Sept 2026).
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

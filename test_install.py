@@ -463,7 +463,7 @@ class InstallTests(unittest.TestCase):
             }
             install_bun_globals
             install_bun_globals   # idempotent: everything reported installed
-            expected=$(grep -vc '^#\|^$' "$dir/bun-globals.txt")
+            expected=$(grep -Evc '^#|^$' "$dir/bun-globals.txt")
             [ "$(wc -l < "$HOME/installed-list")" -eq "$expected" ]
         ''')
 
