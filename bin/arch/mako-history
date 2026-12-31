@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""mako-history — read-only viewer for dismissed mako notifications.
+
+mako keeps a bounded in-memory history of dismissed/expired notifications
+(`max-history` in .config/mako/config; this kit sets 200). Entries carry no
+timestamps, so how far back the buffer reaches depends on toast volume, not
+the clock. `makoctl restore` brings back ONLY the most recent one — that is
+a daemon limitation, not a choice made here.
+
+Prints newest first with full bodies. The Mod+Shift+m foot window
+(arch/sway/config) runs this pager-less: the terminal's native scrollback
+(wheel / shift+pageup) does the scrolling, with a deepened scrollback.lines.
+Works headless too: the session bus is defaulted from the UID when not
+already in the environment.
+"""
+import json
+import os
+import subprocess
+import sys
+
+BUS = "DBUS_SESSION_BUS_ADDRESS"
+
+
+def main():
+    env = dict(os.environ)
+    env.setdefault(BUS, f"unix:path=/run/user/{os.getuid()}/bus")
+    out = subprocess.run(["makoctl", "history", "-j"],
+                         capture_output=True, text=True, env=env)
+    if out.returncode != 0:
+        sys.exit(f"makoctl history failed: {out.stderr.strip()}")
+    # makoctl history -j prints a bare JSON array (unlike list -j's {"data":…})
+    entries = json.loads(out.stdout)
+    print(f"mako history — {len(entries)} kept "
+          f"(buffer max-history from .config/mako/config; newest first)")
+    print("restore the most recent with: makoctl restore\n")
+    if not entries:
+        print("(empty)")
+        return
+    for i, e in enumerate(entries, 1):
+        app = e.get("app_name") or "(no app)"
+        summary = e.get("summary", "")
+        body = e.get("body", "")
+        print(f"[{i}] {app}: {summary}")
+        for line in body.splitlines():
+            print(f"    {line}")
+        print()
+
+
+if __name__ == "__main__":
+    main()

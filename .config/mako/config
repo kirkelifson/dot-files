@@ -37,6 +37,11 @@ sort=-time
 # be able to eat a persistent critical prompt.
 group-by=app-name,urgency
 max-visible=6
+# History buffer for dismissed/expired notifications (makoctl history /
+# mako-history viewer). mako's default is 5 — far less than a day of toasts.
+# 200 covers days at this desktop's volume; entries carry no timestamps, so
+# reach is bounded by count, not age.
+max-history=200
 layer=overlay
 
 [urgency=critical]

@@ -130,6 +130,12 @@ bindsym $mod+d exec sh -c 'swaymsg "[app_id=launcher] focus" >/dev/null 2>&1 || 
 bindsym $mod+p exec sh -c 'cliphist list | wofi --dmenu | cliphist decode | wl-copy'
 # notes scratchpad: floating quick-capture window; press again to focus the open one
 bindsym $mod+Shift+n exec sh -c 'swaymsg "[app_id=notepad] focus" >/dev/null 2>&1 || exec foot --app-id=notepad -e note'
+# dismissed-notification history: read-only mako-history viewer; press again
+# to focus the open one. No pager — foot's own scrollback does the scrolling
+# (deepened: 200 kept notifications can exceed 800 lines). The trailing
+# `exec fish` keeps the window open after the script prints (foot -e closes
+# the window the instant its command exits).
+bindsym $mod+Shift+m exec sh -c 'swaymsg "[app_id=mako-history] focus" >/dev/null 2>&1 || exec foot --app-id=mako-history -o scrollback.lines=10000 -e sh -c "\"$HOME/bin/arch/mako-history\"; exec fish"'
 # cava visualizer: focus the open one instead of stacking a second
 bindsym $mod+c exec sh -c 'swaymsg "[app_id=cava] focus" >/dev/null 2>&1 || exec foot --app-id=cava -e cava'
 # screensaver toggle: randomized fish; keepawake ⚡ blocks starts, mod+a again

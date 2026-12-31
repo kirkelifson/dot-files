@@ -15,6 +15,7 @@ helper behavior and limitations. Application shortcuts are separate below.
 | `Mod+i` / `Mod+d` | Firefox / launcher (apps, files, commands, windows, calculator and web search) |
 | `Mod+p` | Pick a cliphist item with wofi and **copy** it; paste separately |
 | `Mod+Shift+n` | Open or focus the `note` scratchpad |
+| `Mod+Shift+m` | Open or focus the mako notification history (read-only, full bodies) |
 | `Mod+c` / `Mod+x` | cava / scrolling spectrogram |
 | `Mod+a` | Toggle an **unlocked** screensaver; keepawake blocks starts |
 | `Mod+y` / `Mod+Shift+y` | YouTube in mpv / Finnhub quote prompt (key required; quotes can be stale) |
