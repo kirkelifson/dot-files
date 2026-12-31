@@ -5,7 +5,7 @@ Guidance for coding agents working in this repo.
 ## What this is
 
 Personal dotfiles — fish, vim/nvim, tmux, git, plus per-OS package lists and
-an unattended Arch install kit (`arch/`). `./install` links everything into
+an Arch install kit with console safeguards (`arch/`). `./install` links everything into
 the home directory; it is idempotent and safe to re-run at any time.
 
 ## Repo layout
@@ -14,7 +14,8 @@ the home directory; it is idempotent and safe to re-run at any time.
   `link_dotfiles`, `setup_fish_shell`, …) called in order at the bottom of the
   file; skim that final block to see the whole flow. Heavy steps (bulk
   packages, runtime compilation, `chsh`) are skipped when `$CI` or
-  `$DOTFILES_CI` is set. Use `./install --link-only` for a fast offline relink.
+  `$DOTFILES_CI` is set. `$CI` stops after linking; `$DOTFILES_CI` still
+  does desktop setup. Use `./install --link-only` for a fast offline relink.
 - `.config/` — fish, nvim, ghostty, waybar, fastfetch, cava, mpv, opencode, mise,
   mako, gtk-3.0, gtk-4.0. `install`
   links fish/waybar/fastfetch/cava/mpv, nvim, ghostty, the mise fragment, and the
@@ -28,10 +29,9 @@ the home directory; it is idempotent and safe to re-run at any time.
   before committing.
 - `packages/` — `apt.txt`, `pacman.txt`, `pacman-gaming.txt`, `aur.txt`,
   `freebsd.txt`; `Brewfile` at the repo root for macOS. Keep apt references on
-  resolute (Ubuntu 26.04), never noble. NB: `build-iso.sh` bakes
-  `packages/*.txt` into the ISO's install-time list, so a package-list change
-  alters what a NEW ISO installs (post-install re-syncs from GitHub on the
-  target, so existing flows don't need an ISO rebuild).
+  resolute (Ubuntu 26.04), never noble. The Arch ISO uses only
+  `arch/iso/packages-bootstrap.txt` for its target extras. Desktop and gaming
+  lists are consumed by post-install, not baked into the ISO.
 - `bin/` — utility scripts, linked to `~/bin`. Per-project search dirs for
   `tmux-sessionizer` are edited in that script.
 - Platform policy: the macOS install path targets Apple Silicon
@@ -40,7 +40,7 @@ the home directory; it is idempotent and safe to re-run at any time.
 - `test_install.py` — unit tests for `install`; run it after installer edits.
 - `CONTRIBUTING.md` — commit format and rules; every commit (human or agent)
   follows it.
-- `arch/` — unattended Arch install kit; see `arch/README.md` (design + kit),
+- `arch/` — Arch install kit; see `arch/README.md` (design + kit),
   `arch/USAGE.md` (tools/scripts catalogue), `arch/KEYBOARD.md` (keybindings),
   `arch/SUGGESTIONS.md` (improvement registry; "SUGGESTIONS #N" refs point
   here), `arch/HERMES-RESTORE.md` + `arch/HERMES-DISCORD.md` (Hermes gateway),
@@ -81,18 +81,20 @@ CONTRIBUTING.md):
 
 ## CI (`.github/workflows/`)
 
-- `lint.yml` — shellcheck (scripts found by shebang), `fish -n` over
-  `.config/fish/`, `ruby -c` on the Brewfile, actionlint, gitleaks.
-- `test-install.yml` — runs `./install` for real (root in an `ubuntu:26.04`
-  container so `chsh` skips PAM; also macOS), asserts symlinks resolve into
-  the repo, re-runs it to prove idempotency, and loads the configs headless.
-- `packages.yml` — every package name still resolves in its repos (push +
-  weekly; upstream removals aren't triggered by commits here).
-- `arch-kit.yml` — superficial checks only. `arch/test/` is local-only and
-  must never run in CI (its scripts self-guard).
-- `iso-smoke.yml` — CI smoke-boot of the built ISO: headless QEMU boot
-  asserting the kernel reaches autostart.sh's first prompt (triggered on
-  `arch/iso/**` pushes; full install + post-install validation stays local).
+- `gitleaks.yml` — scans pushes to master and PRs, including Markdown-only changes.
+- `lint.yml` — one runner for ShellCheck, `fish -n`, `ruby -c Brewfile`,
+  actionlint and `python3 -B -m unittest test_*.py` (root only).
+- `test-install.yml` — on installer or linked config changes, run the CI link
+  path twice on Ubuntu 26.04, macOS and FreeBSD. Check exact targets and
+  stable backups, then load Vim, tmux, Git and fish headlessly.
+- `packages.yml` — check affected catalogs on changes; check all weekly or
+  manually. Only those full runs install the entire FreeBSD package set.
+  Arch checks both ISO lists and the desktop and gaming lists, not the AUR.
+- `arch-kit.yml` — syntax, prepared profile and encrypted root layout on
+  kit changes. The advisory CVE report runs weekly or manually.
+- `iso-smoke.yml` — real build, diskless headless boot and tty1 prompt check
+  on image-input pushes or manual dispatch. No install. Never run the full
+  harness or desktop tests in CI. `arch/test/README.md` lists local checks.
 
 ## Omarchy exceptions (Arch + Hyprland)
 
@@ -111,14 +113,13 @@ runs on every platform (see the layout section).
 
 ## Arch kit rules (`arch/`)
 
-- Rebuild the ISO only when `arch/iso/**` or `arch/archinstall/**` change;
-  everything else (post-install.sh, dot-files, package lists) flows from
-  GitHub when post-install runs on the target.
-- post-install's target user is `$TARGET_USER` (this install: `xtc`); the
-  Samsung 980 Pro holds Windows and must never be an install target.
-- Machine-specific creds (`arch/archinstall/user_credentials.json`,
-  `arch/test/keys/`) are gitignored — never commit them. SSH pubkeys in
-  `arch/ssh/` are fine.
+- Rebuild for `arch/iso/**`, archinstall layout, build generation or live
+  SSH public key changes. Use the reviewed checkout on the target; KVM
+  tests must use that snapshot instead of pulling a different revision.
+- The Samsung 980 Pro holds Windows and must never be an install target.
+- Production credentials are entered at boot. Never read, upload or commit
+  old credential files, keys, VM state or old images. Only reviewed public
+  keys belong in `arch/ssh/`. Prefer native KVM over cross-ISA emulation.
 
 ## Machine-specific settings
 

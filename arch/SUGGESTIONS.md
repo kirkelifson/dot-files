@@ -47,17 +47,11 @@ into the register at the bottom instead of being renumbered.
    `packages/aur.txt` for the small set it installs. (1password already
    verifies its PGP signature — good.)
 
-6. **Full-disk encryption (LUKS2 + systemd-cryptenroll TPM2).** README §12
-   defers encryption to a reinstall because converting btrfs root to LUKS
-   afterwards is effectively a rebuild. Add the LUKS layout to the
-   archinstall config (`encryption_password`), the `systemd` + `sd-encrypt`
-   hooks to mkinitcpio, and point fstab at the mapped device. Unlock via
-   systemd-cryptenroll: enroll the TPM2 so the box boots without a
-   passphrase under normal conditions, plus an enrolled recovery key so
-   TPM failure (firmware update, hardware change) has a fallback. The ESP
-   stays unencrypted (required for boot; nothing sensitive lives there).
-   Kit files: `archinstall/user_configuration.json` (disk layout + LUKS),
-   `post-install.sh` (mkinitcpio hook update), fstab.
+6. **Complete the LUKS recovery and TPM2 plan.** The [disk layout](archinstall/user_configuration.json)
+   already requests LUKS for the btrfs root, not the ESP. Verify physical
+   keyboard unlock and recovery first. Evaluate optional `systemd-cryptenroll`
+   TPM2 unlock, required initramfs changes and an independently stored
+   recovery key. A VM-only unlock shortcut is not a hardware test.
 
 7. **Unified kernel image (UKI) + measured boot.** Pairs with LUKS + Secure
    Boot: a single signed UKI (kernel + initrd + cmdline as one EFI binary)
@@ -112,11 +106,13 @@ into the register at the bottom instead of being renumbered.
 
 ## Install kit / image generation
 
-35. **Keep credentials out of the ISO.** `build-iso.sh` currently copies
-    `user_credentials.json` into the source profile and the finished image.
-    Prompt at boot and pass archinstall a private temporary credentials file,
-    or use archinstall's encrypted credentials file with a separately supplied
-    decryption key. Keep real passwords off reusable boot media.
+35. **Keep credentials off reusable media.** [Profile preparation](build-iso.sh)
+    uses the minimal [bootstrap list](iso/packages-bootstrap.txt); the
+    [live installer](iso/airootfs/root/installer.py) prompts for the login
+    password and LUKS passphrase and uses private temporary files in `/run`.
+    Retain regression coverage for the generated profile and finished image,
+    including stale build inputs. Previously generated sensitive media and
+    workspaces still need an owner decision; don't assume they're sanitized.
 
 21. **ISO checksums + reproducible builds.** `build-iso.sh` should emit
     `SHA256SUMS` next to the ISO (and optionally a signed digest once
@@ -165,10 +161,8 @@ into the register at the bottom instead of being renumbered.
 38. **PATH/env triplicated** across fish config, gui-env.sh, and `install`,
     kept in sync by hand — add a drift self-check (e.g. gui-env.sh warns when
     its list disagrees with a marker in `config.fish`).
-39. **Pin GitHub Actions to commit SHAs** — actions are pinned by major tag
-    (`actions/checkout@v5`); tags are mutable. Pin to full SHAs
-    (Dependabot can keep them updated). Version pins landed 2026-12-30
-    (gitleaks v3, checkout v5, actionlint release + checksums).
+39. **Consider Dependabot for GitHub Actions updates.** The workflows now
+    pin actions by commit SHA and note each release tag alongside it.
 
 ## Done register (numbers kept for cross-references)
 

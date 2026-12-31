@@ -21,6 +21,8 @@ arch/iso/airootfs/etc/resolv.conf
 *.uuid
 
 # Arch VM test harness artifacts (arch/test/run-vm-test.sh) — local only, never CI
+arch/test/vm/
+arch/test/*-run.log
 arch/test/test-disk.qcow2
 arch/test/vars.fd
 arch/test/shots/
@@ -53,5 +55,5 @@ __pycache__/
 .config/fish/completions/docker.fish
 .config/fish/completions/mise.fish
 
-# iso build: throwaway pubkey baked into the ISO (iso-smoke generates a fresh one)
+# Live public key copied into the profile; tests generate their own pair.
 arch/iso/airootfs/root/.ssh/

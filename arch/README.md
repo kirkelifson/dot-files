@@ -2,13 +2,12 @@
 
 Plan for the current desktop: **Windows 11 and Arch Linux on separate NVMe
 drives, dual-booted from the firmware menu.** Windows owns the Samsung 980
-Pro 1 TB; Arch owns the Crucial P3 1 TB. Nothing in this plan touches the
-Windows disk or its partitions.
+Pro 1 TB; Arch owns the Crucial P3 1 TB. The Windows drive must never be
+an install target. Disconnect it when possible.
 
-This folder is the **image generation → install → post-install flow** for
-that desktop: a custom archiso, an unattended installer, and the root
-finishing pass — nothing else lives here. (Omarchy notes are at the bottom;
-that machine is out of scope for this kit.)
+Start at [§10](#10-preconfigured-arch-image) for the live installer and
+[test/README.md](test/README.md) for KVM. After local confirmation and
+password entry the base install runs unattended. Omarchy is out of scope.
 
 This file is both the design doc and the kit manual: §1–§9 and §11–§13 are
 the plan, §10 is the buildable install kit. Day-to-day tooling on the
@@ -48,8 +47,9 @@ BIOS or with `efibootmgr`).
 
 - Update the BIOS to F10+ if it's older (5900X support).
 - Enable XMP — DDR4-3200 is pointless at JEDEC 2133.
-- **Nothing on the Windows side.** No shrinking, no BitLocker suspension,
-  no Fast Startup changes — the Arch install never touches that disk.
+- Back up the target and save the BitLocker recovery key **off the machine**
+  before changing firmware settings. No Windows partition changes are needed.
+  Disconnect non-target drives if possible. Do not rely on device numbering.
 
 ## 2. Install outline
 
@@ -58,17 +58,12 @@ Arch takes the **whole P3** (wiped):
 - **ESP, 1 GB, FAT32** — systemd-boot. Its own drive means Windows updates
   can't clobber it and vice versa: the worst case for any Windows update is
   boot order, never a broken install.
-- **Root** — btrfs subvolumes `@`, `@home`, plus `@log` and `@pkg`
+- **LUKS-encrypted root** — btrfs subvolumes `@`, `@home`, plus `@log` and `@pkg`
   (`/var/log`, pacman cache) so churn stays out of snapshots. Snapper
   runs on `@`: hourly timeline + cleanup timers, and `snap-pacman`
   takes pre/post snapshots around pacman transactions.
 - **No swap partition** — 64 GB RAM + zram (zram-generator, zstd, ~32 GB).
-- Same username as the other machines so dot-files paths line up.
-
-```
-packages: base linux linux-firmware amd-ucode btrfs-progs \
-  zram-generator networkmanager sudo fish git efibootmgr sbctl
-```
+- Choose a desktop username on the live console. No password is a build input.
 
 After install, `efibootmgr` to confirm Arch's entry exists and is first;
 Windows Boot Manager stays a second NVRAM entry. If Windows updates flip
@@ -234,75 +229,21 @@ reboot → sbctl status        # "Secure Boot: enabled"
 - Signing the Windows bootloader from the Arch side is unnecessary:
   Windows already boots fine under the retained Microsoft keys.
 
-## 10. Preconfigured Arch image (one-click install from USB)
+## 10. Preconfigured Arch image
 
-Custom archiso with an unattended archinstall config — not a disk image
-(a disk image bakes in hardware UUIDs and goes stale; archiso installs
-fresh packages every time). **The ISO builds in Docker** — no Arch install
-needed, works from the Mac (`arch/build-iso.sh`, ~5.5 min, zstd squashfs),
-and `arch/flash-usb.sh` writes it to the USB stick when you plug it in.
+**Do not reuse older ISOs or sticks.** They may contain plaintext passwords.
+Treat old profiles and builder work trees as sensitive too. Rotate any reused
+passwords if those copies were exposed. New builds take no password file.
+Review `arch/ssh/authorized_keys` first: each matching private key can log
+in as root on the live system. Use a trusted network and a reviewed checkout.
+Never use a legacy wrapper that requires `user_credentials.json`.
 
-**Faster: build natively on an Arch box** with `bin/arch/remote-iso`
-(defaults to `xeno`; `REMOTE_ISO_HOST=<ssh-alias>` to override). It
-tar-syncs the repo to `/tmp/dot-files-iso-build`, runs
-`arch/build-iso.sh --prep-only` as your user (no root), builds with
-`sudo mkarchiso` (one sudo prompt per build, asked in your terminal),
-and fetches the ISO back to `arch/iso/out/`. The LUKS credentials file
-rides each build and is deleted on the builder afterwards. One-time
-setup: `sudo pacman -S --needed archiso` on the builder.
-
-mkarchiso must run as root on any machine because pacstrap installs
-packages into a chroot and mounts proc/sysfs there — rootless containers
-cannot do this (sysfs needs an owned netns, which has no network for
-pacman). Nothing else in the flow touches the system outside /tmp, and
-a passwordless sudoers rule is *not* required; if you ever want
-prompt-free builds, a fixed root-owned wrapper script plus a sudoers
-rule scoped to exactly that script is the safe way (ask — do not grant
-NOPASSWD to mkarchiso directly: it sources user-writable profile files
-as root).
-
-**Split of responsibilities — the ISO installs almost nothing:**
-
-- The baked archinstall list is a **minimal bootstrap**
-  (`arch/iso/packages-bootstrap.txt`: git, openssh, networkmanager) —
-  just enough to boot to a TTY with network and ssh. The unattended
-  install takes minutes, not half an hour.
-- `arch/post-install.sh` does the rest after first boot: the full
-  desktop + gaming stack (`packages/pacman{,-gaming}.txt`), the AUR list
-  (`packages/aur.txt` via paru), GPU stack, zram, sshd hardening,
-  sway/foot config, boot order, sbctl (interactive), and streaming host
-  (Sunshine: pinned pkg + filecaps + user unit + prep hooks — see
-  [USAGE.md](USAGE.md)). First boot after
-  the install is a TTY login; run post-install, reboot, land in sway.
-
-> **Heads-up before re-running post-install on an existing system:** it
-> runs as root and makes system-wide changes — installs the full package
-> sets, hardens sshd (pubkey-only, port 8631, AllowUsers), re-writes the
-> boot order, and re-pins file capabilities. Everything is idempotent, but
-> review the diff if you've tuned things by hand.
-
-Hermes (gateway, dashboard, Discord) runs as opt-in user services, not part of
-the ISO or the root post-install. See [Hermes on Arch](USAGE.md#hermes-on-arch)
-to set it up on a running Arch host without re-running post-install.
-
-**When an ISO rebuild IS needed** (these are the only things baked in):
-
-- `arch/iso/packages-bootstrap.txt` — the install-time package list
-- `arch/iso/airootfs/**` — `autostart.sh`, archinstall configs, motd, etc.
-- `arch/iso/profiledef.sh`, boot configs, `pacman.conf`,
-  `arch/iso/packages.x86_64` (the live environment's own packages)
-- archiso version bumps or a wedged workdir (`build-iso.sh` handles that)
-
-**When a rebuild is NOT needed** (pulled from GitHub at post-install
-time — push the repo, then re-run post-install on the target):
-
-- `packages/pacman.txt`, `packages/pacman-gaming.txt`, `packages/aur.txt`
-- `arch/post-install.sh`, `arch/verify-install.sh`,
-  `arch/ssh/authorized_keys`
-- `arch/sway/**` (sway config, foot.ini, scripts)
-- Everything else in the dot-files repo (`./install` links it)
-- VM test cycles: `run-vm-test.sh prep-ssh|post-install|verify` boot the
-  existing test disk — no ISO attached
+Rebuild for changes to the live profile, `archinstall/user_configuration.json`,
+generator, or live SSH keys. `iso/packages.x86_64` supplies the live tools;
+`iso/packages-bootstrap.txt` adds only git, openssh and networkmanager to the
+target. Desktop, gaming and AUR lists are read **after** first boot. These,
+Sway and post-install changes do not require a new ISO. For native validation
+see [test/README.md](test/README.md). CI boots only to the hostname prompt.
 
 ### Kit layout
 
@@ -335,13 +276,12 @@ arch/
 │   ├── wallpapers/            ← default wallpapers (host-local state overrides)
 │   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers, waylust
 ├── archinstall/
-│   ├── user_configuration.json   ← unattended archinstall 4.x config (disk layout, packages, services)
-│   └── user_credentials.json     ← CREATE THIS (never commit): {"users": [{"username": "xtc", "!password": "...", "sudo": true}]}
+│   └── user_configuration.json   ← archinstall 4.x layout, packages and services
 ├── test/                      ← LOCAL-ONLY test harness (never runs in CI; scripts self-guard) — see test/README.md
 └── iso/                       ← custom archiso profile
     ├── profiledef.sh
     ├── packages.x86_64           ← packages on the LIVE ISO only
-    └── airootfs/root/autostart.sh ← boots → unattended archinstall
+    └── airootfs/root/installer.py ← tty1 prompts, disk checks and encrypted install
 ```
 
 ### Build the ISO (in Docker — works from macOS or Linux)
@@ -355,14 +295,9 @@ arch/
   colima) running. On Apple Silicon it runs amd64 via Rosetta
   (`--platform linux/amd64` + `seccomp=unconfined` + pacman
   `--disable-sandbox` — emulation quirks already handled by the script).
-- Build work dir: `$TMPDIR/archiso-work`. The script clears it
-  automatically when it holds a completed build (otherwise mkarchiso
-  treats the rerun as already done). Output is root-owned →
-  `sudo chown -R $USER out/`.
-- Native Arch alternative: `sudo pacman -S archiso && cd arch/iso &&
-  sudo mkarchiso -v -w /tmp/archiso-work .`
-- The build preflight-checks all required files and reports missing ones
-  before starting.
+- The container is **privileged**. Use trusted inputs only. Build work is
+  ephemeral; the package cache persists. `--prep-only` prepares inputs
+  without Docker or root; it does not build or validate a bootable image.
 
 ### Flash the USB (no Linux required)
 
@@ -379,61 +314,36 @@ Boot via F12 on the Gigabyte board.
 
 ### Install flow (dedicated-drive dual boot: Arch on the Crucial P3, Windows untouched on its own 980 Pro)
 
-1. **In BIOS**: update to F10+ if needed, enable XMP. Verify drive slots —
-   980 Pro (Windows) in M2A (CPU-attached), Crucial P3 (Arch) in a chipset
-   M.2 slot. Note Secure Boot state — install with SB **off** (Setup Mode)
-   and enroll keys later via sbctl. Nothing needs doing in Windows.
-2. Hostname first: the boot sequence asks for one before anything else —
-   press Enter to accept a random name drawn from a ~100-name pool
-   (airootfs/root/hostnames.txt), or type your own. Then the target drive is
-   picked: the installer lists all drives, proposes the Crucial P3
-   (auto-detected by model), and you confirm or type another device before
-   anything is wiped.
-3. Boot the USB. It shows the drive inventory, asks once which disks to
-   PROTECT from wiping this boot (reconfigure every install; a disk with a
-   BitLocker partition is refused automatically), waits for you to confirm
-   the target (Ctrl+C cancels), then wipes the target disk and installs: ESP at
-   /boot, btrfs root, the packages, fish, zram, your user — with live log
-   progress on the console.
-4. Reboot into Arch, then:
+1. Boot in UEFI mode with networking. Enter a hostname or accept a suggestion
+   from `iso/airootfs/root/hostnames.txt`. Review models and serials. Protect
+   other disks, then type and retype the whole target path. No default target.
+   The installer refuses the 980 Pro, protected aliases, Windows markers,
+   mounted or mapped devices, LUKS signatures and LUKS or dm-crypt GPT types.
+   An unmounted Linux partition by itself does **not** protect a disk.
+   If uncertain, **Ctrl+C before the final Enter**.
+2. Enter the desktop username and confirm separate login and LUKS passwords
+   on tty1 (US keyboard). Credentials are passed via a private file in `/run`
+   and removed on exit. The final Enter wipes the selected disk. Wait for
+   `Encrypted root, ESP and initramfs checked`. Only a reboot tests unlock.
+   On failure inspect `/var/log/archinstall/install.log` on the live system.
+   There is no automatic retry or second partitioner.
+3. Remove the USB, reboot, unlock and log in at the TTY. Clone the reviewed
+   repository as your user, not root. Check the revision and public keys.
+   Production can fast-forward from upstream; unpushed edits aren't included.
+
    ```bash
-   cd ~/dot-files/arch && sudo bash post-install.sh     # gaming stack, AMD GPU, dot-files, sbctl, boot order
-   bash verify-install.sh                               # full health check (exit code = failure count)
+   git clone https://github.com/kirkelifson/dot-files.git ~/dot-files
+   cd ~/dot-files/arch
+   sudo bash post-install.sh
    ```
-5. In Windows: set RealTimeIsUniversal (command printed by post-install.sh).
 
-### Editing
-
-- Change target disk: picked interactively at boot (P3 auto-detected by model;
-  any device can be typed in).
-- Change the hostname pool: edit `arch/iso/airootfs/root/hostnames.txt` —
-  one name per line, DNS-safe lowercase; the ≥100-unique count is asserted
-  by check-configs.py. Bare Enter at the boot prompt accepts a random pick.
-- **Packages on the installed system**: edit `packages/pacman.txt` and
-  `packages/pacman-gaming.txt` — `build-iso.sh` generates the archinstall
-  package list from them at build time (single source of truth). The list
-  in `user_configuration.json` is only a fallback for manual archinstall.
-- Change username: also edit `archinstall/user_configuration.json` → `users`
-  AND `archinstall/user_credentials.json` (post-install.sh itself is
-  username-neutral — everything goes through `$TARGET_USER`).
-
-### Caveats
-
-- archinstall's JSON `disk_layout` support is finicky between versions. If
-  `--silent` install fails at partitioning, run `archinstall` interactively
-  and replicate the layout (1 GB ESP + btrfs rest) — everything else is
-  already unattended via the config file.
-- Secure Boot can't be automated (firmware screen). post-install.sh does the
-  sbctl half interactively; flipping SB on is done in BIOS.
-- If the disk layout JSON ever errors, the ISO's autostart falls back to a
-  plain interactive archinstall — you still get the right package set from
-  the config JSON.
-- The ISO is built from fresh package mirrors each time, so a stale build
-  work dir is fine; a genuinely old ISO may fail signature checks — rebuild.
-
-What it can't automate: disk target confirmation (typed + retype-to-
-confirm by design), Secure Boot key enrollment (firmware screen), BIOS
-settings (F10+, XMP).
+4. Review the summary and `/var/log/post-install-YYYY-MM-DD.log` before
+   rebooting. This root step changes system packages, boot order, SSH
+   (user keys only, TCP 8631), firewall, desktop and streaming services.
+   Retain console access. Hermes setup is [opt-in](USAGE.md#hermes-on-arch).
+5. Reboot, sign in to Sway and run `bash ~/dot-files/arch/verify-install.sh`
+   as your desktop user. Its exit code is the failure count. Check warnings
+   and perform the physical checks in §13.
 
 ## 11. 5900X tuning
 
@@ -457,30 +367,16 @@ settings (F10+, XMP).
 - **amdvlk** on the RADV path.
 - **Custom kernels (TKG/CachyOS patches)** — stock, or `linux-zen` if
   frame pacing ever bothers; patch sets rot.
-- **LUKS retrofit** — decide full-disk encryption BEFORE first real use;
-  converting btrfs root to LUKS afterwards means a reinstall. LUKS +
-  Secure Boot + dual boot at once is possible but is its own project, not
-  day one.
+- **LUKS retrofit** — the kit encrypts root during installation. The ESP
+  remains unencrypted. Secure Boot is a separate decision (§9).
 
 ## 13. Order of operations
 
-0. Build the ISO: `./arch/build-iso.sh`, then flash when the USB is
-   plugged in: `./arch/flash-usb.sh`.
-1. BIOS: F10+ firmware, XMP on, confirm the 980 Pro sits in M2A and the
-   P3 in a chipset M.2 slot, boot from USB.
-2. Boot custom ISO (§10) or manual install: **wipe the P3** — ESP + btrfs
-   root, systemd-boot, zram, user account.
-3. Enable multilib, `pacman -Syu`.
-4. `pacman -S --needed - < packages/pacman.txt` → `./install`.
-5. GPU packages (§3) + reboot; verify with `vulkaninfo --summary`.
-6. sway + 4K 144 Hz + adaptive sync (§4, §5).
-7. Dual-boot basics (§8): efibootmgr order, RealTimeIsUniversal.
-8. Secure Boot (§9): sbctl keys, sign, verify.
-9. `packages/pacman-gaming.txt`, paru, Steam, Proton.
-10. Storage: mount/format SATA disks per §6; Steam library to the 850 Evo.
-11. Verify: `vulkaninfo --summary`, 144 Hz active, VRR engaging via
-    Mangohud frametimes, `gamemoderun` working, and one F12 reboot into
-    Windows to confirm both halves still boot.
+1. Back up and check firmware (§1), then validate the kit in KVM and follow §10.
+2. On hardware, check `vulkaninfo --summary`, 144 Hz, VRR, sound, keyboard
+   unlock, SSH from a second LAN host, streaming and `gamemoderun`.
+3. Test the Windows boot entry with F12, verify clocks (§8), and consider
+   Secure Boot separately (§9). Only then configure additional storage (§6).
 
 ## Omarchy — separate machine, out of scope
 
