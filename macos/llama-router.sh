@@ -6,7 +6,9 @@
 # spawns/unloads per-model child servers on demand from the preset at
 # ~/.config/llama.cpp/models.ini (one model resident at a time, so agents can
 # mix models without exhausting unified memory). The preset and GGUFs are
-# host-local: curate them with bin/arch/llama-pull, then re-run this script.
+# host-local: curate them with `llama pull` (bin/arch/llama-pull), then
+# re-run this script. Daily ops go through `llama` (bin/llama): status, test,
+# ask, restart, log, register.
 #
 # Native HTTPS on the LAN (0.0.0.0), mirroring the Arch unit: certs are pushed
 # by the OPNsense DNS-01 pipeline into ~/.config/llama-tls/$TLS_NAME/ (register
@@ -95,7 +97,7 @@ if ! SERVER="$(server_path)"; then
   exit 0
 fi
 if [ ! -f "$PRESET" ]; then
-  echo "[!] no preset at $PRESET yet — pull models with ~/bin/arch/llama-pull," >&2
+  echo "[!] no preset at $PRESET yet — pull models with 'llama pull'," >&2
   echo "    write models.ini, then re-run this script; skipping agent install." >&2
   exit 0
 fi

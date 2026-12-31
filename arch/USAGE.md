@@ -242,7 +242,8 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
   re-registered. Native llama-server TLS with a cert pushed by the OPNsense
   DNS-01 pipeline (register:
   `TLS_NAME=llama.marg.town TLS_SFTP_PORT=8631 TLS_CERT_DIR=~/.config/llama-tls
-  bin/arch/opnsense-cert-register`; `llama-tls-reload.path` restarts the
+  bin/arch/opnsense-cert-register` — or just `llama register llama.marg.town`;
+  `llama-tls-reload.path` restarts the
   router on renewal), one resident model at a time. Post-install links
   presets and attempts to enable the unit with `llama-cpp` installed;
   **weights are separate**.
@@ -253,6 +254,34 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
   **Any existing filename is skipped**, even empty or partial. Curl's resume
   flag doesn't repair these on rerun. Verify downloads independently and
   move incomplete files aside before retrying.
+- `llama` ([bin/llama](../bin/llama)) puts the router ops behind one command,
+  on every kit platform (Arch systemd user unit, macOS LaunchAgent;
+  `--url` manages a remote router such as the M1 Max from a laptop):
+  `llama status` (router/service/loaded model/memory + preset table),
+  `list` (kit model set vs files on disk), `pull` (wraps `llama-pull`),
+  `test [ID]` (load + prove it completes — a pulled model is not a working
+  model), `ask [ID] TEXT` (one-shot), `restart|start|stop`, `log [-f] [N]`,
+  `url`, and `register NAME [PORT]` — which runs the cert-register
+  incantation above and restarts the router.
+- `llama search` browses Hugging Face GGUF models sized against THIS
+  machine (GPU budget = VRAM minus the router's 3GiB margin; macOS budget =
+  75% of unified memory): sortable by `--sort downloads|likes|updated|size`,
+  filtered by `--author`, `--min-downloads`, `--min-likes`, `--fits [gpu]`,
+  `--limit`. **Recent releases by default**: `--since 3m` (Nd/Nw/Nm/Ny or
+  YYYY-MM-DD) filters on the release date, `--age-field updated` filters on
+  the last push instead, `--since all` disables. Shows both dates plus the
+  best quant — the quality-maximal one that fits the GPU budget fully
+  (falls back to RAM-fit = partial CPU offload, capped at q4-class there —
+  higher quarts only cost RAM bandwidth when partially offloaded, and
+  small models hit the full-fit tier anyway; then smallest; junk like
+  LoRA/draft/mmproj files and sub-256MB add-ons never win the ladder) —
+  with its real download size. `llama quants owner/name` lists every weight
+  set in one repo with per-file fit marks (`--all` adds the add-on files
+  the default view filters out). `llama fetch owner/name`
+  downloads that best quant without naming files (a bare quant name like
+  `iq4xs` overrides; exact filenames work too) into `~/models/llama.cpp` —
+  resumable, skips existing; serving one still means adding it to
+  models.txt + models.ini.
 - `lmstudio-sync status`, `install`, `load` and `catalog` target LM Studio
   separately (OPTIONAL — no longer a default provider; clients use llama.cpp
   routers). `lmstudio-catalog.py` browses staff picks and Hugging Face.

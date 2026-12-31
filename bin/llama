@@ -1,0 +1,943 @@
+#!/usr/bin/env python3
+"""llama — one command for the kit's llama.cpp router (Arch + macOS).
+
+Consolidates the router's scattered entry points (llama-pull, the
+llama-router service, waybar-llama's status logic, opnsense-cert-register)
+behind memorable subcommands:
+
+    llama status              router, service, loaded model, memory, presets
+    llama list                kit model set vs ~/models/llama.cpp on disk
+    llama pull [--only ID]    download missing manifest files (llama-pull)
+    llama test [ID]           load a model and prove it completes (kit rule:
+                              a pulled model is not a working model)
+    llama ask [ID] TEXT       one-shot answer through the router
+    llama restart|start|stop  service control (systemd user unit / launchd)
+    llama log [-f] [N]        router log (journalctl or the mac LaunchAgent log)
+    llama url                 print the resolved base URL
+    llama register [NAME] [PORT]  register the TLS cert via the OPNsense
+                              DNS-01 pipeline, then restart the router
+
+Endpoint resolution (LLAMA_ROUTER_URL env works everywhere, same as
+waybar-llama): --url flag > $LLAMA_ROUTER_URL > $LLAMA_TLS_NAME >
+~/.config/llama-tls/<name> (pushed-cert dir names the host) >
+http://127.0.0.1:8080. Defaults manage the LOCAL router; --url targets a
+remote one (e.g. from a laptop at the desktop's service alias).
+
+Kit sources of truth this reads, never duplicates:
+  arch/llama/models.txt  — what to pull (llama-pull consumes it)
+  ~/.config/llama.cpp/models.ini — what the router serves (kit-symlinked)
+Service names: llama-router.service (systemd --user) /
+dev.marg.llama-router (LaunchAgent, installed by macos/llama-router.sh).
+"""
+
+import configparser
+import glob
+import json
+import os
+import pathlib
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+MANIFEST = REPO_ROOT / "arch" / "llama" / "models.txt"
+PULLER = REPO_ROOT / "bin" / "arch" / "llama-pull"
+HOST_PRESET = pathlib.Path("~/.config/llama.cpp/models.ini").expanduser()
+TLS_DIR = pathlib.Path("~/.config/llama-tls").expanduser()
+UNIT = "llama-router.service"       # systemd --user (Arch)
+LABEL = "dev.marg.llama-router"     # launchd (macOS)
+MAC_LOG = pathlib.Path("~/.local/state/llama-router.log").expanduser()
+FALLBACK_URL = "http://127.0.0.1:8080"
+PORT = 8080
+
+TTY = sys.stdout.isatty() and os.environ.get("NO_COLOR", "") == ""
+C = dict(green="\033[32m", dim="\033[2m", red="\033[31m",
+         amber="\033[33m", bold="\033[1m", off="\033[0m") if TTY else \
+    dict(green="", dim="", red="", amber="", bold="", off="")
+
+
+def die(msg, hint=None):
+    print(f"llama: {msg}", file=sys.stderr)
+    if hint:
+        print(f"  {hint}", file=sys.stderr)
+    sys.exit(1)
+
+
+def ansi(color, text):
+    return f"{C[color]}{text}{C['off']}"
+
+
+# ---------------------------------------------------------------- endpoint
+
+def base_url(args):
+    if args.url:
+        return args.url.rstrip("/")
+    if env := os.environ.get("LLAMA_ROUTER_URL"):
+        return env.rstrip("/")
+    if env := os.environ.get("LLAMA_TLS_NAME"):
+        return f"https://{env}:{PORT}"
+    if TLS_DIR.is_dir():
+        names = sorted(p.name for p in TLS_DIR.iterdir() if p.is_dir())
+        if names:
+            if len(names) > 1:
+                print(f"llama: multiple cert dirs in {TLS_DIR}, "
+                      f"using {names[0]} (set LLAMA_TLS_NAME to override)",
+                      file=sys.stderr)
+            return f"https://{names[0]}:{PORT}"
+    return FALLBACK_URL
+
+
+def api(base, path, payload=None, timeout=5):
+    """GET/POST the router API. TLS policy: the LAN certs chain to the
+    OPNsense internal CA, which is trusted on hosts registered through
+    bin/arch/opnsense-cert-register (the normal case). On a host that has
+    not imported that CA (fresh kit install), verification fails through no
+    fault of the connection, so we retry UNVERIFIED with a loud stderr
+    warning rather than brick every status call. This is the user's own LAN
+    router on the trusted LAN segment, not a public endpoint — and the
+    warning tells them to register the CA to restore verification."""
+    req = urllib.request.Request(
+        base + path, headers={"Accept": "application/json"})
+    body = None
+    if payload is not None:
+        body = json.dumps(payload).encode()
+        req.add_header("Content-Type", "application/json")
+    last_err = None
+    for verify in (True, False) if base.startswith("https") else (True,):
+        ctx = ssl.create_default_context()
+        if not verify:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            print("llama: TLS verification failed — retrying unverified "
+                  "(register the host CA)", file=sys.stderr)
+        try:
+            with urllib.request.urlopen(req, data=body, timeout=timeout,
+                                        context=ctx) as resp:
+                return json.load(resp)
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            if not verify:  # already the unverified attempt
+                raise
+            reason = getattr(e, "reason", e)
+            if not isinstance(reason, ssl.SSLError):
+                raise
+            last_err = e
+    raise last_err  # pragma: no cover
+
+
+def fetch_models(base):
+    return api(base, "/v1/models").get("data", [])
+
+
+# ---------------------------------------------------------------- service
+
+def service(action):
+    """restart|start|stop the local router service. Returns a status string
+    or None when the platform has no local service."""
+    if sys.platform.startswith("linux"):
+        return subprocess.run(
+            ["systemctl", "--user", action, UNIT],
+            capture_output=True, text=True).returncode == 0
+    if sys.platform == "darwin":
+        uid = os.getuid()
+        gui = f"gui/{uid}"
+        plist = pathlib.Path(f"~/Library/LaunchAgents/{LABEL}.plist").expanduser()
+        if action == "restart":
+            return subprocess.run(["launchctl", "kickstart", "-k", f"{gui}/{LABEL}"],
+                                  capture_output=True).returncode == 0
+        if action == "stop":
+            return subprocess.run(["launchctl", "bootout", f"{gui}/{LABEL}"],
+                                  capture_output=True).returncode == 0
+        if action == "start":
+            if not plist.exists():
+                die("no LaunchAgent plist installed",
+                    "run macos/llama-router.sh once to install it")
+            return subprocess.run(["launchctl", "bootstrap", gui, str(plist)],
+                                  capture_output=True).returncode == 0
+    return None
+
+
+def service_state():
+    if sys.platform.startswith("linux"):
+        active = subprocess.run(["systemctl", "--user", "is-active", UNIT],
+                                capture_output=True, text=True).stdout.strip()
+        return f"{active} (systemd --user)"
+    if sys.platform == "darwin":
+        out = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"],
+                             capture_output=True, text=True).stdout
+        if "state = running" in out:
+            return "running (LaunchAgent)"
+        return "not loaded (LaunchAgent)"
+    return None
+
+
+def print_log(args):
+    if sys.platform.startswith("linux"):
+        cmd = ["journalctl", "--user", "-u", UNIT, "--no-pager"]
+        if args.follow:
+            cmd = ["journalctl", "--user", "-u", UNIT, "-f"]
+        if args.lines:
+            cmd += ["-n", str(args.lines)]
+        sys.exit(subprocess.run(cmd).returncode)
+    if sys.platform == "darwin":
+        if not MAC_LOG.exists():
+            die(f"no log at {MAC_LOG}", "is the LaunchAgent installed?")
+        cmd = ["tail", "-n", str(args.lines or 20), str(MAC_LOG)]
+        if args.follow:
+            cmd.append("-f")
+        sys.exit(subprocess.run(cmd).returncode)
+    die(f"no local router service on {sys.platform}",
+        "use --url to target a remote router")
+
+
+# ---------------------------------------------------------------- status
+
+def fmt_ctx(n):
+    return f"{n // 1024}k" if n and n >= 1024 else str(n or "?")
+
+
+def fmt_gib(nbytes):
+    return f"{nbytes / 2**30:.1f}G"
+
+
+def quant_tag(meta):
+    import re
+    for tok in ((meta or {}).get("ftype") or "").replace("-", " ").split():
+        if m := re.search(r"([A-Za-z]+)(\d+)", tok):
+            return f"{m.group(1).lower()}{m.group(2)}"
+    return ""
+
+
+def arg_of(model, flag):
+    args = (model.get("status") or {}).get("args") or []
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+def cmd_status(args):
+    base = base_url(args)
+    t0 = time.monotonic()
+    try:
+        models = fetch_models(base)
+    except Exception as e:  # noqa: BLE001 — any failure is "down"
+        die(f"router unreachable at {base}: {type(e).__name__}: {e}")
+    rtt = time.monotonic() - t0
+
+    print(f"router  {base}  ({rtt:.2f}s)")
+    if state := service_state():
+        color = "green" if ("active" in state or "running" in state) else "amber"
+        print(f"service  {ansi(color, state)}")
+    else:
+        print(f"service  {C['dim']}n/a on {sys.platform}{C['off']}")
+
+    loaded = [m for m in models if (m.get("status") or {}).get("value") == "loaded"]
+    for m in loaded:
+        bits = [m["id"]]
+        if tag := quant_tag(m.get("meta")):
+            bits.append(tag)
+        if ctx := arg_of(m, "--ctx-size"):
+            bits.append(f"ctx {fmt_ctx(int(ctx))}")
+        print(f"loaded  {ansi('green', ' '.join(bits))}")
+        for dev in ((m.get("memory") or {}).get("effective") or {}).get("devices", []):
+            if dev.get("kind") == "device" and dev.get("total"):
+                print(f"memory   {dev.get('name', 'gpu')} "
+                      f"{fmt_gib(dev['free'])} free / {fmt_gib(dev['total'])} total")
+                break
+    if not loaded:
+        print(f"loaded  {C['dim']}none (models load on first request){C['off']}")
+
+    if args.json:
+        print(json.dumps(models, indent=2))
+        return
+    width = max((len(m["id"]) for m in models), default=0)
+    print(f"preset  ({len(models)} models — one resident at a time, LRU eviction)")
+    for m in models:
+        value = (m.get("status") or {}).get("value", "?")
+        glyph, color = {"loaded": ("●", "green"),
+                        "unloaded": ("·", "dim")}.get(value, ("…", "amber"))
+        line = f"  {ansi(color, glyph)} {m['id'].ljust(width)}"
+        if value == "loaded":
+            extras = [x for x in (quant_tag(m.get("meta")),) if x]
+            if eff := ((m.get("memory") or {}).get("effective") or {}).get("n_ctx"):
+                extras.append(f"ctx {fmt_ctx(eff)}")
+            line += "  " + "  ".join(extras)
+        elif ctx := arg_of(m, "--ctx-size"):
+            line += f"  {C['dim']}ctx pin {fmt_ctx(int(ctx))}{C['off']}"
+        print(line)
+    print(f"{C['dim']}hint: llama test <id> proves a model loads and completes;"
+          f" llama ask <id> '...' for a one-shot{C['off']}")
+
+
+# ---------------------------------------------------------------- list / pull
+
+def parse_preset():
+    """section -> dict of the host preset (keys are llama.cpp long options
+    without dashes)."""
+    if not HOST_PRESET.exists():
+        return {}
+    text = HOST_PRESET.read_text()
+    text = text[text.index("["):] if "[" in text else ""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+    except configparser.Error as e:
+        die(f"cannot parse {HOST_PRESET}: {e}")
+    return {s: dict(parser.items(s)) for s in parser.sections()}
+
+
+def parse_manifest():
+    entries = []
+    for line in MANIFEST.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            entries.append(line.split())
+    return entries
+
+
+def manifest_files(entry):
+    """(model_id, [file names]) — mirrors llama-pull's naming: hf = the repo
+    file; ollama = name.gguf or its shards (globbed from disk)."""
+    mid, kind, source = entry[0], entry[1], entry[2:]
+    if kind == "hf":
+        return [pathlib.Path(source[-1]).name]
+    if kind == "ollama":
+        name = source[0]
+        dest = pathlib.Path("~/models/llama.cpp").expanduser()
+        hits = sorted(dest.glob(f"{name}*.gguf"))
+        if hits:
+            return [p.name for p in hits]
+        return [f"{name}.gguf (or shards)"]
+    die(f"unknown source kind: {kind}")
+
+
+def cmd_list(_args):
+    dest = pathlib.Path("~/models/llama.cpp").expanduser()
+    preset = parse_preset()
+    entries = parse_manifest()
+    width = max(len(e[0]) for e in entries) if entries else 0
+    by_id = {}
+    for e in entries:
+        by_id.setdefault(e[0], []).extend(manifest_files(e))
+
+    drift = sorted(set(preset) - set(by_id) - {"*"})  # [*] = wildcard defaults section
+    if drift:
+        print(ansi("amber", f"preset-only models (not in {MANIFEST.name}): "
+                            + ", ".join(drift)))
+    total_missing = 0
+    for mid in sorted(by_id):
+        row = []
+        for fname in by_id[mid]:
+            f = dest / fname
+            if f.exists():
+                row.append(f"{fname} {fmt_gib(f.stat().st_size)}")
+            else:
+                row.append(ansi("red", f"{fname} MISSING"))
+                total_missing += 1
+        pin = preset.get(mid, {}).get("c", "")
+        pin_s = f"  {C['dim']}ctx pin {fmt_ctx(int(pin))}{C['off']}" if pin else ""
+        print(f"{mid.ljust(width)}  " + "; ".join(row) + pin_s)
+    state = (f"{total_missing} file(s) missing"
+             if total_missing else "all files present")
+    print(f"{C['dim']}{state} in {dest} — llama pull downloads; "
+          f"llama restart re-reads the preset{C['off']}")
+
+
+def cmd_pull(args):
+    if not PULLER.exists():
+        die(f"puller missing: {PULLER}")
+    cmd = [sys.executable, str(PULLER)]
+    if args.list:
+        cmd.append("--list")
+    for mid in args.only or []:
+        cmd.append(f"--only={mid}")
+    rc = subprocess.run(cmd).returncode
+    if rc == 0 and not args.list:
+        print(f"{C['dim']}next: llama restart makes the router re-read the "
+              f"preset; llama test <id> proves it loads{C['off']}")
+    sys.exit(rc)
+
+
+# ---------------------------------------------------------------- test / ask
+
+def complete(base, model, prompt, max_tokens, timeout):
+    payload = {"model": model,
+               "messages": [{"role": "user", "content": prompt}],
+               "max_tokens": max_tokens}
+    t0 = time.monotonic()
+    data = api(base, "/v1/chat/completions", payload=payload, timeout=timeout)
+    dt = time.monotonic() - t0
+    msg = (data.get("choices") or [{}])[0].get("message") or {}
+    content = (msg.get("content") or "").strip()
+    reasoning = (msg.get("reasoning_content") or "").strip()
+    usage = data.get("usage") or {}
+    return content, reasoning, usage, dt
+
+
+def pick_model(base, args_id):
+    models = fetch_models(base)
+    ids = [m["id"] for m in models]
+    if args_id:
+        if args_id not in ids:
+            die(f"no preset model '{args_id}'", "available: " + ", ".join(ids))
+        return args_id, ids
+    loaded = [m["id"] for m in models
+              if (m.get("status") or {}).get("value") == "loaded"]
+    if loaded:
+        return loaded[0], ids
+    die("no model loaded and none requested", "available: " + ", ".join(ids))
+
+
+def cmd_test(args):
+    base = base_url(args)
+    model, _ = pick_model(base, args.model)
+    print(f"loading/requesting {model} ... (first load can take minutes)")
+    prompt = args.prompt or "Reply with exactly: OK"
+    try:
+        content, reasoning, usage, dt = complete(
+            base, model, prompt, max_tokens=1024, timeout=args.timeout)
+    except Exception as e:  # noqa: BLE001
+        die(f"{model} FAILED: {type(e).__name__}: {e}",
+            "check llama log — a preset that 500s must leave models.txt/models.ini")
+    tps = (usage.get("completion_tokens") or 0) / dt if dt else 0
+    verdict = ansi("green", "OK") if content else ansi("red", "EMPTY")
+    print(f"{model}: {verdict}  {dt:.1f}s, ~{tps:.0f} tok/s")
+    if content:
+        print(f"  reply: {content[:200]}")
+    if reasoning:
+        print(f"  ({len(reasoning)} chars of reasoning — thinking model)")
+    if not content:
+        print("  empty content usually means max_tokens was burned in "
+              "reasoning_content (thinking model) — retry with a larger prompt budget")
+        sys.exit(1)
+
+
+def cmd_ask(args):
+    base = base_url(args)
+    model, _ = pick_model(base, args.model)
+    content, _reasoning, _usage, dt = complete(
+        base, model, args.text, max_tokens=2048, timeout=args.timeout)
+    if not content:
+        die(f"{model} returned empty content after {dt:.1f}s "
+            "(thinking model? try llama test or a longer prompt)")
+    print(content)
+
+
+# ---------------------------------------------------------------- HF search / fetch
+
+HF = "https://huggingface.co"
+
+def hf_get(path, params=None, timeout=15):
+    from urllib.parse import urlencode
+    url = f"{HF}{path}" + (f"?{urlencode(params)}" if params else "")
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.load(resp)
+
+
+def machine_budgets():
+    """(label, bytes) fit budgets for THIS machine. GPU budget keeps the
+    kit's 3GiB router margin; macOS wired-limits a process to ~75% of
+    unified memory (llama-router.sh's rationale)."""
+    budgets = []
+    if sys.platform.startswith("linux"):
+        vram = 0
+        for f in glob.glob("/sys/class/drm/card*/device/mem_info_vram_total"):
+            try:
+                vram += int(pathlib.Path(f).read_text().strip())
+            except (OSError, ValueError):
+                pass
+        if vram:
+            budgets.append(("gpu", vram - 3 * 2**30))
+        for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                budgets.append(("ram", int(line.split()[1]) * 1024))
+                break
+    elif sys.platform == "darwin":
+        out = subprocess.run(["sysctl", "-n", "hw.memsize"],
+                             capture_output=True, text=True).stdout.strip()
+        if out.isdigit():
+            budgets.append(("unified", int(out) * 3 // 4))
+    else:
+        budgets.append(("ram", 0))
+    return budgets
+
+
+def quant_of(path):
+    """'UD-Q4_K_M/Qwen4...-Q4_K_M.gguf' -> 'q4km' — quants may live in
+    subdirectory names, so scan the whole path; None when untagged."""
+    import re
+    m = re.search(r"([iI]?[qQ][0-9][0-9A-Za-z_]*|[fFbB][pP]?16)", path)
+    return m.group(1).lower().replace("_", "") if m else None
+
+
+def repo_models(repo):
+    """A repo's GGUF model files grouped: [(quant, size, [filenames])] —
+    recursive (quants often live in subdirs, e.g. unsloth's UD-Q4_K_M/),
+    shards summed, mmproj/draft/dflash/MTP add-ons excluded. Some repos
+    carry duplicate copies (recompute-*/ repacks): group per physical copy
+    first, then collapse same-quant copies keeping the most complete one."""
+    import re
+    from collections import defaultdict, OrderedDict
+    try:
+        tree = hf_get(f"/api/models/{repo}/tree/main",
+                      params={"recursive": "true"})
+    except Exception:
+        return None
+    copies = OrderedDict()  # shard-stripped stem -> [size, files]
+    for f in tree:
+        name = f.get("path", "")
+        if not name.endswith(".gguf"):
+            continue
+        low = name.lower()
+        if is_addon(name):
+            continue
+        size = f.get("lfs", {}).get("size") or f.get("size") or 0
+        stem = re.sub(r"-\d{5}-of-\d{5}\.gguf$", "", name)
+        g = copies.setdefault(stem, [0, []])
+        g[0] += size
+        g[1].append(name)
+    # collapse duplicate copies of the same quant: prefer the most complete
+    # set (more files = full shard set), then the larger one
+    by_quant = defaultdict(list)
+    for stem, (size, files) in copies.items():
+        by_quant[quant_of(stem) or stem].append([size, files, stem])
+    out = []
+    for key, groups in by_quant.items():
+        best = max(groups, key=lambda g: (len(g[1]), g[0]))
+        out.append((key, best[0], best[1]))
+    return out or None
+
+
+def quant_bits(quant):
+    """Rough bits-per-weight for quality ranking: f16/bf16=16, q6*=6,
+    iq3*=3... None when untagged."""
+    import re
+    if quant in ("f16", "bf16", "fp16"):
+        return 16
+    if quant.startswith("f32"):
+        return 32
+    m = re.match(r"i?q(\d+)", quant)
+    return int(m.group(1)) if m else None
+
+
+def best_pick(models, budgets=()):
+    """(quant, size) — the quality-maximal quant that still fits the FIRST
+    budget fully (the GPU / unified memory); if nothing fits it, the best
+    that fits a later budget (RAM = partial CPU offload); else the smallest
+    file. 'best' = highest bits-per-weight, larger file breaking ties
+    (k_m/k_xl variants over _s)."""
+    def score(m):
+        return (quant_bits(m[0]) or -1, m[1])
+
+    if models and any(b for _l, b in budgets):
+        # ladder candidates must be REAL loadable models: quant-tagged and
+        # model-sized — otherwise a 0.1G LoRA/add-on "fits the GPU" and
+        # out-scores the actual quants that don't fit
+        cand = [m for m in models
+                if m[1] >= 256 * 2**20 and quant_bits(m[0])]
+        for tier, (_label, b) in enumerate(budgets):
+            # tier 0 = full GPU/unified load: quality unrestricted.
+            # tier 1+ = partial CPU-offload (RAM): cap at q4-class — beyond
+            # that the extra bits are pure RAM-bandwidth cost, never worth
+            # it (small models land in tier 0 anyway)
+            pool = cand if tier == 0 else \
+                [m for m in cand if (quant_bits(m[0]) or 0) <= 4]
+            fitting = [m for m in pool if b and m[1] <= b]
+            if fitting:
+                q, size, _files = max(fitting, key=score)
+                return q, size
+    # no budget info (or nothing fits anywhere): legacy everyday choice
+    named = [m for m in models if m[0] != m[1]]  # quant-tagged only
+    for m in named:
+        if m[0] == "q4km":
+            return m[0], m[1]
+    for m in named:
+        if "q4" in m[0]:
+            return m[0], m[1]
+    over = [m for m in models if m[1] >= 500 * 2**20]
+    if over:
+        m = min(over, key=lambda x: x[1])
+        return m[0], m[1]
+    return (models[0][0], models[0][1]) if models else (None, 0)
+
+
+def fit_marks(size, budgets):
+    return "".join(
+        ansi("green", "✓") if b and size <= b else ansi("red", "✗")
+        for _label, b in budgets)
+
+
+def fmt_downloads(n):
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else \
+           (f"{n / 1e3:.0f}k" if n >= 1e3 else str(n))
+
+
+def parse_since(spec):
+    """'3m'/'30d'/'2w'/'1y', 'YYYY-MM-DD', or 'all' -> 'YYYY-MM-DD' cutoff
+    (None for all). Calendrical months, not 30-day approximations."""
+    import calendar
+    import datetime
+    import re
+    spec = (spec or "").strip().lower()
+    if spec in ("", "all"):
+        return None
+    if m := re.fullmatch(r"(\d+)([dwmy])", spec):
+        n, unit = int(m.group(1)), m.group(2)
+        today = datetime.date.today()
+        if unit == "d":
+            return str(today - datetime.timedelta(days=n))
+        if unit == "w":
+            return str(today - datetime.timedelta(weeks=n))
+        months = n * (12 if unit == "y" else 1)
+        month = today.month - months
+        year = today.year + (month - 1) // 12
+        month = (month - 1) % 12 + 1
+        day = min(today.day, calendar.monthrange(year, month)[1])
+        return str(datetime.date(year, month, day))
+    try:
+        return str(datetime.date.fromisoformat(spec))
+    except ValueError:
+        die(f"bad --since value: {spec!r}",
+            "use Nd/Nw/Nm/Ny (e.g. 3m), YYYY-MM-DD, or 'all'")
+
+
+ADDON_TOKENS = ("mmproj", "draft", "dflash", "dspark", "mtp", "lora")
+
+
+def is_addon(path):
+    low = path.lower()
+    return any(t in low for t in ADDON_TOKENS)
+
+
+def print_repo_files(repo, budgets, show_all=False):
+    """Every weight set in one repo: quant-grouped (default) or raw with
+    --all — which also shows the add-ons the default view filters out."""
+    if show_all:
+        try:
+            tree = hf_get(f"/api/models/{repo}/tree/main",
+                          params={"recursive": "true"})
+        except Exception as e:  # noqa: BLE001
+            die(f"cannot list {repo}: {e}")
+        ggufs = sorted(((f.get("path", ""),
+                         f.get("lfs", {}).get("size")
+                         or f.get("size") or 0)
+                        for f in tree if f.get("path", "").endswith(".gguf")),
+                       key=lambda x: x[1])
+        print(f"{repo}  fit vs: "
+              + ", ".join(f"{l} {fmt_gib(b) if b else '?'}"
+                          for l, b in budgets) + "  (--all: add-ons included)")
+        for path, size in ggufs:
+            tag = ansi("amber", "add-on") if is_addon(path) else "      "
+            print(f"  {fmt_gib(size).rjust(6)}  {fit_marks(size, budgets)}"
+                  f"  {tag}  {path}")
+        print(f"{C['dim']}fetch: llama fetch {repo} <file|quant> ...{C['off']}")
+        return
+    models = repo_models(repo)
+    if models is None:
+        die(f"cannot list {repo}",
+            "is it a public HF GGUF repo (owner/name)?")
+    models.sort(key=lambda m: m[1])
+    print(f"{repo}  fit vs: "
+          + ", ".join(f"{l} {fmt_gib(b) if b else '?'}"
+                      for l, b in budgets))
+    width = max((len(m[0]) for m in models), default=4)
+    for quant, size, files in models:
+        print(f"  {quant.ljust(width)}  {fmt_gib(size).rjust(6)}"
+              f"  {fit_marks(size, budgets)}  {', '.join(files)}")
+    print(f"{C['dim']}--all shows add-on files (mmproj/draft/lora/...); "
+          f"fetch: llama fetch {repo} <file|quant> ...{C['off']}")
+
+
+def cmd_search(args):
+    budgets = machine_budgets()
+    if args.files:
+        print_repo_files(args.query, budgets)
+        return
+
+    params = {"filter": "gguf", "direction": -1, "limit": args.limit,
+              "full": "true"}  # full=true carries lastModified, not just createdAt
+    if args.query:
+        params["search"] = args.query
+    if args.author:
+        params["author"] = args.author
+    params["sort"] = {"downloads": "downloads", "likes": "likes",
+                      "updated": "lastModified"}.get(args.sort, "downloads")
+    try:
+        rows = hf_get("/api/models", params)
+    except Exception as e:  # noqa: BLE001
+        die(f"HF search failed: {e}")
+
+    # recency filter BEFORE the deep pass — cuts the per-repo tree requests
+    cutoff = parse_since(args.since)
+    field = {"created": "createdAt", "updated": "lastModified"}[args.age_field]
+    if cutoff is not None:
+        rows = [r for r in rows
+                if (r.get(field) or "")[:10] >= cutoff]
+
+    # deep pass: per-repo tree for quant sizes + fit (thread pool keeps the
+    # whole table to ~1-2s at the default limit)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        infos = list(pool.map(lambda r: (r, repo_models(r["id"])), rows))
+
+    out = []
+    for r, models in infos:
+        quant, size = best_pick(models, budgets) if models else (None, 0)
+        out.append({"id": r["id"], "downloads": r.get("downloads", 0),
+                    "likes": r.get("likes", 0),
+                    "created": (r.get("createdAt") or "")[:10],
+                    "updated": (r.get("lastModified") or "")[:10],
+                    "quant": quant, "size": size, "models": models})
+    key = {"downloads": lambda x: -x["downloads"],
+           "likes": lambda x: -x["likes"],
+           "updated": lambda x: x["updated"],
+           "size": lambda x: -x["size"]}[args.sort]
+    out.sort(key=key)
+    if args.min_downloads:
+        out = [x for x in out if x["downloads"] >= args.min_downloads]
+    if args.min_likes:
+        out = [x for x in out if x["likes"] >= args.min_likes]
+    if args.fits:
+        targets = ([b for l, b in budgets if l == args.fits]
+                   if args.fits != "any" else [b for _l, b in budgets])
+        out = [x for x in out
+               if any(b and x["size"] and x["size"] <= b for b in targets)]
+
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return
+    print(f"popular GGUF models{' matching ' + repr(args.query) if args.query else ''}"
+          f"{' by ' + args.author if args.author else ''} — fit vs: "
+          + ", ".join(f"{l} {fmt_gib(b) if b else '?'}" for l, b in budgets)
+          + f"  ({args.age_field} since {cutoff or 'any date'}; sort={args.sort})")
+    idw = max((len(x["id"]) for x in out), default=4)
+    print(f"{C['dim']}  fit:{'/'.join(l for l, _ in budgets)} "
+          f"{'repo'.ljust(idw)} {'dl':>6} {'likes':>5} "
+          f"{'created':<10} {'updated':<10}  {'quant':<7} {'size':>6}{C['off']}")
+    for x in out:
+        marks = fit_marks(x["size"], budgets) if x["size"] else " ?"
+        size_s = fmt_gib(x["size"]) if x["size"] else "  ?"
+        quant = x["quant"] or "?"
+        print(f"  {marks} {x['id'].ljust(idw)} {fmt_downloads(x['downloads']):>6}"
+              f" {fmt_downloads(x['likes']):>5} {x['created']} {x['updated']}  "
+              f"{quant:<7} {size_s:>6}")
+    print(f"{C['dim']}quants of one repo: llama search <owner/name> --files   "
+          f"download: llama fetch <owner/name> <file> ...{C['off']}")
+
+
+def cmd_fetch(args):
+    dest = pathlib.Path("~/models/llama.cpp").expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    files = list(args.files)
+    # a bare token without '.' or '/' is a QUANT tag (e.g. iq4xs), not a
+    # filename — resolve it (and the no-files default: best pick) from the
+    # repo tree so you never need to know filenames
+    if not files or any("." not in f and "/" not in f for f in files):
+        models = repo_models(args.repo)
+        if models is None:
+            die(f"cannot list {args.repo}",
+                "is it a public HF GGUF repo (owner/name)?")
+        by_quant = {q: fl for q, _s, fl in models}
+        if not files:
+            q, size = best_pick(models, machine_budgets())
+            print(f"picked {q} ({fmt_gib(size)}) — pass a quant name "
+                  "(e.g. iq4xs) or an exact file to override")
+            files = by_quant[q]
+        else:
+            resolved = []
+            for f in files:
+                if "." in f or "/" in f:
+                    resolved.append(f)
+                    continue
+                hit = by_quant.get(f) or next(
+                    (fl for q, fl in by_quant.items()
+                     if q.startswith(f) or f in q), None)
+                if not hit:
+                    die(f"no quant '{f}' in {args.repo}",
+                        "quants: " + ", ".join(by_quant))
+                resolved.extend(hit)
+            files = resolved
+    rc = 0
+    for fname in files:
+        url = f"{HF}/{args.repo}/resolve/main/{fname}"
+        out = dest / pathlib.Path(fname).name
+        if out.exists():
+            print(f"skip {out.name} (exists — move it aside to re-download)")
+            continue
+        print(f"{url} -> {out}")
+        if args.dry_run:
+            continue
+        if subprocess.run(["curl", "-fL", "--retry", "10", "--retry-delay", "5",
+                           "--retry-all-errors", "-C", "-", "-o", str(out),
+                           url]).returncode != 0:
+            rc = 1
+    if rc == 0 and not args.dry_run:
+        print(f"{C['dim']}to serve it: add the model line to arch/llama/models.txt "
+              f"AND a matching section to arch/llama/models.ini (check-configs.py "
+              f"asserts they stay in lockstep), then llama restart && llama test <id>"
+              f"{C['off']}")
+    sys.exit(rc)
+
+
+# ---------------------------------------------------------------- misc
+
+def cmd_url(args):
+    print(base_url(args))
+
+
+def cmd_register(args):
+    reg = REPO_ROOT / "bin" / "arch" / "opnsense-cert-register"
+    if not reg.exists():
+        die(f"{reg} not found", "this host needs the kit checked out at ~/dot-files")
+    name = args.name or os.environ.get("LLAMA_TLS_NAME") or die(
+        "no DNS name given", "usage: llama register <name>.marg.town [sftp-port]")
+    port = str(args.port or os.environ.get("TLS_SFTP_PORT") or 8631)
+    env = dict(os.environ,
+               TLS_NAME=name, TLS_SFTP_PORT=port,
+               TLS_CERT_DIR=str(TLS_DIR))
+    rc = subprocess.run([sys.executable, str(reg)], env=env).returncode
+    if rc != 0:
+        sys.exit(rc)
+    print(f"{C['dim']}cert pushed to {TLS_DIR / name} — restarting router{C['off']}")
+    if service("restart"):
+        print(f"router restarted — now serving https://{name}:{PORT}")
+    else:
+        print("router restart failed — check llama log", file=sys.stderr)
+        sys.exit(1)
+
+
+HELP = f"""{ansi('bold', 'llama')} — manage the kit's llama.cpp router (llama.cpp preset server, one model resident at a time)
+
+usage: llama [--url URL] <command> [args]
+
+  status              router + service + loaded model + memory + preset table
+  list                kit model set vs ~/models/llama.cpp on disk
+  pull [--only ID]    download missing files (arch/llama/models.txt manifest)
+  test [ID]           load a model and prove it completes ('Reply with exactly: OK')
+  ask [ID] TEXT       one-shot answer through the router
+  restart|start|stop  control the local service (systemd --user / launchd)
+  log [-f] [N]        router log (journalctl, or the mac LaunchAgent log)
+  url                 print the resolved base URL
+  register NAME [PORT]  register the TLS cert via the OPNsense DNS-01 pipeline
+  search [QUERY]      popular HF GGUF models, sized + fit to THIS machine
+                      (--sort downloads|likes|updated|size, --author,
+                      --min-downloads/--min-likes, --fits, --limit;
+                      --since 3m by default — recent releases only, 'all'
+                      disables, --age-field created|updated picks the date;
+                      `search owner/name --files` lists a repo's quants)
+  quants REPO [--all] every weight set in one HF repo (fit-marked; --all
+                      adds the add-on files the default view filters out)
+  fetch REPO [FILE|QUANT...]  download into ~/models/llama.cpp — bare repo
+                      name grabs the best quant; a bare token (iq4xs) picks
+                      that quant; exact filenames also work
+
+endpoint: --url > $LLAMA_ROUTER_URL > $LLAMA_TLS_NAME > ~/.config/llama-tls/*
+          > {FALLBACK_URL}. Defaults to the LOCAL router.
+examples:
+  llama status                 # is it up, what's loaded, how much memory left
+  llama pull --only lfm3       # grab one model from the kit manifest
+  llama test qwen3.8-35b-a3b   # first real load; timeout is generous by default
+  llama ask lfm3 'compress this note: ...'"""
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(
+        prog="llama", description="manage the kit's llama.cpp router",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="kit sources of truth: arch/llama/models.txt (pull set), "
+               "~/.config/llama.cpp/models.ini (preset)")
+    parser.add_argument("--url", help="router base URL (default: local router)")
+    sub = parser.add_subparsers(dest="cmd", required=False)
+
+    p = sub.add_parser("status", help="router, service, loaded model, memory")
+    p.add_argument("--json", action="store_true", help="dump the raw /v1/models data")
+    p.set_defaults(fn=cmd_status)
+
+    sub.add_parser("list", help="kit model set vs files on disk").set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("pull", help="download missing manifest files")
+    p.add_argument("--only", action="append", metavar="ID", help="restrict to one model id")
+    p.add_argument("--list", action="store_true", help="report without downloading")
+    p.set_defaults(fn=cmd_pull)
+
+    p = sub.add_parser("test", help="load a model and prove it completes")
+    p.add_argument("model", nargs="?", help="preset id (default: the loaded model)")
+    p.add_argument("--prompt", help="override the probe prompt")
+    p.add_argument("--timeout", type=int, default=600,
+                   help="seconds (default 600 — first loads are slow, never kill them)")
+    p.set_defaults(fn=cmd_test)
+
+    p = sub.add_parser("ask", help="one-shot answer through the router")
+    p.add_argument("model", nargs="?", help="preset id (default: the loaded model)")
+    p.add_argument("text")
+    p.add_argument("--timeout", type=int, default=300)
+    p.set_defaults(fn=cmd_ask)
+
+    for action in ("restart", "start", "stop"):
+        sub.add_parser(action, help=f"{action} the local router service").set_defaults(
+            fn=lambda a, _act=action: sys.exit(0 if service(_act) else 1))
+
+    p = sub.add_parser("log", help="router log")
+    p.add_argument("-f", "--follow", action="store_true")
+    p.add_argument("lines", nargs="?", type=int)
+    p.set_defaults(fn=print_log)
+
+    sub.add_parser("url", help="print the resolved base URL").set_defaults(fn=cmd_url)
+
+    p = sub.add_parser("register", help="register the TLS cert, then restart")
+    p.add_argument("name", nargs="?", help="DNS name, e.g. llama-prometheus.marg.town")
+    p.add_argument("port", nargs="?", type=int, help="OPNsense SFTP port (default 8631)")
+    p.set_defaults(fn=cmd_register)
+
+    sub.add_parser("help", help="show this help").set_defaults(
+        fn=lambda _a: print(HELP))
+
+    p = sub.add_parser("search",
+                       help="popular HF GGUF models, fit to this machine")
+    p.add_argument("query", nargs="?", help="search text, or owner/name with --files")
+    p.add_argument("--author", help="restrict to an HF org/user")
+    p.add_argument("--min-downloads", type=int, metavar="N")
+    p.add_argument("--min-likes", type=int, metavar="N")
+    p.add_argument("--sort", default="downloads",
+                   choices=["downloads", "likes", "updated", "size"])
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--since", default="3m", metavar="AGE",
+                   help="recency filter on --age-field: Nd/Nw/Nm/Ny, YYYY-MM-DD "
+                        "or 'all' (default 3m — popular AND recent)")
+    p.add_argument("--age-field", default="created", choices=["created", "updated"],
+                   help="date --since filters on: release (created) or last "
+                        "push (updated); default created")
+    p.add_argument("--fits", nargs="?", const="any", default=None,
+                   metavar="BUDGET",
+                   help="only rows fitting this machine (optionally: a single "
+                        "budget — gpu, ram or unified)")
+    p.add_argument("--files", action="store_true",
+                   help="list a repo's quants: llama search owner/name --files")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("quants", help="every weight set in an HF GGUF repo")
+    p.add_argument("repo", help="owner/name of the HF GGUF repo")
+    p.add_argument("--all", action="store_true", dest="all_files",
+                   help="include add-on files (mmproj/draft/lora/...)")
+    p.set_defaults(fn=lambda a: print_repo_files(
+        a.repo, machine_budgets(), show_all=a.all_files))
+
+    p = sub.add_parser("fetch", help="download HF repo files to ~/models/llama.cpp")
+    p.add_argument("repo", help="owner/name of the HF GGUF repo")
+    p.add_argument("files", nargs="*",
+                   help="file names, or bare quant names (iq4xs); default: the "
+                        "repo's best everyday quant")
+    p.add_argument("--dry-run", action="store_true", help="print URLs only")
+    p.set_defaults(fn=cmd_fetch)
+
+    args = parser.parse_args()
+    if not args.cmd:
+        print(HELP)
+        return
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
