@@ -1,43 +1,66 @@
 #!/usr/bin/env python3
-"""check-configs.py — CI-safe sanity checks for the arch install kit.
+"""Read-only Arch kit checks. Use --prepared after build-iso.sh --prep-only."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
 
-Runs in CI (fast, read-only). Validates:
-  - JSON validity of the archinstall configs
-  - disk layout schema sanity for archinstall 4.x (config_type, ESP flags)
-  - required config keys present (hostname, bootloader_config, locale_config)
-  - no plaintext password fields committed
-  - test harness files exist and carry the CI guard
-"""
-import json, re, subprocess, sys, os
-
-repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--prepared", action="store_true", help="also check a freshly generated ISO profile")
+args = parser.parse_args()
+repo = Path(__file__).resolve().parents[2]
+live = repo / "arch/iso/airootfs/root"
+profile = live / "archinstall-config"
 errors = []
-
-def git_tracked(rel):
-    """True if the path is tracked (or would be committed) by git."""
-    r = subprocess.run(["git", "ls-files", "--", rel], cwd=repo,
-                       capture_output=True, text=True)
-    return bool(r.stdout.strip())
 
 def check(cond, msg):
     print(("PASS: " if cond else "FAIL: ") + msg)
     if not cond:
         errors.append(msg)
 
-cfg_path = f"{repo}/arch/archinstall/user_configuration.json"
-# NOTE: validate the SOURCE, not the gitignored airootfs copy build-iso.sh
-# generates — validating a build artifact let it silently drift from the
-# source (the copy lost its disk_encryption block unnoticed).
-cfg = json.load(open(cfg_path))
+def repo_list(path):
+    entries = (line.partition("#")[0].strip() for line in (repo / path).read_text().splitlines())
+    return [entry for entry in entries if entry]
+
+def config_object(obj):
+    if any(key.lower().endswith("password") for key in obj):
+        check(False, "archinstall config must not contain password fields")
+    return obj
+
+# Check paths, not contents: never scan credential files or VM keys.
+# Account credentials are supplied at boot only.
+forbidden = subprocess.check_output([
+    "git", "ls-files", "--", "arch/**/user_credentials.json", "arch/test/keys/", "arch/test/vm/",
+    "arch/iso/airootfs/root/archinstall-config/", "arch/iso/airootfs/root/.ssh/",
+], cwd=repo, text=True).splitlines()
+check(not forbidden, f"no credentials or generated profile files tracked (found: {forbidden})")
+
+# Always validate the source, even when checking the generated copy below.
+source = repo / "arch/archinstall/user_configuration.json"
+cfg = json.loads(source.read_text(), object_hook=config_object)
+check(not {"users", "!users", "auth_config"}.intersection(cfg), "no baked-in user accounts")
 check(bool(cfg.get("hostname")), "config has hostname")
 check(bool(cfg.get("bootloader_config", {}).get("bootloader")), "bootloader_config present")
 check(cfg.get("locale_config", {}).get("kb_layout") == "us", "keyboard layout us")
-check(bool(cfg.get("services")), "services enabled (sddm/NetworkManager)")
+check(cfg.get("services") == ["NetworkManager"], "only NetworkManager enabled; sddm left to post-install")
+
+# Match installer.py: full-line comments only, and no implicit trimming.
+hosts = [line for line in (live / "hostnames.txt").read_text().splitlines()
+         if line and not line.startswith("#")]
+check(len(set(hosts)) >= 100, "at least 100 unique hostname suggestions")
+check(len(hosts) == len(set(hosts)), "no duplicate hostname suggestions")
+check(all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", host) for host in hosts),
+      "all hostname suggestions are lowercase DNS labels")
 
 dc = cfg.get("disk_config", {})
 check(dc.get("config_type") == "default_layout", "disk_config.config_type = default_layout")
 mods = dc.get("device_modifications", [])
 check(len(mods) == 1, "exactly one target device")
+check(bool(mods) and mods[0].get("device") == "/dev/REPLACED-BY-AUTOSTART",
+      "the install device is a placeholder, never a real disk")
 parts = mods[0].get("partitions", []) if mods else []
 check(len(parts) == 2, "two partitions (ESP + root)")
 if len(parts) == 2:
@@ -48,6 +71,11 @@ if len(parts) == 2:
           "ESP has the 'esp' flag (archinstall 4.x is_efi check — prevents 'Could not detect EFI system partition')")
     check("boot" in [f.lower() for f in esp.get("flags", [])], "ESP has boot flag")
     check(root.get("fs_type") == "btrfs", "root fs btrfs")
+    encryption = cfg.get("disk_encryption", {})
+    check(encryption.get("encryption_type") == "luks", "archinstall encryption type is luks")
+    check(root.get("obj_id") != esp.get("obj_id") and
+          encryption.get("partitions") == [root.get("obj_id")],
+          "LUKS selects only the btrfs root obj_id, never the ESP")
     check(root.get("mountpoint") is None,
           "root partition has no direct mountpoint (btrfs subvolumes carry it)")
     subvols = root.get("btrfs", [])
@@ -58,53 +86,42 @@ if len(parts) == 2:
     check(names.get("@pkg") == "/var/cache/pacman/pkg", "@pkg mounted /var/cache (churn out of snapshots)")
     for p in (esp, root):
         check(p.get("status") == "create", "partition status create")
-        check("obj_id" in p, "partition obj_id present")
+        check(bool(p.get("obj_id")), "partition obj_id present")
         for key in ("start", "size"):
             check(key in p and "unit" in p[key] and "sector_size" in p[key],
                   f"{key} uses archinstall 4.x Size serialization")
 
-# credentials must never be committed (they live locally, gitignored, for builds)
-for p in ("arch/archinstall/user_credentials.json",
-          "arch/iso/airootfs/root/archinstall-config/user_credentials.json"):
-    check(not git_tracked(p), f"{p} not tracked by git")
+# Check the actual early refusal, not a comment mentioning CI. Never invoke
+# local harness entry points to test their guards.
+def ci_guarded(path):
+    if not path.is_file():
+        return False
+    lines = (line.strip() for line in path.read_text().splitlines())
+    first = next((line for line in lines if line and not line.startswith(("#", "set ", "trap "))), "")
+    refusal = ("[[ -n ${CI:-} ]] && {", "[[ -z ${CI:-} ]] || {")
+    return first.replace('"', '').startswith(refusal) and re.search(r"; exit [1-9][0-9]*; \}", first)
 
-# plaintext password markers must never appear in tracked files
-scan = subprocess.run(["git", "ls-files", "arch/"], cwd=repo,
-                      capture_output=True, text=True).stdout.split()
-for rel in scan:
-    path = os.path.join(repo, rel)
-    if not os.path.isfile(path):
-        continue
-    content = open(path, errors="ignore").read()
-    if rel.endswith("check-configs.py"):
-        continue
-    if rel.endswith(".example"):
-        # template file: fine as long as it still holds the placeholder
-        check('"CHANGE_ME"' in content, f"{rel} is the placeholder template")
-        continue
-    check("'!password'" not in content,
-          f"{rel} has no plaintext '!password' field")
+for script in ("run-vm-test.sh", "setup-installed.sh", "test-local-drives.sh"):
+    check(ci_guarded(repo / "arch/test" / script),
+          f"arch/test/{script} has the never-run-in-CI guard")
 
-# test harness: every bash entry point carries the CI guard
-for script in ("run-vm-test.sh", "fill-pkg-cache.sh", "setup-installed.sh"):
-    path = f"{repo}/arch/test/{script}"
-    check(os.path.exists(path), f"arch/test/{script} exists")
-    if os.path.exists(path):
-        content = open(path).read()
-        check("CI:-}" in content or "CI" in content and "REFUSING" in content,
-              f"arch/test/{script} has the never-run-in-CI guard")
+# build-iso.sh replaces the source fallback with this list. Check both.
+bootstrap = repo_list("arch/iso/packages-bootstrap.txt")
+check(sorted(bootstrap) == ["git", "networkmanager", "openssh"],
+      "packages-bootstrap.txt contains only git, networkmanager and openssh")
+check(sorted(cfg.get("packages", [])) == sorted(bootstrap), "source fallback matches bootstrap")
 
-# Browser/desktop packages are post-install territory now — the baked list is
-# a MINIMAL bootstrap (network+ssh+git) so the unattended install stays fast.
-pkgs = cfg.get("packages", [])
-check(sorted(pkgs) == ["git", "networkmanager", "openssh"],
-      f"baked archinstall list is the minimal bootstrap (got {pkgs})")
-check("sddm" not in cfg.get("services", []),
-      "sddm NOT in archinstall services (enabled by post-install instead)")
-
-def repo_list(path):
-    return {l.split("#", 1)[0].strip() for l in open(f"{repo}/{path}")
-            if l.split("#", 1)[0].strip()}
+if args.prepared:
+    generated = profile / source.name
+    regular = not profile.is_symlink() and not generated.is_symlink() and generated.is_file()
+    check(regular and list(profile.iterdir()) == [generated], "only the generated config is present")
+    if regular:
+        check(json.loads(generated.read_text()) == dict(cfg, packages=bootstrap),
+              "generated config preserves the source and injects the exact bootstrap list")
+    keys = repo / "arch/ssh/authorized_keys"
+    baked = live / ".ssh/authorized_keys"
+    check(not baked.is_symlink() and baked.is_file() and keys.is_file() and keys.stat().st_size > 0 and
+          baked.read_bytes() == keys.read_bytes(), "live SSH keys match the supplied public keys")
 
 pacman = repo_list("packages/pacman.txt")
 for p in ("sddm", "sway", "firefox", "chromium"):
@@ -114,7 +131,7 @@ for p in ("sddm", "sway", "firefox", "chromium"):
 aur = f"{repo}/packages/aur.txt"
 check(os.path.exists(aur), "packages/aur.txt exists")
 if os.path.exists(aur):
-    check("1password" in open(aur).read(),
+    check("1password" in repo_list(aur),
           "packages/aur.txt includes 1password")
 
 # sway config sanity: exists, autostarts the bar, pins VRR display mode
@@ -144,24 +161,10 @@ if os.path.exists(waybar_cfg):
     check("arch/waybar-wifi" in open(waybar_cfg).read(),
           "waybar config wires the wifi module (custom/wifi)")
 
-# autostart.sh size query must be disk-only (-d): without it, lsblk lists
-# partitions too and int() chokes on multi-line output (real bug, fixed 2026-11)
-autostart = f"{repo}/arch/iso/airootfs/root/autostart.sh"
-check('"-d"' in open(autostart).read(), "autostart.sh lsblk size query is disk-only (-d)")
-at = open(autostart).read()
-check("total_bytes // (1024 * 1024)" in at,
-      "autostart.sh computes root size from the ACTUAL disk (no 1TB assumption)")
-check('mod["device"] = target' in at, "autostart.sh patches the target device into the config")
-
-# The baked device is a placeholder: autostart always overwrites it from the
-# user-typed target. It must never name a real disk, or an unpatched run
-# could aim at the wrong drive (e.g. the Windows NVMe).
-cfg = json.load(open(f"{repo}/arch/archinstall/user_configuration.json"))
-dev = cfg["disk_config"]["device_modifications"][0]["device"]
-check(dev.startswith("/dev/REPLACED"),
-      f"baked device is the autostart placeholder (got '{dev}')")
-check(not os.path.exists(f"{repo}/arch/iso/airootfs/root/archinstall-config/user_disk_layout.json"),
-      "no stale v3 user_disk_layout.json in the ISO tree")
+# Disk selection and sizing are exercised with inert fixtures in test_arch_iso.py.
+check((live / "installer.py").is_file() and
+      re.search(r"^python3 .*?/root/installer\.py\b", (live / "autostart.sh").read_text(), re.M),
+      "autostart launches the shipped installer on the live image")
 
 # llama.cpp router: the pull manifest and the serving preset must cover the
 # same model set — a model listed in models.txt but absent from models.ini

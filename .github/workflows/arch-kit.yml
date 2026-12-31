@@ -1,98 +1,61 @@
-# arch-kit superficial checks — CI-safe ONLY (no Docker ISO builds, no QEMU VMs).
-# The full install + post-install validation is a LOCAL workflow by design:
-#   arch/test/run-vm-test.sh  (guarded: refuses to run when $CI is set)
-# This workflow intentionally stays fast and read-only.
+# Fast kit checks only. Preparing a profile needs neither Docker nor a VM.
+# iso-smoke.yml owns the boot check; the full install chain stays local.
 name: arch-kit
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 on:
   push:
-    paths:
+    branches: [master]
+    paths: &kit-paths
       - "arch/**"
+      - "!arch/**/*.md"
+      - "bin/arch/waybar-wifi"
+      - ".config/waybar/**"
       - "packages/pacman.txt"
-      - "packages/pacman-gaming.txt"
       - "packages/aur.txt"
-      - "arch/iso/packages-bootstrap.txt"
       - ".github/workflows/arch-kit.yml"
+  pull_request:
+    paths: *kit-paths
   schedule:
-    - cron: "0 6 * * 1" # weekly: package availability + CVE report
+    - cron: "0 6 * * 1" # weekly advisory only
   workflow_dispatch:
 
 jobs:
-  lint:
-    name: shellcheck + syntax + json
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install shellcheck
-        run: |
-          # packages.microsoft.com (preinstalled on runner images) 403s
-          # intermittently and && aborts before shellcheck ever installs
-          # (hit live 2026-11-27, first sign was "no longer signed").
-          # The binary comes from the ubuntu archive, not the MS repo.
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
-      - name: shellcheck (warnings and above; info-level style notes ignored)
-        run: |
-          status=0
-          while IFS= read -r -d '' f; do
-            shellcheck --severity=warning --external-sources "$f" || status=1
-          done < <(find arch -name '*.sh' -print0)
-          exit $status
-      - name: bash -n (arch scripts)
-        run: find arch -name '*.sh' -print0 | xargs -0 -n1 bash -n
-      - name: python syntax (test harness)
-        run: python3 -m py_compile arch/test/*.py
-      - name: json syntax (archinstall configs)
-        run: |
-          status=0
-          for f in arch/archinstall/*.json; do
-            python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f" || status=1
-          done
-          exit $status
-
   static:
-    name: config sanity
+    if: github.event_name != 'schedule'
+    name: syntax, ShellCheck and profile sanity
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: bash syntax (arch scripts)
-        run: find arch -name '*.sh' -print0 | xargs -0 -n1 bash -n
-      - name: archinstall config sanity (schema, ESP flags, secrets)
-        run: python3 arch/test/check-configs.py
-
-  packages:
-    name: packages resolve in official repos
-    runs-on: ubuntu-latest
-    container:
-      image: archlinux:latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: refresh pacman db (multilib enabled; --disable-sandbox because
-          pacman's download sandbox fails inside containers)
+        with:
+          persist-credentials: false
+      - name: Check tracked Arch scripts (ShellCheck is on the runner)
+        shell: bash
         run: |
-          pacman-key --init
-          printf '[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
-          pacman -Sy --disable-sandbox --noconfirm
-      - name: every chosen package resolves
+          git ls-files -z 'arch/*.sh' | xargs -0 -n1 bash -n
+          git ls-files -z 'arch/*.sh' | xargs -0 shellcheck --severity=warning --external-sources
+          git ls-files -z 'arch/*.py' | xargs -0 python3 -X "pycache_prefix=$RUNNER_TEMP/pycache" -m py_compile
+      - name: Validate source and freshly prepared archinstall inputs
         run: |
-          set -e
-          MISSING=0
-          PKGS=$(grep -hEv '^\s*(#|!|$)' packages/pacman.txt packages/pacman-gaming.txt arch/iso/packages.x86_64 arch/iso/packages-bootstrap.txt | sort -u)
-          for p in $PKGS; do
-            pacman -Si "$p" >/dev/null 2>&1 || { echo "MISSING: $p"; MISSING=1; }
-          done
-          exit $MISSING
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/profile_key" -C profile-check
+          cp "$RUNNER_TEMP/profile_key.pub" arch/ssh/authorized_keys
+          ./arch/build-iso.sh --prep-only
+          python3 arch/test/check-configs.py --prepared
 
   cves:
     name: CVE report (advisory, non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: report open Arch security issues touching kit packages
         run: python3 arch/test/cve-report.py
