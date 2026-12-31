@@ -187,6 +187,16 @@ window#waybar {
     color: #ff4444;
 }
 
+/* DualSense battery pill (bin/arch/waybar-ps5-battery): follows the bar
+   color while healthy; low battery recolors with the spark alert palette */
+#custom-ps5-battery.warning {
+    color: #cc9966;
+}
+
+#custom-ps5-battery.critical {
+    color: #ff4444;
+}
+
 #pulseaudio {
     color: #cccc77;
 }

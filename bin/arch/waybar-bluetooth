@@ -25,6 +25,17 @@ ICONS = (
 )
 FALLBACK_ICON = "✦"
 
+# Gamepads are rendered by their own waybar pill (custom/ps5-battery): keep
+# the DualSense glyph out of the bar text so it isn't shown twice. It still
+# appears in this module's tooltip and in the menu, so it stays manageable
+# (connect / disconnect / pair) from both.
+BAR_HIDDEN = (r"controller|dualshock|dualsense|gamepad",)
+
+
+def hidden_from_bar(name):
+    low = (name or "").lower()
+    return any(re.search(p, low) for p in BAR_HIDDEN)
+
 # idle-state glyphs (nf-md), same visual language as the wifi module:
 # glyph + lowercase label, muted when idle. Codepoints dumped from the font
 # cmap via fontTools — never guess MDI codepoints (nearby ranges are
@@ -163,7 +174,7 @@ def render():
         if r["battery"] is not None:
             state += f"  — battery {r['battery']}%"
         lines.append(f"{mark}  {r['name']}  ({state})")
-        if r["connected"]:
+        if r["connected"] and not hidden_from_bar(r["name"]):
             icons.append(mark)
     if lines:
         lines.append("")

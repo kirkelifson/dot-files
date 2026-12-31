@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# waybar-ps5-battery — DualSense battery pill for waybar.
+# Emits a 🎮 pill only while a PS5 controller is connected: hid-playstation
+# registers a ps-controller-battery-* power_supply entry on BT/USB connect
+# and removes it on disconnect, so "no file" == controller gone (the module's
+# hide-empty-text hides the pill). Charging over USB swaps in the plug icon;
+# <30% turns the pill warning, <15% critical (palette matches the sparks).
+set -u
+
+bat=$(ls -d /sys/class/power_supply/ps-controller-battery-* 2>/dev/null | head -n 1)
+[ -n "$bat" ] || exit 0
+cap=$(cat "$bat/capacity" 2>/dev/null) || exit 0
+case "$cap" in '' | *[!0-9]*) exit 0 ;; esac
+status=$(cat "$bat/status" 2>/dev/null || printf 'Unknown')
+case "$status" in
+    Charging | Full) icon="🔌" ;;
+    *) icon="🎮" ;;
+esac
+class=""
+[ "$cap" -lt 30 ] && class="warning"
+[ "$cap" -lt 15 ] && class="critical"
+printf '{"text": "%s %s%%", "tooltip": "DualSense: %s%% (%s)", "class": "%s"}\n' \
+    "$icon" "$cap" "$cap" "$status" "$class"

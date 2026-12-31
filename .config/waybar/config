@@ -27,6 +27,7 @@
         "custom/media",
         "pulseaudio",
         "custom/bluetooth",
+        "custom/ps5-battery",
         "custom/net-rate",
         "custom/net-health",
         "custom/wifi",
@@ -114,9 +115,11 @@
     },
 
     // Bluetooth (bin/arch/waybar-bluetooth): icons of connected devices, full
-    // state on hover. Click opens the device menu (bin/arch/waybar-bluetooth-menu:
-    // connect / disconnect / scan / pair). signal 7 → instant refresh after
-    // menu actions; interval is the slow fallback poll.
+    // state on hover. Gamepads are NOT shown here (custom/ps5-battery owns
+    // their pill) but stay manageable from the menu. Click opens the device
+    // menu (bin/arch/waybar-bluetooth-menu: connect / disconnect / scan /
+    // pair). signal 7 → instant refresh after menu actions; interval is the
+    // slow fallback poll.
     "custom/bluetooth": {
         "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth\"'",
         "return-type": "json",
@@ -125,6 +128,18 @@
         "signal": 7,
         "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'",
         "on-click-right": "sh -c 'exec \"$HOME/bin/arch/waybar-bluetooth-menu\" toggle'"
+    },
+
+    // DualSense battery (bin/arch/waybar-ps5-battery): 🎮 pill only while the
+    // controller is connected — the sysfs battery entry vanishes on disconnect
+    // (hide-empty-text). USB charging swaps in the plug icon; low battery
+    // turns warning/critical.
+    "custom/ps5-battery": {
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-ps5-battery\"'",
+        "return-type": "json",
+        "format": "{text}",
+        "interval": 30,
+        "hide-empty-text": true
     },
 
     // Wi-Fi (bin/arch/waybar-wifi): SSID + signal-strength glyph when

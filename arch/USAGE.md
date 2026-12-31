@@ -144,6 +144,7 @@ in the desktop user session.
 | `waybar-net-rate`, `waybar-net-health` | Per-link traffic, gateway latency, loss and jitter. Health can ping an external fallback and fetch a cached public IP via ipify. Not proof of the active WAN. |
 | `waybar-wifi` | Click for the [network picker](#wi-fi-and-starlink); opening it can enable Wi-Fi. |
 | `waybar-bluetooth`, `waybar-bluetooth-menu` | Device status and connect, disconnect, scan or pair menu. |
+| `waybar-ps5-battery` | DualSense battery pill, visible only while a PS5 controller is connected; USB charging and low-battery states change the icon and color. |
 | `waybar-calendar`, `waybar-nightlight` | Clock popup and `toggle-nightlight` (gammastep). |
 | `waybar-yubikey`, `yk-pin-watch.service` | Status, PIN window and best-effort automatic prompt. See [YubiKey recovery](../YUBIKEY.md#waybar-recovery-arch). |
 | `audio-dev` | `list`, `sink next`, `source next` or a node ID instead of `next`. VOL right-click cycles output; middle-click cycles input via WirePlumber. |
