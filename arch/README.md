@@ -242,6 +242,35 @@ fresh packages every time). **The ISO builds in Docker** — no Arch install
 needed, works from the Mac (`arch/build-iso.sh`, ~5.5 min, zstd squashfs),
 and `arch/flash-usb.sh` writes it to the USB stick when you plug it in.
 
+**Faster: build natively on an Arch box** with `bin/arch/remote-iso`
+(defaults to `xeno`; `REMOTE_ISO_HOST=<ssh-alias>` to override). It
+tar-syncs the repo to `/tmp/dot-files-iso-build`, runs
+`arch/build-iso.sh --prep-only` (no Docker needed), builds via a fixed
+root-owned entry point, and fetches the ISO back to `arch/iso/out/`. The
+LUKS credentials file rides each build and is deleted on the builder
+afterwards. One-time builder setup (sudo once, then passwordless builds
+forever — the root-owned script takes no arguments and copies the
+user-writable profile into a root-owned temp dir before mkarchiso reads
+it, so the build user cannot tamper with root's inputs mid-build):
+
+    sudo pacman -S --needed archiso
+    sudo tee /usr/local/bin/iso-build-remote >/dev/null <<'EOF'
+    #!/bin/bash
+    # Fixed entry point for passwordless remote ISO builds (dot-files kit).
+    set -euo pipefail
+    OUT=$(mktemp -d /root/iso-profile-XXXXXX)
+    trap 'rm -rf "$OUT"' EXIT
+    cp -r /tmp/dot-files-iso-build/arch/iso/. "$OUT/"
+    mkarchiso -v -w /tmp/archiso-work-remote "$OUT"
+    EOF
+    sudo chmod 755 /usr/local/bin/iso-build-remote
+    echo '<user> ALL=(root) NOPASSWD: /usr/local/bin/iso-build-remote' | sudo tee /etc/sudoers.d/iso-build-remote
+    sudo chmod 440 /etc/sudoers.d/iso-build-remote
+
+(Rootless podman is not viable for this build: pacstrap needs proc and
+sysfs mounts inside its chroot; sysfs requires an owned network
+namespace, which has no network for pacman.)
+
 **Split of responsibilities — the ISO installs almost nothing:**
 
 - The baked archinstall list is a **minimal bootstrap**
