@@ -1,19 +1,9 @@
-# iso-smoke — public CI smoke-boot of the built ISO.
-# Boot the REAL build (arch/build-iso.sh, the same docker path used locally)
-# headless in QEMU and assert the kernel reaches the archinstall environment:
-# autostart.sh's first interactive prompt ("Hostname for the new system"),
-# which proves OVMF boot -> syslinux/systemd-boot -> kernel + live env ->
-# autologin -> the /root/.zprofile installer driver all came up.
-#
-# Deliberately SEPARATE from arch-kit.yml (which stays fast and read-only).
-# The full install + post-install validation remains LOCAL by design:
-#   arch/test/run-vm-test.sh (refuses to run when $CI is set).
-# The assert is deterministic — SSH into the live env (sshd is enabled on
-# the ISO; build-iso.sh bakes in the throwaway pubkey this job generates)
-# and check that autostart.sh, the installer driver, is running. OCR over
-# screendumps was tried first and is too tesseract-engine-dependent.
-# qmp.py is kept only for the proof/diagnosis screenshot artifact.
+# Boot only as far as the live installer's first prompt. No disk or input;
+# the full install, post-install and reboot chain stays local.
 name: iso-smoke
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,90 +11,94 @@ concurrency:
 
 on:
   push:
+    branches: [master]
     paths:
       - "arch/iso/**"
+      - "!arch/iso/**/*.md"
+      - "arch/archinstall/user_configuration.json"
       - "arch/build-iso.sh"
-      # NOTE: the workflow file itself is deliberately NOT a trigger —
-      # editing this file would burn a ~40 min build every time. Verify
-      # workflow edits with: gh workflow run iso-smoke
+      - "arch/test/qmp.py"
+      - ".github/workflows/iso-smoke.yml"
   workflow_dispatch:
 
 jobs:
   smoke-boot:
-    name: build + boot ISO, assert archinstall prompt
+    name: build + boot ISO, assert tty1 hostname prompt
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Provision gitignored build-preflight files (throwaway dummies)
+      - name: Give live sshd only the throwaway public key
         run: |
-          # The real files are gitignored (a real LUKS password / real pubkey
-          # must never be committed). A smoke boot never gets past autostart's
-          # hostname prompt — archinstall never runs — so the credentials
-          # placeholder is safe. The keypair is REAL: the ISO's live sshd
-          # trusts the pubkey (baked in by build-iso.sh) and this step's
-          # private key drives the deterministic SSH assert below.
-          python3 -c "import json; json.dump({'encryption_password': 'SMOKE-TEST-PLACEHOLDER'}, open('arch/archinstall/user_credentials.json', 'w'))"
-          ssh-keygen -q -t ed25519 -N '' -f /tmp/smoke_key -C 'iso-smoke throwaway'
-          cp /tmp/smoke_key.pub arch/ssh/authorized_keys
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/smoke_key" -C iso-smoke
+          cp "$RUNNER_TEMP/smoke_key.pub" arch/ssh/authorized_keys
 
-      - name: Build the ISO (same docker path as ./arch/build-iso.sh)
-        run: ./arch/build-iso.sh
-
-      - name: Assert an ISO was produced
+      - name: Build the ISO
         run: |
-          ISO=$(ls arch/iso/out/*.iso)
-          echo "built: $ISO"
-          test -s "$ISO"
+          ./arch/build-iso.sh
+          images=(arch/iso/out/*.iso)
+          [[ ${#images[@]} == 1 && -s ${images[0]} ]]
 
       - name: Install QEMU + OVMF
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
 
-      - name: Boot the ISO headless and assert over SSH (no OCR)
+      - name: Boot headless and wait for the tty1 prompt over SSH
         working-directory: arch/test
+        env:
+          ARCH_VM_QMP: ${{ runner.temp }}/iso-smoke.sock
         run: |
           set -euo pipefail
-          rm -f /tmp/arch-vm-qmp.sock
           mkdir -p shots
           cp /usr/share/OVMF/OVMF_VARS_4M.fd OVMF_VARS.fd
+          # QEMU tries accelerators in order; do not require KVM on the runner.
           qemu-system-x86_64 \
-            -accel tcg,thread=multi -cpu max -smp 2 -m 4096 -machine q35 \
+            -accel kvm -accel tcg,thread=multi -cpu max -smp 2 -m 4096 -machine q35 \
             -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
             -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-            -cdrom "$(ls ../iso/out/*.iso)" -boot d \
+            -cdrom ../iso/out/*.iso -boot d \
             -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 \
-            -display none \
-            -qmp unix:/tmp/arch-vm-qmp.sock,server,nowait &
-          echo $! > qemu.pid
-          # Deterministic assert: the live env's sshd (enabled on the ISO,
-          # trusting the baked-in pubkey) must come up and autostart.sh —
-          # the installer driver that autologin launches on tty1 — must be
-          # running, blocked at its first prompt. OCR was tried and is too
-          # engine-dependent (Arch tesseract merges 'rm'->'n' in 'Hostname',
-          # Ubuntu's fast model renders 'new'->'neu').
-          SSH_ARGS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-                    -o ConnectTimeout=10 -o BatchMode=yes
-                    -i /tmp/smoke_key -p 2222 root@127.0.0.1)
+            -display none -qmp "unix:$ARCH_VM_QMP,server=on,wait=off" 2>shots/qemu.log &
+          vm=$!
+          trap '
+            status=$?
+            if kill -0 "$vm" 2>/dev/null; then
+              if (( status != 0 )); then
+                timeout 30s python3 qmp.py shot "$PWD/shots/tty1.png" || true
+              fi
+              kill "$vm" || true
+            fi
+          ' EXIT
+
+          # sshd can be up well before tty1. /dev/vcs1 is the text screen
+          # without attribute bytes; retain the last complete read for diagnosis.
+          ssh_args=(-o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10
+                    -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$RUNNER_TEMP/smoke_known_hosts"
+                    -i "$RUNNER_TEMP/smoke_key" -p 2222 root@127.0.0.1)
           deadline=$((SECONDS + 1200))
-          until ssh "${SSH_ARGS[@]}" true 2>/dev/null; do
-            if (( SECONDS > deadline )); then
-              echo "TIMEOUT: live-env sshd never accepted the throwaway key after 1200s"
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$vm" 2>/dev/null; then
+              echo '::error::QEMU exited before the live installer prompt'
               exit 1
             fi
-            sleep 15
+            if timeout 20s ssh "${ssh_args[@]}" 'cat /dev/vcs1' > tty1.tmp 2>shots/ssh.log; then
+              mv tty1.tmp shots/tty1.txt
+              if grep -aFq 'Hostname for the new system' shots/tty1.txt; then
+                echo 'SMOKE OK: hostname prompt visible on tty1'
+                exit 0
+              fi
+            fi
+            sleep 10
           done
-          echo "live env is up — asserting the installer driver is running"
-          ssh "${SSH_ARGS[@]}" 'pgrep -af autostart.sh' | tee autostart-procs.txt
-          grep -q autostart.sh autostart-procs.txt
-          echo "SMOKE OK: kernel booted, live env reachable over SSH, autostart.sh running"
-          python3 qmp.py shot shots/smoke-ok.png || true
-          kill "$(cat qemu.pid)" || true
+          echo '::error::Timed out waiting for the hostname prompt on tty1'
+          exit 1
 
-      - name: Upload boot screenshots (proof on success, diagnosis on failure)
-        if: always()
+      - name: Upload console and boot diagnostics on failure
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iso-smoke-shots

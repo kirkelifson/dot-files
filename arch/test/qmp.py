@@ -7,9 +7,9 @@ Usage:
   qmp.py keyraw <qcode>[,<qcode>] # raw qcodes, e.g. ret,ctrl+alt+f2
   qmp.py status                   # query-status
 """
-import json, socket, sys, time
+import json, os, socket, sys, time
 
-SOCK = "/tmp/arch-vm-qmp.sock"
+SOCK = os.environ.get("ARCH_VM_QMP", "/tmp/arch-vm-qmp.sock")
 
 class QMP:
     def __init__(self, path=SOCK):
