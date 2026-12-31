@@ -419,7 +419,7 @@ install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 700 "/home/$TARGET_USER/.ssh"
 # `hostname` is an inetutils binary the minimal bootstrap doesn't carry —
 # /etc/hostname is always there (systemd manages it).
 KEY_COMMENT="$TARGET_USER@$(< /etc/hostname)"
-for keypair in id_ed25519:id_ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
+for keypair in id_ed25519:ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
   KEY_NAME=${keypair%%:*}
   KEY_TYPE=${keypair##*:}
   KEY_FILE="/home/$TARGET_USER/.ssh/$KEY_NAME"
@@ -435,6 +435,17 @@ for keypair in id_ed25519:id_ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
 done
 sshd -t || die "sshd config test failed — fix $SSHD_DIR/10-lan-hardening.conf"
 enable_system_unit sshd.service
+if systemctl is-active --quiet sshd; then
+  # Restart OUTSIDE this script's cgroup: a plain `systemctl restart sshd`
+  # from a detached post-install (running under the very sshd being
+  # restarted) kills the run in sshd's cgroup before nftables and every
+  # step after it. A 2s one-shot timer restarts sshd from its own cgroup.
+  systemd-run --on-active=2 --unit=sshd-hardening-restart systemctl restart sshd >/dev/null 2>&1 \
+    || warn "could not schedule the sshd restart — reboot to apply the hardened port"
+  sleep 3   # let the timer fire before the listen check below
+else
+  systemctl start sshd 2>/dev/null || true
+fi
 ss -tlnp | grep -E ':8631\b' || warn "sshd is not listening on 8631 yet — check: systemctl status sshd"
 
 step "nftables: enforce LAN-only inbound (ssh 8631, Sunshine, avahi)"
