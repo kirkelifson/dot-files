@@ -1,0 +1,64 @@
+#!/bin/bash
+# remote-iso — build the arch-kit ISO on a native Arch host over SSH.
+#
+# Why: mkarchiso under Docker-on-macOS runs through emulation and takes
+# minutes per build; a native Arch box does it in well under one. The
+# default builder is the 24-core Arch box; override with:
+#   REMOTE_ISO_HOST=<ssh-alias> REMOTE_ISO_DIR=/tmp/somewhere bin/arch/remote-iso
+#
+# Usage:
+#   bin/arch/remote-iso            # sync repo → prep → sudo mkarchiso → fetch ISO
+#   bin/arch/remote-iso --fetch    # only fetch a previously built ISO
+#
+# sudo is required on the remote for mkarchiso (prompts once via ssh -t).
+# The LUKS credentials file is copied per-build and deleted on the remote
+# afterwards — it never persists there.
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REMOTE=${REMOTE_ISO_HOST:-xeno}
+REMOTE_DIR=${REMOTE_ISO_DIR:-/tmp/dot-files-iso-build}
+CREDS="$REPO_DIR/arch/archinstall/user_credentials.json"
+
+[[ -f $CREDS ]] || { echo "error: $CREDS missing — copy user_credentials.json.example and set a real password first" >&2; exit 1; }
+
+case "${1:-}" in
+  ""|--build) ;;
+  --fetch) FETCH_ONLY=1 ;;
+  *) echo "usage: bin/arch/remote-iso [--fetch]" >&2; exit 2 ;;
+esac
+
+# 1. sync the repo working tree (no .git, no build outputs, no caches)
+echo "[remote-iso] syncing repo to $REMOTE:$REMOTE_DIR"
+ssh "$REMOTE" "mkdir -p '$REMOTE_DIR'"
+rsync -a --delete \
+  --exclude .git --exclude 'arch/iso/out/' --exclude 'arch/iso/.pkg-cache/' \
+  --exclude 'arch/test/' \
+  "$REPO_DIR/" "$REMOTE:$REMOTE_DIR/"
+
+# 2. credentials ride the build only — deleted from the remote afterwards
+scp -q "$CREDS" "$REMOTE:$REMOTE_DIR/arch/archinstall/user_credentials.json"
+ssh "$REMOTE" "chmod 600 '$REMOTE_DIR/arch/archinstall/user_credentials.json'"
+
+if [[ ${FETCH_ONLY:-0} != 1 ]]; then
+  # 3. prep (package lists, airootfs sync, config patching) — no root needed
+  echo "[remote-iso] running profile prep"
+  ssh "$REMOTE" "cd '$REMOTE_DIR' && ./arch/build-iso.sh --prep-only"
+
+  # 4. mkarchiso natively — sudo prompts once via ssh -t
+  echo "[remote-iso] building ISO natively (sudo password may be asked)"
+  ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && command -v mkarchiso >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm archiso; sudo mkarchiso -v -w /tmp/archiso-work-remote ."
+fi
+
+# 5. fetch the newest ISO back
+echo "[remote-iso] fetching ISO"
+mkdir -p "$REPO_DIR/arch/iso/out"
+NEWEST=$(ssh "$REMOTE" "ls -t '$REMOTE_DIR'/arch/iso/out/*.iso 2>/dev/null | head -1")
+[[ -n $NEWEST ]] || { echo "error: no ISO found on $REMOTE" >&2; exit 1; }
+scp -q "$REMOTE:$NEWEST" "$REPO_DIR/arch/iso/out/"
+
+# 6. credentials never persist on the builder
+ssh "$REMOTE" "rm -f '$REMOTE_DIR/arch/archinstall/user_credentials.json'"
+
+echo "[remote-iso] done:"
+ls -lht "$REPO_DIR/arch/iso/out/"*.iso | head -3

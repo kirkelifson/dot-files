@@ -143,6 +143,14 @@ if [[ "${1:-}" == "--shell" ]]; then
   exec docker run "${DOCKER_ARGS[@]}" bash
 fi
 
+if [[ "${1:-}" == "--prep-only" ]]; then
+  # Run only the profile preparation (package lists, airootfs sync, config
+  # patching) and exit — for remote builders that run mkarchiso natively
+  # (bin/arch/remote-iso) instead of in Docker.
+  echo "[build-iso] prep complete — profile ready at $ISO_DIR"
+  exit 0
+fi
+
 echo "[build-iso] building ISO (profile: $ISO_DIR)"
 echo "[build-iso] work dir: $WORKDIR (reused between runs; delete to force a full rebuild)"
 echo ""
