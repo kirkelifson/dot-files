@@ -250,7 +250,7 @@ arch/
 ├── SUGGESTIONS.md             ← open improvement ideas (canonical registry; "SUGGESTIONS #N" refs)
 ├── HERMES-RESTORE.md          ← Hermes gateway backup/restore runbook
 ├── HERMES-DISCORD.md          ← Hermes Discord integration notes
-├── build-iso.sh               ← build the ISO in Docker (no Arch install needed)
+├── build-iso.sh               ← build the ISO in a container (docker, else podman; no Arch install needed)
 ├── find-usb.sh                ← list USB/removable disks to find the device id
 ├── flash-usb.sh               ← write the built ISO to the device YOU pass in
 ├── aur-build.sh               ← build + install AUR packages (recursive deps, PGP-aware)
@@ -279,15 +279,20 @@ arch/
     └── airootfs/root/installer.py ← tty1 prompts, disk checks and encrypted install
 ```
 
-### Build the ISO (in Docker — works from macOS or Linux)
+### Build the ISO (in a container — works from macOS or Linux)
 
 ```bash
 ./arch/build-iso.sh          # build; ISO lands in arch/iso/out/
 ./arch/build-iso.sh --shell  # interactive container for poking around
 ```
 
-- Uses the official `archlinux:latest` image; requires Docker Desktop (or
-  colima) running. On Apple Silicon it runs amd64 via Rosetta
+- Uses the official `archlinux:latest` image; needs docker, or podman
+  (native Arch desktops). Rootless podman cannot mount into the airootfs
+  chroot, so the script elevates **only the build container** via sudo
+  (prep stays user-owned). The mkarchiso work tree mounts as a tmpfs
+  (`--tmpfs /work`, 12g ceiling — a ceiling, not a reservation), so the
+  squashfs pass runs from RAM. On macOS, Docker Desktop (or colima) must
+  be running. On Apple Silicon it runs amd64 via Rosetta
   (`--platform linux/amd64` + `seccomp=unconfined` + pacman
   `--disable-sandbox` — emulation quirks already handled by the script).
 - The container is **privileged**. Use trusted inputs only. Build work is

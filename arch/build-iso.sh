@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prepare the live profile, then build in a disposable amd64 Docker container.
-# --prep-only and --prep-vm stop before Docker for native Arch builders.
+# Prepare the live profile, then build in a disposable amd64 container
+# (docker where present — CI runners — else podman).
+# --prep-only and --prep-vm stop before the container for native Arch builders.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 case ${1:-} in
@@ -53,12 +54,31 @@ fi
 
 # Cache downloads, not the mkarchiso work tree (including its run-once stamps).
 mkdir -p iso/.pkg-cache
+if command -v docker >/dev/null; then
+  container=(docker)
+else
+  command -v podman >/dev/null || { echo 'Container build needs docker or podman.' >&2; exit 1; }
+  if [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]]; then
+    # Rootless podman cannot bind-mount /dev into mkarchiso's airootfs
+    # chroot. Only the build container is elevated; prep stays user-owned
+    # (same interactive-sudo model as the native builder path).
+    echo 'Rootless podman cannot run mkarchiso; elevating the container via sudo.'
+    container=(sudo podman)
+  else
+    container=(podman)
+  fi
+fi
+# The work tree lives on a tmpfs: mkarchiso re-reads and re-compresses it
+# repeatedly and throws it away after every build. 12g is a ceiling, not a
+# reservation; this profile's work tree peaks around 4g.
+# shellcheck disable=SC2054  # /work:rw,size=12g is docker/podman tmpfs syntax
 args=(--rm --platform linux/amd64 --privileged --security-opt seccomp=unconfined
+      --tmpfs /work:rw,size=12g
       -v "$PWD/iso:/profile:ro" -v "$PWD/$out:/out" -v "$PWD/iso/.pkg-cache:/var/cache/pacman/pkg")
 if [[ ${1:-} == --shell ]]; then
-  exec docker run -it "${args[@]}" archlinux:latest bash
+  exec "${container[@]}" run -it "${args[@]}" archlinux:latest bash
 fi
-docker run "${args[@]}" archlinux:latest bash -euo pipefail -c '
+"${container[@]}" run "${args[@]}" archlinux:latest bash -euo pipefail -c '
   pacman -Syu --noconfirm --disable-sandbox archiso >/dev/null
   cd /profile
   mkarchiso -v -w /work -o /out .
