@@ -34,7 +34,7 @@ jobs:
           apt-get update
           apt-get install -y git curl sudo ca-certificates fish vim tmux
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test installer migrations and platform routing
         run: python3 test_install.py
@@ -102,7 +102,7 @@ jobs:
         # A static key would be saved exactly once and go stale forever.
         run: echo "week=$(date -u +%Y-%V)" >> "$GITHUB_OUTPUT"
       - name: Cache Homebrew bottle downloads
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # fish + tmux bottles are small; this shaves the download, not the
           # install. actions/cache is free (10 GB/repo) and does NOT count
@@ -121,7 +121,7 @@ jobs:
       - name: Install test prerequisites
         run: brew install fish tmux
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test installer migrations and platform routing
         run: python3 test_install.py
@@ -175,8 +175,8 @@ jobs:
   freebsd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: vmactions/freebsd-vm@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
         with:
           # Matches freeman's release (15.2-RELEASE since the 2026-12-30
           # upgrade) — CI tests what's actually deployed; bump deliberately

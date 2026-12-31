@@ -38,7 +38,7 @@ jobs:
     container:
       image: ubuntu:26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: apt-get update
         run: apt-get update
       - name: Check every package in packages/apt.txt resolves
@@ -58,7 +58,7 @@ jobs:
   brew:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: brew update
         run: brew update
       - name: Trust taps (brew 6.0 tap-trust)
@@ -105,8 +105,8 @@ jobs:
     # installs. Pinned to the release CI's test-install job uses (freeman's).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: vmactions/freebsd-vm@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
         with:
           release: '15.2'
           usesh: true
@@ -130,8 +130,8 @@ jobs:
     # (the installer warns per package, but nothing failed loudly until now).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check every bun-globals.txt name resolves on npm

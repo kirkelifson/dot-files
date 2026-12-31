@@ -26,7 +26,7 @@ jobs:
     name: shellcheck + syntax + json
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install shellcheck
         run: |
           # packages.microsoft.com (preinstalled on runner images) 403s
@@ -59,7 +59,7 @@ jobs:
     name: config sanity
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: bash syntax (arch scripts)
         run: find arch -name '*.sh' -print0 | xargs -0 -n1 bash -n
       - name: archinstall config sanity (schema, ESP flags, secrets)
@@ -71,7 +71,7 @@ jobs:
     container:
       image: archlinux:latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: refresh pacman db (multilib enabled; --disable-sandbox because
           pacman's download sandbox fails inside containers)
         run: |
@@ -93,6 +93,6 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: report open Arch security issues touching kit packages
         run: python3 arch/test/cve-report.py
