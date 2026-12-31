@@ -19,8 +19,10 @@
 #        [--timeout S] [--every S] [--b64]
 #
 # Self-detection: the anchor is visible in your own terminal, so a full-screen
-# wait matches itself. Use --b64 with base64 of the pattern (your terminal
-# then shows gibberish), or keep the invoking window out of frame.
+# wait would match itself. wait clears the invoking terminal INCLUDING
+# scrollback when it starts (the typed command disappears), so plain-text
+# patterns are safe. Use --b64 only when the pattern is visible in OTHER
+# windows too (another terminal, a browser showing the same word).
 #
 # Examples:
 #   screenwatch shot -o /tmp/screen.png
@@ -138,6 +140,10 @@ PYEOF
       pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
     fi
     mkdir -p "$HOME/.cache"
+    # Self-detection guard: wipe the invoking terminal INCLUDING scrollback so
+    # the typed anchor is gone from the screen the OCR is about to read.
+    [[ -t 1 ]] && printf '\033[3J\033[2J\033[H'
+    echo "screenwatch: watching for the anchor (terminal cleared so it can't self-match)"
     # NB: the X's must be the LAST chars of the mktemp template — a suffix
     # after them makes mkstemp fail. tesseract detects format by content.
     tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
