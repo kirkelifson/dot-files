@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # arch/profiledef.sh — custom Arch ISO profile (dot-files desktop).
-# Build on any Arch machine:  sudo pacman -S archiso && sudo mkarchiso -v -w /tmp/archiso-work .
-# Output ISO lands in ./out/ — dd to a USB and boot.
+# Prepare with arch/build-iso.sh before mkarchiso; see arch/README.md §10.
+# Only use arch/flash-usb.sh with a verified production build.
 # Based on /usr/share/archiso/configs/releng/; only overrides listed below.
 
 # This file is sourced by mkarchiso, not executed standalone: its variables
@@ -41,9 +41,5 @@ file_permissions=(
   ["/root/.ssh/authorized_keys"]="0:0:600"
 )
 
-# NOTE: archinstall JSON configs are bundled as plain airootfs files in
-# airootfs/root/archinstall-config/ (build-iso.sh syncs them from
-# ../archinstall/). mkarchiso never called profiledef's old
-# _customize_airootfs/_customize_bootstrap hooks, so that mechanism
-# did nothing — the dead functions were removed 2026-12-30.
+# Only the non-secret user_configuration.json belongs on the live image.
 

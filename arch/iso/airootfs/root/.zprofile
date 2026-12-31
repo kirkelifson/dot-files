@@ -1,2 +1,4 @@
 # /root/.zprofile on the live ISO — kicks off the installer after autologin.
-/root/autostart.sh
+if [[ $(tty) == /dev/tty1 ]]; then
+    /root/autostart.sh
+fi

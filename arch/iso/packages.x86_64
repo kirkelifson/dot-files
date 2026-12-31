@@ -1,5 +1,5 @@
 # Packages on the live ISO (the installer medium itself).
-# The TARGET system's packages live in ../archinstall/user_configuration.json.
+# The target bootstrap comes from packages-bootstrap.txt, not this list.
 archinstall
 archiso
 base
