@@ -1,0 +1,141 @@
+#!/bin/bash
+# screenwatch — optional screen-sensor utility: screenshot -> OCR (2x upscale)
+# -> anchor match. Generalizes the pattern proven in arch/test/waitfor.py for
+# driving/watching systems that have no API (installers, legacy CLIs, kiosks).
+#
+# NOT for primary use: OCR is fragile (font/rendering dependent — see the
+# m->n misreads that motivated the upscale) and blind to anything visual
+# (color, layout, charts). Prefer an API/CLI channel when one exists; reach
+# for this when the screen is the only interface, or as a cheap text
+# pre-filter before sending anything to an LLM.
+#
+# Usage:
+#   screenwatch ocr <image>                    # OCR (PPM gets 2x upscale), print text
+#   screenwatch shot [-o out.png] [--qmp sock] # macOS screen, or a QEMU VM console
+#   screenwatch wait <pattern> -- <shot cmd>   # poll: run <shot cmd>, OCR, until <pattern>
+#        [--timeout S] [--every S]
+#
+# Examples:
+#   screenwatch shot -o /tmp/screen.png
+#   screenwatch ocr /tmp/screen.png | grep -i error
+#   screenwatch wait 'Hostname for the' -- ./qmp.py shot /tmp/vm.png
+#   screenwatch wait 'done' --timeout 120 -- ssh box 'screencapture -x /tmp/s.png' && scp ...
+set -euo pipefail
+
+SCALE=2
+
+usage() { grep '^#' "$0" | sed 's/^# \{0,1\}//;1d' | head -30; exit 2; }
+
+# Pure-python nearest-neighbour 2x upscale for binary P6 PPM (no PIL needed).
+# Returns the input path unchanged for anything else (PNG passes through at
+# native resolution — macOS screencapture is often already 2x on Retina).
+upscale2x() {
+  local path=$1 magic
+  magic=$(head -c 2 "$path" 2>/dev/null)
+  [[ $magic == "P6" ]] || { echo "$path"; return; }
+  python3 - "$path" <<'PYEOF'
+import sys
+path = sys.argv[1]
+data = open(path, "rb").read()
+if not data.startswith(b"P6"):
+    print(path); sys.exit(0)
+pos, fields = data.index(b"\n") + 1, []
+while len(fields) < 3:
+    while data[pos:pos+1].isspace(): pos += 1
+    if data[pos:pos+1] == b"#":
+        pos = data.index(b"\n", pos) + 1; continue
+    end = pos
+    while not data[end:end+1].isspace(): end += 1
+    fields.append(data[pos:end]); pos = end
+pos += 1
+w, h, maxval = int(fields[0]), int(fields[1]), int(fields[2])
+px = data[pos:]
+if maxval != 255 or len(px) < w * h * 3:
+    print(path); sys.exit(0)
+out = bytearray()
+for y in range(h):
+    row = px[y*w*3:(y+1)*w*3]
+    wide = bytearray()
+    for b in row:
+        wide += bytes([b, b])
+    out += wide + wide
+up = path.replace(".ppm", "-2x.ppm")
+open(up, "wb").write(b"P6\n%d %d\n255\n" % (w*2, h*2) + bytes(out))
+print(up)
+PYEOF
+}
+
+ocr_file() {
+  local img=$1 up
+  up=$(upscale2x "$img")
+  tesseract "$up" stdout --psm 6
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+  shot)
+    out=/tmp/screenwatch.png; qmp=""
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        -o) out=$2; shift 2 ;;
+        --qmp) qmp=$2; shift 2 ;;
+        *) echo "unknown flag: $1" >&2; exit 2 ;;
+      esac
+    done
+    if [[ -n $qmp ]]; then
+      [[ $out == *.ppm ]] || out="${out%.png}.ppm"   # PPM so ocr/wait get the 2x upscale
+      python3 - "$qmp" "$out" <<'PYEOF'
+import json, socket, sys, time
+sock, path = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX); s.connect(sock)
+f = s.makefile("rwb")
+f.write(json.dumps({"execute":"qmp_capabilities"}).encode()+b"\n"); f.flush()
+f.readline()
+f.write(json.dumps({"execute":"screendump","arguments":{"filename":path,"format":"ppm"}}).encode()+b"\n"); f.flush()
+deadline = time.time()+30
+while time.time() < deadline:
+    line = f.readline()
+    if not line: sys.exit("qmp closed")
+    if b'"return"' in line and __import__("os").path.exists(path):
+        print("shot:", path); sys.exit(0)
+sys.exit("screendump timeout")
+PYEOF
+    elif [[ $(uname) == Darwin ]]; then
+      screencapture -x "$out" && echo "shot: $out"
+    else
+      echo "error: no local shot method on $(uname) — pass --qmp, or run shot on the machine itself" >&2
+      exit 1
+    fi
+    ;;
+  ocr)
+    [[ -f ${1:-} ]] || usage
+    ocr_file "$1"
+    ;;
+  wait)
+    pattern=${1:-}; shift
+    [[ -n $pattern ]] || usage
+    timeout=60; every=5; shotcmd=()
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --timeout) timeout=$2; shift 2 ;;
+        --every) every=$2; shift 2 ;;
+        --) shift; shotcmd=("$@"); break ;;
+        *) echo "unknown arg: $1" >&2; exit 2 ;;
+      esac
+    done
+    (( ${#shotcmd[@]} )) || usage
+    tmp=$(mktemp /tmp/screenwatch-XXXXXX.ppm)
+    deadline=$(( SECONDS + timeout ))
+    while (( SECONDS < deadline )); do
+      if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
+        if ocr_file "$tmp" | grep -qiF -- "$pattern"; then
+          echo "FOUND: $pattern"; exit 0
+        fi
+      fi
+      sleep "$every"
+    done
+    echo "TIMEOUT waiting for $pattern after ${timeout}s" >&2
+    exit 1
+    ;;
+  *) usage ;;
+esac
