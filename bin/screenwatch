@@ -16,7 +16,11 @@
 #   screenwatch ocr <image>                    # OCR (PPM gets 2x upscale), print text
 #   screenwatch shot [-o out.png] [--qmp sock] # macOS screen, or a QEMU VM console
 #   screenwatch wait <pattern> -- <shot cmd>   # poll: run <shot cmd>, OCR, until <pattern>
-#        [--timeout S] [--every S]
+#        [--timeout S] [--every S] [--b64]
+#
+# Self-detection: the anchor is visible in your own terminal, so a full-screen
+# wait matches itself. Use --b64 with base64 of the pattern (your terminal
+# then shows gibberish), or keep the invoking window out of frame.
 #
 # Examples:
 #   screenwatch shot -o /tmp/screen.png
@@ -117,16 +121,22 @@ PYEOF
   wait)
     pattern=${1:-}; shift
     [[ -n $pattern ]] || usage
-    timeout=60; every=5; shotcmd=()
+    timeout=60; every=5; b64=0; shotcmd=()
     while [[ $# -gt 0 ]]; do
       case $1 in
         --timeout) timeout=$2; shift 2 ;;
         --every) every=$2; shift 2 ;;
+        --b64) b64=1; shift ;;
         --) shift; shotcmd=("$@"); break ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
       esac
     done
     (( ${#shotcmd[@]} )) || usage
+    # --b64: the pattern arrives encoded so the invoking terminal never
+    # displays the plaintext the OCR is searching for.
+    if (( b64 )); then
+      pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
+    fi
     mkdir -p "$HOME/.cache"
     tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX.ppm")
     deadline=$(( SECONDS + timeout ))
