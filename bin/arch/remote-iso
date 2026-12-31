@@ -34,7 +34,7 @@ echo "[remote-iso] syncing repo to $REMOTE:$REMOTE_DIR"
 ssh "$REMOTE" "rm -rf '$REMOTE_DIR' && mkdir -p '$REMOTE_DIR'"
 tar -C "$REPO_DIR" --exclude .git --exclude 'arch/iso/out' \
   --exclude 'arch/iso/.pkg-cache' --exclude 'arch/test' \
-  -cf - . | ssh "$REMOTE" "tar -C '$REMOTE_DIR' -xf -"
+  -cf - . | ssh "$REMOTE" "tar --warning=no-unknown-keyword -C '$REMOTE_DIR' -xf -"
 
 # 2. credentials ride the build only — deleted from the remote afterwards
 scp -q "$CREDS" "$REMOTE:$REMOTE_DIR/arch/archinstall/user_credentials.json"

@@ -13,7 +13,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ISO_DIR="$SCRIPT_DIR/iso"
 WORKDIR="${TMPDIR:-/tmp}/archiso-work"
 
-if ! command -v docker >/dev/null 2>&1; then
+if [[ "${1:-}" == "--prep-only" ]]; then
+  # Run only the profile preparation (package lists, airootfs sync, config
+  # patching) and exit — for remote builders that run mkarchiso natively
+  # (bin/arch/remote-iso) instead of in Docker. No Docker required here.
+  PREP_ONLY=1
+elif [[ "${1:-}" == "--shell" ]]; then
+  echo "[build-iso] interactive container; profile mounted at /profile, work at /work"
+  SHELL_MODE=1
+fi
+
+if [[ ${PREP_ONLY:-0} != 1 ]] && ! command -v docker >/dev/null 2>&1; then
   echo "error: docker not found (Docker Desktop / colima). Install it, or build on any Arch machine:" >&2
   echo "  sudo pacman -S archiso && cd $ISO_DIR && sudo mkarchiso -v -w /tmp/archiso-work ." >&2
   exit 1
@@ -143,10 +153,7 @@ if [[ "${1:-}" == "--shell" ]]; then
   exec docker run "${DOCKER_ARGS[@]}" bash
 fi
 
-if [[ "${1:-}" == "--prep-only" ]]; then
-  # Run only the profile preparation (package lists, airootfs sync, config
-  # patching) and exit — for remote builders that run mkarchiso natively
-  # (bin/arch/remote-iso) instead of in Docker.
+if [[ ${PREP_ONLY:-0} == 1 ]]; then
   echo "[build-iso] prep complete — profile ready at $ISO_DIR"
   exit 0
 fi
