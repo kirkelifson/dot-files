@@ -226,6 +226,9 @@ fi
 step "Maintenance timers: btrfs scrub (monthly) + pacman cache trim (weekly)"
 enable_system_unit btrfs-scrub@-.timer paccache.timer
 
+step "Cron scheduler (user crontabs — crontab -e)"
+enable_system_unit cronie.service
+
 step "systemd-oomd: kill the user slice when swap runs out (runaway memory)"
 enable_system_unit systemd-oomd.service
 # oomd does nothing without a ManagedOOM* property on a target unit. Swap-

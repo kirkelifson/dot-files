@@ -122,6 +122,9 @@ qrencode
 age
 openssh
 
+# Cron daemon (cronie.service is enabled in arch/post-install.sh)
+cronie
+
 # YubiKey (C Bio, FIDO2-only): pam_u2f sudo touch/fingerprint auth —
 # userspace-side of the enrollment is per-user (~/.config/Yubico/u2f_keys)
 libfido2
