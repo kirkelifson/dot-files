@@ -43,7 +43,7 @@
 #                      first stream and queue the rest (names in tv-streams).
 #   tv mute [on|off]   mute/unmute the TV (no arg toggles).
 #   tv wake            WoL the TV (TCL standby is shallow; takes ~15-20s).
-#   tv status          TV presence, sunshine state, current capture target.
+#   tv status          mode, sunshine state, Moonlight session, btm, TV panel.
 #
 # Capture targeting is done by editing ~/.config/sunshine/sunshine.conf
 # (host-local, untracked) and restarting the unit; sunshine 2026.914 has no
@@ -269,22 +269,63 @@ launch_btm() { # $1 = tv output name — resource monitor fullscreen on the TV
 }
 
 cmd_status() {
+    hl=$(headless_outputs | tr '\n' ' ')
+    override=$(grep '^output_name' "$SUNSHINE_CONF" 2>/dev/null | awk '{print $3}')
+    if [ -n "$hl" ]; then
+        echo "mode: extend — TV shows only ${hl}"
+    elif [ -n "$override" ]; then
+        echo "mode: extend — capture pinned to $override but no HEADLESS-* output exists (stale: run tv off)"
+    else
+        echo "mode: mirror — sunshine captures the whole desktop"
+    fi
     echo "sunshine: $(systemctl --user is-active "$SUNSHINE_UNIT" 2>/dev/null || echo unknown)"
-    if grep -q '^output_name' "$SUNSHINE_CONF" 2>/dev/null; then
-        grep '^output_name' "$SUNSHINE_CONF" | sed 's/^/capture override: /'
+    if [ -n "$override" ]; then
+        echo "capture override: $override"
     else
         echo "capture override: none (default pick)"
     fi
-    hl=$(headless_outputs | tr '\n' ' ')
     echo "headless outputs: ${hl:-none}"
-    if [ -n "${SWAYSOCK:-}" ] && swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
-        echo "btm: fullscreen on the TV output"
+    # session marker written by sunshine-prep connect, removed on disconnect
+    # (a crash leaves it behind, but a reboot clears the runtime dir)
+    ast="$runtime/sunshine.audio-state"
+    if [ -f "$ast" ]; then
+        echo "moonlight session: active since $(date -d @"$(stat -c %Y "$ast")" +%H:%M 2>/dev/null || echo '?')"
     else
-        echo "btm: not running"
+        echo "moonlight session: none"
     fi
+    # locate btm precisely — existence anywhere in the tree also matches the
+    # scratchpad-parked window (tv off/mirror park it) and one stranded on
+    # the desk
+    btm=$(swaymsg -t get_tree -r 2>/dev/null | python3 -c '
+import json, sys
+def walk(n, out, ws):
+    if n.get("type") == "output":
+        out = n.get("name", out)
+    if n.get("type") == "workspace":
+        ws = n.get("name", ws)
+    if n.get("app_id") == "tv-btm":
+        if ws == "__i3_scratch" or out == "__i3":
+            print("scratchpad")
+        else:
+            fs = " fullscreen" if n.get("fullscreen_mode") else ""
+            print(f"{out} (workspace {ws}){fs}")
+        sys.exit(0)
+    for ch in n.get("nodes", []) + n.get("floating_nodes", []):
+        walk(ch, out, ws)
+walk(json.load(sys.stdin), "", "")')
+    case "$btm" in
+        scratchpad)   echo "btm: parked in the scratchpad (tv stats brings it back)" ;;
+        HEADLESS-*)   echo "btm: on the TV output — $btm" ;;
+        ?*)           echo "btm: STRANDED on the desk — $btm" ;;
+        *)            echo "btm: not running" ;;
+    esac
     ip=$(tv_ip)
     if [ -n "$ip" ]; then
-        echo "TV: $TV_NAME at $ip (mDNS reachable — panel state unknown, cast answers from standby)"
+        if tv_awake; then
+            echo "TV: $TV_NAME at $ip (panel on)"
+        else
+            echo "TV: $TV_NAME at $ip (mDNS reachable — panel off/standby)"
+        fi
     else
         echo "TV: \"$TV_NAME\" not found via mDNS (off / not on this LAN?)"
     fi
