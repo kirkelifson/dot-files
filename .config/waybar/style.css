@@ -92,6 +92,7 @@ window#waybar {
 #custom-net-rate,
 #custom-net-health,
 #custom-wifi,
+#custom-llama,
 #custom-bluetooth,
 #custom-yubikey,
 #custom-nightlight,
@@ -112,6 +113,7 @@ window#waybar {
 #custom-net-rate,
 #custom-net-health,
 #custom-wifi,
+#custom-llama,
 #custom-bluetooth,
 #custom-yubikey,
 #custom-nightlight,
@@ -147,6 +149,24 @@ window#waybar {
 
 #custom-wifi.connected {
     color: #88bb88;
+}
+
+/* llama router (bin/arch/waybar-llama): 🦙 + state label; the emoji itself
+   is a fixed-color glyph, the label's class carries the state color */
+#custom-llama.idle {
+    color: #888890;
+}
+
+#custom-llama.loaded {
+    color: #88bb88;
+}
+
+#custom-llama.loading {
+    color: #cc9966;
+}
+
+#custom-llama.down {
+    color: #ff4444;
 }
 
 #clock {

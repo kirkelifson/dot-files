@@ -171,6 +171,13 @@ if os.path.exists(waybar_cfg):
     check("arch/waybar-wifi" in open(waybar_cfg).read(),
           "waybar config wires the wifi module (custom/wifi)")
 
+# waybar llama module: script shipped AND wired in the bar config — either one
+# alone ships a module that silently renders nothing
+check(os.path.exists(f"{repo}/bin/arch/waybar-llama"), "bin/arch/waybar-llama exists")
+if os.path.exists(waybar_cfg):
+    check("arch/waybar-llama" in open(waybar_cfg).read(),
+          "waybar config wires the llama module (custom/llama)")
+
 # Disk selection and sizing are exercised with inert fixtures in test_arch_iso.py.
 check((live / "installer.py").is_file() and
       re.search(r"^python3 .*?/root/installer\.py\b", (live / "autostart.sh").read_text(), re.M),

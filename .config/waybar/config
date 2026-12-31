@@ -31,6 +31,7 @@
         "custom/net-rate",
         "custom/net-health",
         "custom/wifi",
+        "custom/llama",
         "custom/spark-cpu",
         "custom/spark-tcpu",
         "custom/spark-gpu",
@@ -57,6 +58,17 @@
         "interval": 1,
         "tooltip": false,
         "on-click": "sh -c 'exec \"$HOME/bin/arch/waybar-calendar\" toggle'"
+    },
+
+    // Local llama.cpp router (bin/arch/waybar-llama): 🦙 + the model loaded
+    // in the router right now; 🦙 idle when only the preset is parked, 🦙 down
+    // if the router is unreachable. Hover = every preset model + slot ctx +
+    // free VRAM. Poll-only (no signal — nothing else mutates router state).
+    "custom/llama": {
+        "exec": "sh -c 'exec \"$HOME/bin/arch/waybar-llama\"'",
+        "return-type": "json",
+        "format": "{text}",
+        "interval": 10
     },
 
     "custom/spark-cpu": {

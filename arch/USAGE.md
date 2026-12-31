@@ -144,6 +144,7 @@ in the desktop user session.
 | `waybar-spark`, `waybar-alerts.service` | Resource values and hover histories. The alert service checks sustained thresholds (about five minutes); fullscreen apps/games can suppress usage alerts. |
 | `waybar-net-rate`, `waybar-net-health` | Per-link traffic, gateway latency, loss and jitter. Health can ping an external fallback and fetch a cached public IP via ipify. Not proof of the active WAN. |
 | `waybar-wifi` | Click for the [network picker](#wi-fi-and-starlink); opening it can enable Wi-Fi. |
+| `waybar-llama` | The model loaded in the local llama.cpp router with its quant; hover for every preset model, the slot context and free VRAM. |
 | `waybar-bluetooth`, `waybar-bluetooth-menu` | Device status and connect, disconnect, scan or pair menu. |
 | `waybar-ps5-battery` | DualSense battery pill, visible only while a PS5 controller is connected; USB charging and low-battery states change the icon and color. |
 | `waybar-calendar`, `waybar-nightlight` | Clock popup and `toggle-nightlight` (gammastep). |

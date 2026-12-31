@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Waybar custom module: the model currently loaded in the local llama.cpp
+router (llama-router.service). Polls GET <router>/v1/models — each preset
+model carries status.value ("unloaded"/"loaded") and, once loaded, GGUF
+metadata (meta.ftype = quant), the effective context and per-device VRAM
+measured by the router itself.
+
+BAR TEXT:  llama glyph + state — "🦙 <model> <quant>" lit while a model is
+loaded (quant from meta.ftype, e.g. q4/f16), "🦙 idle" muted when only the
+preset is parked, "🦙 down" when the router is unreachable. The emoji is
+fixed-color (Noto Color Emoji); the state color is carried by the label's
+CSS class.
+WIDTH:     the label sits in a FIXED-WIDTH slot so no neighbor moves when
+the loaded model changes — the slot is sized by the widest preset id plus
+a constant reserve for the quant tag, NBSP-filled (plain spaces collapse
+in Pango, the net-rate lesson). The slot width is cached in
+$XDG_RUNTIME_DIR so the down state keeps the same width as the last live
+render. The quant tag only exists for the LOADED model (the router reads
+GGUF metadata at load); unloaded rows simply have no tag.
+TOOLTIP:   one row per preset model — status glyph (● loaded green, ·
+unloaded dim, … transitional amber), the quant tag, slot context and file
+size for the loaded row — plus the GPU's free/total VRAM.
+
+Endpoint: the llama.marg.town service alias (same base URL as the
+pi/opencode "llama" providers) — override with LLAMA_ROUTER_URL.
+Run-once renderer; the module owns "interval" (blank-module trap: a script
+with "interval" set must exit, not loop).
+Used by the "custom/llama" module in .config/waybar/config.
+"""
+
+import json
+import os
+import re
+import ssl
+import time
+import urllib.request
+from urllib.error import URLError
+
+BASE = os.environ.get("LLAMA_ROUTER_URL", "https://llama.marg.town:8080")
+TIMEOUT = 3
+WIDTH_CACHE = f"{os.environ.get('XDG_RUNTIME_DIR', '/tmp')}/waybar-llama/width"
+
+GLYPH = "\U0001f999"  # 🦙
+NBSP = "\u00a0"
+
+# tooltip palette — mirrors style.css's #custom-llama classes
+C_LOADED = "#88bb88"
+C_DIM = "#666670"
+C_LOADING = "#cc9966"
+
+
+def fetch_models():
+    url = f"{BASE}/v1/models"
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as resp:
+        return json.load(resp).get("data", [])
+
+
+def slot_width(models):
+    # fixed label width: widest preset id + reserve for " <quant>" (the
+    # longest realistic tag is bf16) — cached so the down state, which sees
+    # no preset list, renders at the same width as the last live tick
+    width = max((len(m["id"]) for m in models), default=0) + (5 if models else 0)
+    if models:
+        try:
+            os.makedirs(os.path.dirname(WIDTH_CACHE), exist_ok=True)
+            with open(WIDTH_CACHE, "w") as f:
+                f.write(str(width))
+        except OSError:
+            pass
+        return width
+    try:
+        with open(WIDTH_CACHE) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def fill(label, width):
+    # left-justify into the slot; NBSP so Pango can't collapse the padding
+    return label.ljust(width).replace(" ", NBSP) if width else label
+
+
+def fmt_ctx(n):
+    return f"{n // 1024}k" if n and n >= 1024 else str(n or "?")
+
+
+def fmt_gib(nbytes):
+    return f"{nbytes / 2**30:.1f}G"
+
+
+def fmt_params(n):
+    return f"{n / 1e9:.1f}B" if n >= 1e9 else f"{n / 1e6:.0f}M"
+
+
+def quant_tag(meta):
+    # meta.ftype is a human string ("Q4_K - Medium", "F16", "BF16",
+    # "Mostly Q8_0" in older builds) — compact it to q4/f16/bf16/q8
+    for tok in ((meta or {}).get("ftype") or "").replace("-", " ").split():
+        m = re.search(r"([A-Za-z]+)(\d+)", tok)
+        if m:
+            return f"{m.group(1).lower()}{m.group(2)}"
+    return ""
+
+
+def row_markup(m, id_width):
+    value = m.get("status", {}).get("value", "?")
+    meta = m.get("meta") or {}
+    eff = (m.get("memory") or {}).get("effective") or {}
+    pid = m["id"].ljust(id_width)
+    if value == "loaded":
+        extras = []
+        if tag := quant_tag(meta):
+            extras.append(tag)
+        extras.append(f"ctx {fmt_ctx(eff.get('n_ctx'))}")
+        if meta.get("size"):
+            extras.append(fmt_gib(meta["size"]))
+        if meta.get("n_params"):
+            extras.append(fmt_params(meta["n_params"]))
+        return (f'<span foreground="{C_LOADED}">● {pid}</span>'
+                + "  " + "  ".join(extras))
+    if value == "unloaded":
+        return f'<span foreground="{C_DIM}">· {pid}</span>'
+    return f'<span foreground="{C_LOADING}">… {pid}</span>'
+
+
+def render(models=None, err=None):
+    models = models or []
+    width = slot_width(models)
+    if err is not None:
+        return {"text": f"{GLYPH} {fill('down', width)}", "class": "down",
+                "tooltip": f"llama-router unreachable\n{err}"}
+
+    loaded = [m for m in models if m.get("status", {}).get("value") == "loaded"]
+    loading = [m for m in models
+               if m.get("status", {}).get("value") not in ("loaded", "unloaded")]
+
+    if loading:
+        # transitional state: same slot, amber — the class carries the state
+        # so the bar text never changes width mid-load
+        label = ", ".join(m["id"] for m in loading)
+        cls = "loading"
+    elif len(loaded) == 1:
+        tag = quant_tag(loaded[0].get("meta"))
+        label = f"{loaded[0]['id']} {tag}" if tag else loaded[0]["id"]
+        cls = "loaded"
+    elif len(loaded) > 1:
+        label = f"{len(loaded)} loaded"
+        cls = "loaded"
+    else:
+        label = "idle"
+        cls = "idle"
+
+    text = f"{GLYPH} {fill(label, max(width, len(label)))}"
+
+    id_width = max((len(m["id"]) for m in models), default=0)
+    lines = [row_markup(m, id_width) for m in models]
+    for m in loaded:
+        for dev in ((m.get("memory") or {}).get("effective") or {}).get("devices", []):
+            if dev.get("kind") == "device" and dev.get("total"):
+                lines.append(f"<span foreground=\"{C_DIM}\">"
+                             f"{dev.get('name', 'gpu')} vram free "
+                             f"{fmt_gib(dev['free'])} / {fmt_gib(dev['total'])}</span>")
+                break
+
+    return {"text": text, "class": cls, "tooltip": "\n".join(lines)}
+
+
+def main():
+    # one failed probe is not "down" (certs renew, the router restarts) —
+    # retry once before rendering the failure state
+    for attempt in (1, 2):
+        try:
+            models = fetch_models()
+        except (URLError, OSError, json.JSONDecodeError, ValueError) as e:
+            if attempt == 2:
+                print(json.dumps(render(err=f"{type(e).__name__}: {e}")))
+                return
+        else:
+            print(json.dumps(render(models)))
+            return
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()
