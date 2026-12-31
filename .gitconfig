@@ -14,7 +14,6 @@
   rom = rebase origin/master
   romain = rebase origin/main
   st = status
-  nuke = "!f() { git branch -D $1; git push origin :$1; }; f"
   change-commits = "!f() { VAR=$1; OLD=$2; NEW=$3; shift 3; git filter-branch --env-filter \"if [[ \\\"$`echo $VAR`\\\" = '$OLD' ]]; then export $VAR='$NEW'; fi\" $@; }; f "
   recent = branch --sort=-committerdate --format=\"%(committerdate:relative)%09%(refname:short)\"
   set-upstream = !git branch --set-upstream-to=origin/$(git symbolic-ref --short HEAD)
