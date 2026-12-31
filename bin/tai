@@ -34,6 +34,19 @@
 #                             to a plain shell in its panes
 #   tai --no-project          skip the hermes project hook on --new
 #   tai --no-attach           create but don't attach/switch (for scripting)
+#   tai fork [-m model] [name]
+#                             fork the live agent conversation (the current
+#                             tai session when inside tmux, else the cwd's
+#                             project session): the agent pane keeps running
+#                             as the FORK with full context (hermes /branch,
+#                             pi --fork), optionally switching model on the
+#                             fork (hermes /model, pi --model). Hermes parks
+#                             the original conversation in a new fork-<name>
+#                             window; pi leaves it untouched. Hermes
+#                             recompresses against the new model's context
+#                             window on the fork's next turn — no manual
+#                             compress needed. opencode has no fork
+#                             primitive and is not supported.
 #
 # On attach, a session restored from a tmux snapshot (after a reboot, agent
 # panes come back as bare shells) offers to respawn the harness/monitor/ops
@@ -41,7 +54,10 @@
 #
 # Settings (environment): TAI_PROJECTS_DIR (default ~/projects),
 # TAI_HARNESS (default hermes), TAI_ASSUME_YES=1 (auto-accept the
-# snapshot-restore revive prompt).
+# snapshot-restore revive prompt). Fork tuning: TAI_FORK_IDLE_WAIT
+# (seconds to wait for a free hermes input line, default 30),
+# TAI_FORK_PROMPT (input-prompt symbol, default ❯), TAI_FORK_DRY_RUN=1
+# (print the fork's tmux command instead of running it).
 
 projects_root="${TAI_PROJECTS_DIR:-$HOME/projects}"
 default_harness="${TAI_HARNESS:-hermes}"
@@ -247,6 +263,193 @@ hermes_hook() { # $1 = project name, $2 = dir; best-effort
       echo "tai: hermes project hook failed (create/add-folder)" >&2
   fi
 }
+
+# --- fork ------------------------------------------------------------------
+# `tai fork` drives each harness's own fork primitive instead of resuming the
+# same session in a second process: hermes leases a session to one process
+# (a second opener dies on SESSION_NOT_OWNED, verified live 2026-12-01), so
+# the copy is made BY the live pane via /branch — which ends the parent row
+# and releases its lease, leaving the original free to resume elsewhere.
+
+fork_agent_panes() { # $1 = session name; prints "pane_id|title" per live agent pane
+  local pane_id title start_cmd dead harness
+  while IFS='|' read -r pane_id title start_cmd dead; do
+    [ "$dead" = "0" ] || continue
+    case "$title" in
+      */*) continue ;; # agent titles never contain a slash; shell OSC titles do
+      [A-Za-z0-9_-]*:[0-9]) ;;
+      *) continue ;;
+    esac
+    harness="${title%:*}"
+    # The pane must still run its harness launcher: a snapshot-restored agent
+    # slot is a bare shell (empty/shell start command) and is not forkable.
+    [ "$start_cmd" = "$(harness_pane_cmd "$harness")" ] || continue
+    printf '%s|%s\n' "$pane_id" "$title"
+  done < <(tmux list-panes -t "=$1" -F '#{pane_id}|#{pane_title}|#{pane_start_command}|#{pane_dead}' 2>/dev/null)
+}
+
+hermes_input_free() { # $1 = pane; 0 when hermes is idle with an EMPTY input line
+  # Typing /branch over a draft would append to it and submit garbage, so a
+  # populated input line counts as not forkable. On an empty input hermes
+  # renders a GHOST (italic SGR 3m) placeholder or suggestion chip after the
+  # prompt symbol — italic means no real text; plain visible characters after
+  # stripping SGR mean a user draft (verified live: chip = \e[3m\e[38;5;136m).
+  local sym="${TAI_FORK_PROMPT:-❯}" rest plain
+  rest="$(tmux capture-pane -e -p -t "$1" 2>/dev/null | grep -F "$sym" | tail -1)"
+  case "$rest" in
+    *"$sym"*) ;;
+    *) return 1 ;; # no prompt line on screen: mid-turn
+  esac
+  rest="${rest##*"$sym"}"
+  case "$rest" in
+    *$'\x1b[3m'*) return 0 ;; # italic ghost: placeholder or suggestion chip
+  esac
+  plain="$(printf '%s' "$rest" | sed -e 's/\x1b\[[0-9;]*m//g' | tr -d '[:space:]')"
+  [ -z "$plain" ] && return 0
+  case "$plain" in "Type/tobrowse"*) return 0 ;; esac # unstyled placeholder
+  return 1
+}
+
+wait_forkable() { # $1 = pane; wait until hermes is idle with an empty input
+  local i
+  for i in $(seq "${TAI_FORK_IDLE_WAIT:-30}"); do
+    hermes_input_free "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+send_pane() { # $1 = pane, $2 = text; type it, pause, submit — the pause keeps
+  # the trailing Enter a submit instead of a multi-line paste newline
+  tmux send-keys -t "$1" "$2" && sleep 0.5 && tmux send-keys -t "$1" Enter
+}
+
+fork_hermes() { # $1 = pane, $2 = dir, $3 = name, $4 = model ('' = keep), $5 = session
+  local pane="$1" dir="$2" name="$3" model="$4" sess="$5"
+  local parent i note
+
+  if ! wait_forkable "$pane"; then
+    die "hermes pane is mid-turn or its input line holds a draft; clear it and retry"
+  fi
+
+  send_pane "$pane" "/branch $name" || die "could not type into the agent pane"
+  parent=""
+  for i in $(seq 10); do
+    parent="$(tmux capture-pane -p -t "$pane" 2>/dev/null |
+      sed -nE 's/.*Original session:[[:space:]]*//p' | tail -1 | tr -d '[:space:]')"
+    [ -n "$parent" ] && break
+    sleep 1
+  done
+  [ -n "$parent" ] || die "/branch printed no session id — check the agent pane"
+
+  note=""
+  if [ -n "$model" ]; then
+    send_pane "$pane" "/model $model"
+    note=""
+    for i in $(seq 5); do
+      sleep 1
+      if tmux capture-pane -p -t "$pane" 2>/dev/null | grep -q 'Model switched'; then
+        note=" on $model"
+        break
+      fi
+    done
+    [ -n "$note" ] ||
+      echo "tai: warning: no '/model' confirmation on the agent pane — check it" >&2
+  fi
+
+  # Park the original: a resume of the now-unowned parent session.
+  tmux new-window -d -t "=$sess" -n "fork-$name" -c "$dir" \
+    "hermes --resume $parent --in $(printf '%q' "$dir")" ||
+    die "branched, but opening the original's window failed (resume id: $parent)"
+  echo "tai: forked '$name' — the agent pane continues the fork$note"
+  echo "tai: original conversation resumed in window fork-$name ($parent)"
+}
+
+fork_pi() { # $1 = pane (unused: pi sessions are files, forking needs no idle check),
+  # $2 = dir, $3 = name, $4 = model ('' = keep), $5 = session
+  local dir="$2" name="$3" model="$4" sess="$5"
+  local base enc latest cmd
+  base="${PI_CODING_AGENT_SESSION_DIR:-$HOME/.pi/agent/sessions}"
+  # pi encodes a session dir from the cwd: leading / stripped, / \ : -> -,
+  # wrapped in --...-- (pi-coding-agent session-manager.js).
+  enc="--$(printf '%s' "$dir" | sed -e 's#^/##' -e 's#[/\\:]#-#g')--"
+  latest="$(ls -1 "$base/$enc"/*.jsonl 2>/dev/null | tail -1)"
+  [ -n "$latest" ] || die "no pi session found for $dir (looked in $base/$enc)"
+  cmd="pi --fork $(printf '%q' "$latest") --name $(printf '%q' "$name")"
+  [ -n "$model" ] && cmd="$cmd --model $(printf '%q' "$model")"
+  if [ -n "${TAI_FORK_DRY_RUN:-}" ]; then
+    echo "DRY RUN: tmux new-window -t $sess -n fork-$name -c $dir $cmd"
+    return 0
+  fi
+  tmux new-window -d -t "=$sess" -n "fork-$name" -c "$dir" "$cmd" ||
+    die "failed to open the fork window (pi --fork $latest)"
+  echo "tai: forked '$name' into window fork-$name (pi --fork; the original pane is untouched)"
+}
+
+fork_main() { # $@ = args after the "fork" subcommand
+  local model="" name="" sess dir matches count panes pick pane title harness
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -m | --model)
+        [ $# -ge 2 ] || die "-m needs an argument"
+        model="$2"
+        shift 2
+        ;;
+      -h | --help) usage; exit 0 ;;
+      --) shift; break ;;
+      -*) die "unknown fork option: $1" ;;
+      *)
+        [ -z "$name" ] || die "unexpected extra argument: $1"
+        name="$1"
+        shift
+        ;;
+    esac
+  done
+  [ $# -eq 0 ] || die "unexpected extra argument: $1"
+  name="${name:-fork}"
+
+  # Target session: the current one when run inside tmux (tai's shell pane),
+  # else the project session matching the working directory.
+  if [ -n "${TMUX:-}" ]; then
+    sess="$(tmux display-message -p '#S')"
+  else
+    dir="$(resolve_dir "$PWD")"
+    matches="$(sessions_for "$(basename "$dir" | tr . _)")"
+    count="$(printf '%s\n' "$matches" | grep -c .)"
+    case "$count" in
+      0) die "no tai session for $dir (start one with: tai $(basename "$dir"))" ;;
+      1) sess="$matches" ;;
+      *) sess="$(printf '%s\n' "$matches" | fzf --prompt='tai fork session> ')" || exit 0 ;;
+    esac
+  fi
+
+  panes="$(fork_agent_panes "$sess")"
+  [ -n "$panes" ] || die "no live agent pane in tmux session $sess"
+  count="$(printf '%s\n' "$panes" | grep -c .)"
+  if [ "$count" -gt 1 ]; then
+    pick="$(printf '%s\n' "$panes" | cut -d'|' -f2 | fzf --prompt='tai fork pane> ')" || exit 0
+    panes="$(printf '%s\n' "$panes" | grep -F "|$pick")"
+  fi
+  IFS='|' read -r pane title <<<"$panes"
+  harness="${title%:*}"
+  dir="$(tmux display-message -p -t "$pane" '#{pane_current_path}')"
+  [ -d "$dir" ] || die "cannot resolve the agent pane's directory: $dir"
+
+  case "$harness" in
+    hermes) fork_hermes "$pane" "$dir" "$name" "$model" "$sess" ;;
+    pi) fork_pi "$pane" "$dir" "$name" "$model" "$sess" ;;
+    opencode)
+      die "tai fork: opencode has no fork primitive (its session import refuses duplicate ids); supported: hermes, pi"
+      ;;
+    *) die "tai fork: harness '$harness' is not supported (hermes, pi)" ;;
+  esac
+}
+
+if [ "${1:-}" = "fork" ]; then
+  shift
+  fork_main "$@"
+  exit $?
+fi
 
 harness="$default_harness"
 mode="attach" # attach | new | force

@@ -103,11 +103,22 @@ tai --new myproj         # create directory and Git repo; try Hermes project reg
 tai myproj               # attach to a matching session, or create one
 tai -H pi --force myproj # separate session using Pi
 tai .                    # use the current directory
+tai fork                 # fork the live agent conversation (hermes /branch, pi --fork)
+tai fork -m model name   # ... switching the fork to another model
 ```
 
 A missing harness falls back to a shell. `tai-hermes` starts fresh unless
 invoked with `--resume`. A nonzero exit leaves agent/monitor/ops panes for
 inspection; `Ctrl+a e` replaces the selected pane's process.
+
+`tai fork [-m model] [name]` branches the live conversation: the agent pane
+keeps running as the fork with full context (`-m` switches its model), and
+hermes parks the original conversation in a new `fork-<name>` window (pi
+leaves it untouched). Hermes recompresses against the new model's context
+window on the fork's next turn, so a smaller-window model needs no manual
+compress. Supported harnesses: hermes and pi (opencode has no fork
+primitive). Fork tuning: `TAI_FORK_IDLE_WAIT`, `TAI_FORK_PROMPT`,
+`TAI_FORK_DRY_RUN`.
 
 After a reboot, tmux-continuum's auto-restore brings snapshot sessions back
 with bare-shell panes (resurrect relaunches no agent processes). `tai`
