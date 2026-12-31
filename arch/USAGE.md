@@ -161,6 +161,7 @@ post-install.
 | `sway-window` *(helper)* | Shared bin/arch Python module (no extension): maps a tmux client tty or surface pid to its sway window; consumed by `notify-send` and `hermes-follow` |
 | `fish-wrapper` *(internal)* | Spawned by the screensaver's foot window — makes the idle fish dismissible by any mouse motion/keypress without ever auto-locking |
 | `autotile` | workspace re-arranging on demand only (no daemon): `retile` = Mod+Shift+t applies the row grid / master-stack now, Mod+Shift+e swaps halves. Spawns place themselves via `smart-term` (long-axis pre-split) instead |
+| **ghostty** (default terminal) | Mod+Return spawns ghostty via `smart-term`. Clickable URLs: hover with ctrl (outside tmux) or ctrl+shift (inside tmux with `mouse on`) underlines the link, click opens it. Config is a dispatcher in `.config/ghostty/config`: machine-local overrides → `ghostty-base` (shared) → wallust palette (live-reloaded). foot stays installed for the server-based helper windows (launcher, cava, tv, dup) |
 | `dim-inactive` | Dims non-focused windows to 85%, restores on focus; Picture-in-Picture overlays stay opaque |
 | `pip-toggle` | Mod+Ctrl+p: flips the Picture-in-Picture window between tiled-in-the-grid and floating+sticky overlay (all workspaces); remembers the overlay frame |
 | `shot-region` / `shot-full` | Mod+s / Mod+Shift+s screenshots (grim+slurp) → file + clipboard |

@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""smart-term — $mod+Return: open foot in its final tile.
+"""smart-term — $mod+Return: open ghostty in its final tile.
 
 Splits the focused container along its LONG axis first (wide → beside,
-tall → below), then launches foot, so the new terminal is born where it
+tall → below), then launches the terminal, so the new terminal is born where it
 belongs and never needs a post-hoc move. Repeated spawns naturally build
 balanced stacks/grids: each new terminal halves whatever it lands in along
 its long side, so slivers cannot form.
@@ -14,7 +14,7 @@ render). Whole-workspace row grids remain available on demand:
   Mod+Shift+t  apply the grid once   (autotile retile)
   Mod+Shift+e  swap the two halves   (autotile swap)
 
-Floating focus or an empty workspace: no split, plain foot.
+Floating focus or an empty workspace: no split, plain ghostty.
 """
 import subprocess
 import sys
@@ -37,7 +37,7 @@ if node is not None and node.type == "con":
         i3.command(f"split {axis}")
 
 try:
-    subprocess.Popen(["foot"])
+    subprocess.Popen(["ghostty"])
 except OSError as exc:
-    print(f"smart-term: could not launch foot: {exc}", file=sys.stderr)
+    print(f"smart-term: could not launch ghostty: {exc}", file=sys.stderr)
     sys.exit(1)

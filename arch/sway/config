@@ -7,7 +7,7 @@
 
 ######## Basics ########
 set $mod Mod4
-set $term foot
+set $term ghostty  # daily driver (ctrl+click links); foot serves the helper windows
 set $browser firefox
 
 font pango:monospace 12

@@ -338,6 +338,8 @@ link_config_dirs() {
       fi
       printf '\t[>] Linking ghostty config (macOS)\n'
       ln -sf "$dir/.config/ghostty/config" "$ghostty_dir/config"
+      # the entry config includes its shared base by relative path
+      ln -sf "$dir/.config/ghostty/ghostty-base" "$ghostty_dir/ghostty-base"
     else
       link_config_dir ghostty
     fi

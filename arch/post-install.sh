@@ -660,6 +660,12 @@ install -d -o "$TARGET_USER" -g "$TARGET_USER" "$WP_DROPIN_DIR"
 WP_DROPIN="$WP_DROPIN_DIR/51-bt-a2dp-only.conf"
 [[ -e $WP_DROPIN && ! -L $WP_DROPIN ]] && mv "$WP_DROPIN" "$WP_DROPIN.pre-symlink"
 ln -sfn "/home/$TARGET_USER/dot-files/arch/wireplumber/51-bt-a2dp-only.conf" "$WP_DROPIN"
+# ghostty machine-local overrides include — a stub so the include in
+# .config/ghostty/config resolves on fresh installs (fonts go here; see the
+# dispatcher comment in .config/ghostty/config).
+GHOSTTY_LOCAL="/home/$TARGET_USER/.local/state/ghostty/local"
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "$(dirname "$GHOSTTY_LOCAL")"
+[[ -e $GHOSTTY_LOCAL ]] || printf '# machine-local ghostty overrides (host state — NOT in the repo)\n' > "$GHOSTTY_LOCAL"
 # Global prep commands: wake the display when a Moonlight client connects;
 # lock the session when it disconnects (the Mod+Shift+L path — start-force
 # shows the swaylock sign-in view immediately and no-ops when swaylock is

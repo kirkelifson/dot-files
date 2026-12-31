@@ -55,7 +55,7 @@ import time
 import i3ipc
 
 TERMINALS = {
-    "foot", "footclient", "org.wezfurlong.wezterm", "Alacritty", "alacritty",
+    "foot", "footclient", "ghostty", "org.wezfurlong.wezterm", "Alacritty", "alacritty",
     "kitty", "com.mitchellh.ghostty", "st", "st-256color", "xterm",
     "xterm-256color", "URxvt", "urxvt", "terminator", "konsole",
 }

@@ -144,6 +144,7 @@ sddm
 sway
 waybar
 foot
+ghostty  # daily-driver terminal (ctrl+click links); foot stays for the server-based helper windows
 wofi
 mako
 libnotify

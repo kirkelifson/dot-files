@@ -38,7 +38,7 @@ STATE = Path.home() / ".local/state/sway/session.json"
 EXTRA_EXCLUDE = Path.home() / ".local/state/sway/session-exclude"
 DEFAULT_EXCLUDE = {"launcher"}
 BROWSERS = {"firefox", "chromium"}  # one launch per browser; its own session store reopens the rest
-TERMINALS = {"foot"}
+TERMINALS = {"foot", "ghostty"}
 WAIT_TIMEOUT = 6  # seconds to wait for a launched window to map
 
 
