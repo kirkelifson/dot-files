@@ -14,6 +14,7 @@
 #
 # Usage:
 #   screenwatch ocr <image>                    # OCR (PPM gets 2x upscale), print text
+#   screenwatch where <pattern> <image>        # where on screen: pixel box + center + % per matching line
 #   screenwatch shot [-o out.png] [--qmp sock] # macOS screen, or a QEMU VM console
 #   screenwatch wait <pattern> -- <shot cmd>   # poll: run <shot cmd>, OCR, until <pattern>
 #        [--timeout S] [--every S] [--b64]
@@ -84,6 +85,62 @@ ocr_file() {
 
 cmd=${1:-}; shift || true
 case $cmd in
+  where)
+    pattern=${1:-}; img=${2:-}
+    [[ -n $pattern && -f $img ]] || usage
+    up=$(upscale2x "$img")
+    scale=1; [[ $up != "$img" ]] && scale=2
+    tsv=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
+    tesseract "$up" stdout --psm 11 tsv 2>/dev/null > "$tsv"
+    python3 - "$tsv" "$pattern" "$scale" "$img" <<'PYEOF'
+import struct, sys
+tsv, pattern, scale, img = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3]), sys.argv[4]
+# original image dimensions for percentages: PNG IHDR or PPM header
+with open(img, "rb") as f:
+    head = f.read(33)
+if head[:8] == b"\x89PNG\r\n\x1a\n":
+    w, h = struct.unpack(">II", head[16:24])
+elif head[:2] == b"P6":
+    parts, pos, data = [], 2, head + open(img, "rb").read()[33:]
+    # re-parse properly from the full file
+    data = open(img, "rb").read()
+    tok, pos = [], 2
+    while len(tok) < 3:
+        while data[pos:pos+1].isspace(): pos += 1
+        if data[pos:pos+1] == b"#":
+            pos = data.index(b"\n", pos) + 1; continue
+        end = pos
+        while not data[end:end+1].isspace(): end += 1
+        tok.append(data[pos:end]); pos = end
+    w, h = int(tok[0]), int(tok[1])
+else:
+    w = h = 0
+rows = [l.split("\t") for l in open(tsv).read().splitlines()[1:] if l.strip()]
+lines = {}
+for r in rows:
+    if len(r) < 12 or r[11].strip() == "" or r[10] == "-1":
+        continue
+    key = (r[2], r[3], r[4])  # block, par, line
+    left, top, wd, ht = int(r[6]), int(r[7]), int(r[8]), int(r[9])
+    e = lines.setdefault(key, {"words": [], "l": left, "t": top, "r": left+wd, "b": top+ht})
+    e["words"].append(r[11])
+    e["l"], e["t"] = min(e["l"], left), min(e["t"], top)
+    e["r"], e["b"] = max(e["r"], left+wd), max(e["b"], top+ht)
+found = 0
+for e in lines.values():
+    line = " ".join(e["words"])
+    if pattern not in line.lower():
+        continue
+    l, t, rt, b = (v // scale for v in (e["l"], e["t"], e["r"], e["b"]))
+    cx, cy = (l+rt)//2, (t+b)//2
+    pct = f" ({100*l//w}% from left, {100*t//h}% from top)" if w and h else ""
+    print(f'{line}\n  box x={l} y={t} w={rt-l} h={b-t}  center=({cx},{cy}){pct}')
+    found += 1
+if not found:
+    print("not found"); sys.exit(1)
+PYEOF
+    rm -f "$tsv"
+    ;;
   shot)
     out=${SCREENWATCH_OUT:-$HOME/.cache/screenwatch.png}; qmp=""
     while [[ $# -gt 0 ]]; do
