@@ -65,7 +65,7 @@
         "qwen3.8-35b-a3b": {
           "name": "Qwen3.8 35B-A3B (local, thinking)",
           "limit": {
-            "context": 65536,
+            "context": 262144,
             "output": 16384
           }
         },

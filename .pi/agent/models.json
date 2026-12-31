@@ -50,7 +50,7 @@
         {
           "id": "qwen3.8-35b-a3b",
           "name": "Qwen3.8 35B-A3B (local, thinking)",
-          "contextWindow": 65536,
+          "contextWindow": 262144,
           "maxTokens": 16384
         },
         {
