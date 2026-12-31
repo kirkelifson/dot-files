@@ -124,6 +124,16 @@ current behavior.
     the rest. Guardrails: dedicated runner user (never `xtc`), rootless
     podman, concurrency 1 for VM jobs, own repos only, and runner storage
     on a pruned schedule (host disk is 83% full).
+42. **Per-window identity in `bin/arch/sway-window` when one terminal owns
+    several windows.** ghostty spawns every window from ONE process, so
+    `window_for_tty`/`window_for_pid` (holds_tty / surface-pid matching)
+    match every window of that terminal and return the first in tree order —
+    a toast click can focus the WRONG window when two ghostty windows exist
+    (seen live: `tai . ~/dot-files` and `hermes ~/s/preferredathlete`, both
+    pid 3049). The linux-notify plugin works around it with title matching
+    (`windows_by_title`); `tmux-agent-state` and `hermes-follow` still use
+    `window_for_tty` and can mis-target until this is fixed (e.g. tiebreak
+    matching windows by the tty-holding process's cwd against the title).
 
 ## Done register (numbers kept for cross-references)
 

@@ -15,18 +15,39 @@ they locate this file relative to their own realpath).
 Read-only: no notification, focus, or IPC writes here.
 """
 
+import glob
 import json
 import os
+import re
 import subprocess
 
 DEPTH_CAP = 6  # foobar: shell -> tmux server -> client -> foot -> mpv … chain
 
 
+def _socket():
+    """$SWAYSOCK when it exists, else the newest sway-ipc socket for this uid.
+
+    Headless callers (the hermes gateway, cron units) inherit no SWAYSOCK,
+    and swaymsg itself never discovers the socket — without this fallback
+    every lookup dies here for exactly the senders that need target-side
+    workspace resolution (the gateway sends the approval toasts).
+    """
+    sock = os.environ.get("SWAYSOCK")
+    if sock and os.path.exists(sock):
+        return sock
+    candidates = glob.glob(f"/run/user/{os.getuid()}/sway-ipc.*")
+    return max(candidates, key=os.path.getmtime) if candidates else None
+
+
 def sway_tree():
     """The full sway tree, {} when swaymsg is missing or unusable (fail-open)."""
+    env = dict(os.environ)
+    sock = _socket()
+    if sock:
+        env["SWAYSOCK"] = sock
     try:
         out = subprocess.run(["swaymsg", "-t", "get_tree"],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, timeout=10, env=env)
         return json.loads(out.stdout or "{}")
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
@@ -80,7 +101,10 @@ def window_for_pid(tree, pid):
     """(con_id, title, workspace-num) of the sway window whose surface pid is
     `pid`, else (None, None, None). Same walk as window_for_tty: consumers
     that jump on click (bin/arch/notify-jump via bin/arch/notify-send) need
-    the container id, not just the workspace number."""
+    the container id, not just the workspace number. CAVEAT: a terminal may
+    own SEVERAL windows from one process (ghostty spawns every window from a
+    single pid), and this first-match walk cannot tell them apart — callers
+    that must land on a specific window should prefer windows_by_title."""
     def walk(node, num):
         if node.get("type") == "workspace" and isinstance(node.get("num"), int):
             num = node["num"]
@@ -95,3 +119,39 @@ def window_for_pid(tree, pid):
         return None
 
     return walk(tree, None) or (None, None, None)
+
+
+TERMINAL_APP_IDS = {
+    "com.mitchellh.ghostty", "foot", "footclient", "Alacritty", "kitty",
+    "org.wezfurlong.wezterm", "st-256color", "st", "urxvt", "termite",
+}
+
+
+def windows_by_title(tree, pattern=None):
+    """[(con_id, title, workspace-num, app_id)] of terminal windows.
+
+    The window's TITLE is the only per-window identity a terminal that
+    multiplexes windows over one process leaves in the tree — window titles
+    are app-controlled ("hermes ~/src/proj" from the TUI, "app . ~/dir" from
+    tmux clients), so consumers match them instead of pids. Optional
+    `pattern` filters titles (re.search). Xwayland windows carry their class
+    in window_properties, not app_id.
+    """
+    rx = re.compile(pattern) if pattern else None
+    out = []
+
+    def walk(node, num):
+        if node.get("type") == "workspace" and isinstance(node.get("num"), int):
+            num = node["num"]
+        if node.get("type") in ("con", "floating_con"):
+            app = node.get("app_id") or (node.get("window_properties") or {}).get("class")
+            if app in TERMINAL_APP_IDS:
+                title = node.get("name") or ""
+                if rx is None or rx.search(title):
+                    ws = num if isinstance(num, int) and num >= 1 else None
+                    out.append((node["id"], title, ws, app))
+        for child in node.get("nodes", []) + node.get("floating_nodes", []):
+            walk(child, num)
+
+    walk(tree, None)
+    return out

@@ -25,11 +25,32 @@ EOFs without an action, I exit quietly — a click helper must never cost
 the notification it decorates.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import subprocess
 import sys
 
 REAL = "/usr/bin/notify-send"
+
+# Shared sway socket discovery (bin/arch/sway-window, the somafm loader
+# pattern): gateway/plugin callers spawn me with no SWAYSOCK, and swaymsg
+# itself never discovers the socket — without this the click's focus command
+# would silently no-op.
+_repo = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader("sway_window", os.path.join(_repo, "sway-window"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+sway_window = importlib.util.module_from_spec(_spec)
+_loader.exec_module(sway_window)
+
+
+def _sway_env():
+    env = dict(os.environ)
+    sock = sway_window._socket()
+    if sock:
+        env.setdefault("SWAYSOCK", sock)
+    return env
 
 
 def parse(argv):
@@ -62,10 +83,11 @@ def parse(argv):
 
 
 def jump(con_id, workspace):
+    env = _sway_env()
     if con_id is not None:
         try:
             r = subprocess.run(["swaymsg", f"[con_id={con_id}] focus"],
-                               capture_output=True, timeout=10).returncode
+                               capture_output=True, timeout=10, env=env).returncode
             if r == 0:
                 return
         except (OSError, subprocess.SubprocessError):
@@ -73,7 +95,7 @@ def jump(con_id, workspace):
     if workspace is not None:  # stale container, or no container ever known
         try:
             subprocess.run(["swaymsg", f"workspace number {workspace}"],
-                           capture_output=True, timeout=10)
+                           capture_output=True, timeout=10, env=env)
         except (OSError, subprocess.SubprocessError):
             pass
 
