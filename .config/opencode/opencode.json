@@ -18,15 +18,38 @@
         }
       }
     },
-    "llama": {
+    "llama-prometheus": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "llama.cpp router (local)",
+      "name": "llama.cpp router (prometheus)",
+      "options": {
+        "baseURL": "https://llama-prometheus.marg.town:8080/v1"
+      },
+      "models": {
+        "qwen3.8-35b-distill": {
+          "name": "Qwen3.8 35B-A3B Distill (local, thinking, vision)",
+          "limit": {
+            "context": 262144,
+            "output": 16384
+          }
+        },
+        "muse-glimmer-1.5-30b": {
+          "name": "Muse Glimmer 1.5 30B (local, thinking, text-only)",
+          "limit": {
+            "context": 262144,
+            "output": 16384
+          }
+        }
+      }
+    },
+    "llama-xeno": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama.cpp router (xeno)",
       "options": {
         "baseURL": "https://llama.marg.town:8080/v1"
       },
       "models": {
         "qwen3.8-35b-a3b": {
-          "name": "Qwen3.8 35B-A3B (local, thinking)",
+          "name": "Qwen3.8 35B-A3B (local, thinking, vision)",
           "limit": {
             "context": 262144,
             "output": 16384
@@ -40,7 +63,7 @@
           }
         },
         "gemma-4-e4b": {
-          "name": "Gemma 4 E4B (local, quick)",
+          "name": "Gemma 4 E4B (local, quick, vision, audio)",
           "limit": {
             "context": 131072,
             "output": 16384
