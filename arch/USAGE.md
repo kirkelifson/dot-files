@@ -253,7 +253,8 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
   flag doesn't repair these on rerun. Verify downloads independently and
   move incomplete files aside before retrying.
 - `lmstudio-sync status`, `install`, `load` and `catalog` target LM Studio
-  separately. `lmstudio-catalog.py` browses staff picks and Hugging Face.
+  separately (OPTIONAL — no longer a default provider; clients use llama.cpp
+  routers). `lmstudio-catalog.py` browses staff picks and Hugging Face.
 
 ## System maintenance
 
