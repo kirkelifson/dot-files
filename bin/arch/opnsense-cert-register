@@ -40,6 +40,7 @@ NAME = os.environ.get("TLS_NAME", "hermes.marg.town")
 SFTP_PORT = os.environ.get("TLS_SFTP_PORT", "22")
 SFTP_USER = os.environ.get("USER", "xtc")
 CERT_DIR = pathlib.Path(os.environ.get("TLS_CERT_DIR", str(HOME / "certs" / NAME)))
+CERT_DIR.mkdir(parents=True, exist_ok=True)  # the OPNsense SFTP push does not mkdir
 RESTART_UNIT = os.environ.get("TLS_RESTART_UNIT", "")
 
 
@@ -49,6 +50,12 @@ def die(msg: str) -> None:
 
 
 def lan_ip() -> str:
+    if sys.platform == "darwin":  # macOS has no `ip`; ask the primary interface
+        out = subprocess.run(["ipconfig", "getifaddr", "en0"],
+                             capture_output=True, text=True).stdout.strip()
+        if out:
+            return out
+        die("could not determine the LAN IP (en0 has no IPv4 address?)")
     out = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"],
                          capture_output=True, text=True).stdout
     for field in out.split():

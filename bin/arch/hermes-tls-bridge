@@ -18,7 +18,11 @@ CERT_BASE = pathlib.Path.home() / ".config" / "hermes-tls"
 
 
 def cert_pair() -> tuple[pathlib.Path, pathlib.Path]:
-    candidates = [CERT_BASE, CERT_BASE / "hermes.marg.town"]
+    # flat layout, or any <service-alias>/ subdir (name is whatever TLS_NAME the
+    # cert was registered under — never hardcode it). Newest wins on renewals.
+    candidates = [CERT_BASE] + sorted(
+        (d for d in CERT_BASE.iterdir() if d.is_dir()),
+        key=lambda d: d.stat().st_mtime, reverse=True)
     pairs = [(d / "fullchain.pem", d / "key.pem") for d in candidates
              if (d / "fullchain.pem").exists() and (d / "key.pem").exists()]
     if not pairs:
