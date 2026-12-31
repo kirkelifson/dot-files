@@ -18,7 +18,8 @@ on:
       - "arch/archinstall/user_configuration.json"
       - "arch/build-iso.sh"
       - "arch/test/qmp.py"
-      - ".github/workflows/iso-smoke.yml"
+      # Editing this workflow must NOT trigger the ~40-min ISO build; dispatch
+      # it manually when a workflow change needs a real smoke run.
   workflow_dispatch:
 
 jobs:
