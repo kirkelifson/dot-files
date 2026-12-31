@@ -2,6 +2,8 @@
 #   pkg rquery -a '%n' | awk -v check=FreeBSD -f packages/names.awk - packages/freebsd.txt
 # Test FILENAME, not NR == FNR: an empty catalog must fail every lookup.
 check && FILENAME == "-" { available[$0] = 1; next }
+# archiso package lists may carry "!pkg" removal entries — never a lookup.
+check && $0 ~ /^!/ { next }
 {
     sub(/#.*/, "")
     sub(/^[[:space:]]+/, "")
