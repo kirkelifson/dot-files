@@ -70,10 +70,14 @@ else
 fi
 # The work tree lives on a tmpfs: mkarchiso re-reads and re-compresses it
 # repeatedly and throws it away after every build. 12g is a ceiling, not a
-# reservation; this profile's work tree peaks around 4g.
-# shellcheck disable=SC2054  # /work:rw,size=12g is docker/podman tmpfs syntax
+# reservation; this profile's work tree peaks around 4g. exec must be
+# explicit: docker/podman default tmpfs mounts to noexec, and mkarchiso
+# pacstraps + chroots into the airootfs under /work, so a noexec work tree
+# fails every pacman hook with "call to execv failed (Permission denied)"
+# and the build dies on the missing initramfs.
+# shellcheck disable=SC2054  # /work:... is docker/podman tmpfs syntax
 args=(--rm --platform linux/amd64 --privileged --security-opt seccomp=unconfined
-      --tmpfs /work:rw,size=12g
+      --tmpfs /work:rw,exec,nosuid,nodev,size=12g
       -v "$PWD/iso:/profile:ro" -v "$PWD/$out:/out" -v "$PWD/iso/.pkg-cache:/var/cache/pacman/pkg")
 if [[ ${1:-} == --shell ]]; then
   exec "${container[@]}" run -it "${args[@]}" archlinux:latest bash
