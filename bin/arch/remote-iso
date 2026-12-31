@@ -28,13 +28,13 @@ case "${1:-}" in
   *) echo "usage: bin/arch/remote-iso [--fetch]" >&2; exit 2 ;;
 esac
 
-# 1. sync the repo working tree (no .git, no build outputs, no caches)
+# 1. sync the repo working tree via tar-over-ssh (no rsync dependency on
+#    either side); full copy each build — the tree is a few MB without .git
 echo "[remote-iso] syncing repo to $REMOTE:$REMOTE_DIR"
-ssh "$REMOTE" "mkdir -p '$REMOTE_DIR'"
-rsync -a --delete \
-  --exclude .git --exclude 'arch/iso/out/' --exclude 'arch/iso/.pkg-cache/' \
-  --exclude 'arch/test/' \
-  "$REPO_DIR/" "$REMOTE:$REMOTE_DIR/"
+ssh "$REMOTE" "rm -rf '$REMOTE_DIR' && mkdir -p '$REMOTE_DIR'"
+tar -C "$REPO_DIR" --exclude .git --exclude 'arch/iso/out' \
+  --exclude 'arch/iso/.pkg-cache' --exclude 'arch/test' \
+  -cf - . | ssh "$REMOTE" "tar -C '$REMOTE_DIR' -xf -"
 
 # 2. credentials ride the build only — deleted from the remote afterwards
 scp -q "$CREDS" "$REMOTE:$REMOTE_DIR/arch/archinstall/user_credentials.json"
