@@ -53,8 +53,8 @@ def machine():
         accel, cpu = 'kvm', 'host'
     else:
         raise RuntimeError('Native Linux tests require x86_64 KVM')
-    smp = int(os.environ.get('VM_SMP', '4'))
-    mem = int(os.environ.get('VM_MEM', '4096'))
+    smp = int(os.environ.get('VM_SMP', '8'))
+    mem = int(os.environ.get('VM_MEM', '8192'))
     code, template = firmware()
     stage(f'{accel}, {smp} CPUs, {mem} MiB, {code}')
     return ['qemu-system-x86_64', '-machine', 'q35', '-accel', accel, '-cpu', cpu,
@@ -118,7 +118,12 @@ def ssh(endpoint, command, *, data=None, timeout=25):
 
 def wait_for(read, seconds, label, interval=2):
     deadline = time.monotonic() + seconds
+    reported = -30.0  # first progress line at 30s
     while time.monotonic() < deadline:
+        waited = seconds - (deadline - time.monotonic())
+        if waited - reported >= 30:
+            stage(f'waiting for {label} ({waited:.0f}s elapsed)')
+            reported = waited
         try:
             result = read()
             if result:
@@ -178,6 +183,42 @@ def check_post(log):
         raise ValueError('Missing or unsuccessful post-install completion')
 
 
+def smoke(command, template, image):
+    shutil.copyfile(template, STATE / 'vars.fd')
+    # The live session never touches the disk: keep it small instead of sparse-64G.
+    subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(STATE / 'disk.qcow2'), '2G'], check=True)
+    with launch([*command, '-cdrom', str(image), '-boot', 'once=d']) as q:
+        wait_for(lambda: ssh('live', 'true') is not None, 900, 'live ISO ssh')
+        stage('Asserting the live guest over SSH (never OCR)')
+        # autostart may lag sshd on fast boots (page-cache-warm ISO boots in
+        # ~25s): poll guest-side instead of failing the first reachable instant.
+        # installer.py is deliberately NOT +x on the live image (autostart runs
+        # it via python3; profiledef only grants 755 to autostart.sh).
+        ssh('live', 'for i in $(seq 1 60); do '
+                    'test -s /root/.ssh/authorized_keys && pgrep -f autostart.sh >/dev/null '
+                    '&& test -s /root/installer.py && exit 0; sleep 5; done; exit 1',
+            timeout=330)
+        stage('Live boot verified; powering off')
+        ssh('live', 'systemctl poweroff --no-block')
+    stage('Smoke validation passed')
+
+
+def clear_stale_state():
+    """Smoke never depends on a previous run: drop its runtime state but keep
+    iso/ and key/ so a failed smoke can rerun without rebuilding the ISO."""
+    pid_file = STATE / 'qemu.pid'
+    if pid_file.is_file():
+        try:
+            os.kill(int(pid_file.read_text()), 0)
+        except (ValueError, ProcessLookupError):
+            pass  # stale pid
+        else:
+            sys.exit('A guest from a previous run is still alive; stop it first')
+        pid_file.unlink()
+    for name in ('vars.fd', 'disk.qcow2', 'qmp.sock', 'known_hosts'):
+        (STATE / name).unlink(missing_ok=True)
+
+
 def run(command, template, image):
     shutil.copyfile(template, STATE / 'vars.fd')
     subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(STATE / 'disk.qcow2'), '64G'], check=True)
@@ -224,19 +265,24 @@ def run(command, template, image):
 
 
 def main():
-    if os.environ.get('CI') or sys.argv[1:] not in (['preflight'], ['all']):
-        sys.exit('Local only: run-vm-test.sh {preflight|all}')
+    if os.environ.get('CI') or sys.argv[1:] not in (['preflight'], ['smoke'], ['all']):
+        sys.exit('Local only: run-vm-test.sh {preflight|smoke|all}')
     command, template = machine()
     if sys.argv[1] == 'preflight':
         return
     image, = (STATE / 'iso').glob('*.iso')
     if not (STATE / 'key').is_file() or not image.stat().st_size or STATE.is_symlink():
         sys.exit('Build a fresh test image with arch/build-iso.sh --vm')
-    if any(os.path.lexists(STATE / name) for name in ('qemu.pid', 'vars.fd', 'disk.qcow2', 'qmp.sock', 'known_hosts')):
+    if sys.argv[1] == 'smoke':
+        clear_stale_state()
+    elif any(os.path.lexists(STATE / name) for name in ('qemu.pid', 'vars.fd', 'disk.qcow2', 'qmp.sock', 'known_hosts')):
         sys.exit('Refusing to reuse guest state; prepare a fresh VM workspace')
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, lambda *_: sys.exit(1))
-    run(command, template, image)
+    if sys.argv[1] == 'smoke':
+        smoke(command, template, image)
+    else:
+        run(command, template, image)
 
 
 if __name__ == '__main__':

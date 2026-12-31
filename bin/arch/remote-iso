@@ -17,6 +17,8 @@ case ${1:-} in
     base=${REMOTE_VM_DIR:-dot-files-kvm}
     prep=--prep-vm
     output=../test/vm/iso
+    vm_stage=${VM_STAGE:-all}
+    [[ $vm_stage == all || $vm_stage == smoke ]] || exit 2
     smp=${VM_SMP:-8}; mem=${VM_MEM:-8192}
     [[ $smp =~ ^[1-9][0-9]{0,2}$ && $mem =~ ^[1-9][0-9]{2,5}$ ]] || exit 2 ;;
   *) echo "usage: $0 [--build|--fetch]" >&2; exit 2 ;;
@@ -93,7 +95,8 @@ ssh "$host" "cd $run && ./arch/build-iso.sh $prep"
 echo "[$SECONDS s] sudo mkarchiso on $host (interactive, fresh work directory)"
 ssh -t "$host" "cd $run/arch/iso && sudo mkarchiso -v -r -w ../../work -o $output ."
 if [[ $mode == vm ]]; then
-  ssh "$host" "cd $run && env VM_SMP=$smp VM_MEM=$mem ./arch/test/run-vm-test.sh all"
+  echo "[$SECONDS s] Running the $vm_stage guest validation on $host"
+  ssh "$host" "cd $run && env VM_SMP=$smp VM_MEM=$mem ./arch/test/run-vm-test.sh $vm_stage"
 else
   # Publish only a single nonempty artifact. A failed transfer can be retried.
   ssh "$host" "cd $run && test -s arch/iso/out/*.iso && mv -fT arch/iso/out/*.iso ../latest.iso"
