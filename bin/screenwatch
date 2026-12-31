@@ -84,25 +84,24 @@ ocr_file() {
 }
 
 cmd=${1:-}; shift || true
-case $cmd in
-  where)
-    pattern=${1:-}; img=${2:-}
-    [[ -n $pattern && -f $img ]] || usage
-    up=$(upscale2x "$img")
-    scale=1; [[ $up != "$img" ]] && scale=2
-    tsv=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
-    tesseract "$up" stdout --psm 11 tsv 2>/dev/null > "$tsv"
-    python3 - "$tsv" "$pattern" "$scale" "$img" <<'PYEOF'
+
+# Shared: OCR with word bounding boxes, group into lines, match pattern.
+# Emits per matching line: mode=where → human line + box; mode=boxes → "x y w h".
+locate() {
+  local pattern=$1 img=$2 mode=$3 up scale tsv
+  up=$(upscale2x "$img")
+  scale=1; [[ $up != "$img" ]] && scale=2
+  tsv=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
+  tesseract "$up" stdout --psm 11 tsv 2>/dev/null > "$tsv"
+  python3 - "$tsv" "$pattern" "$scale" "$img" "$mode" <<'PYEOF'
 import struct, sys
 tsv, pattern, scale, img = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3]), sys.argv[4]
-# original image dimensions for percentages: PNG IHDR or PPM header
+mode = sys.argv[5]
 with open(img, "rb") as f:
     head = f.read(33)
 if head[:8] == b"\x89PNG\r\n\x1a\n":
     w, h = struct.unpack(">II", head[16:24])
 elif head[:2] == b"P6":
-    parts, pos, data = [], 2, head + open(img, "rb").read()[33:]
-    # re-parse properly from the full file
     data = open(img, "rb").read()
     tok, pos = [], 2
     while len(tok) < 3:
@@ -132,14 +131,37 @@ for e in lines.values():
     if pattern not in line.lower():
         continue
     l, t, rt, b = (v // scale for v in (e["l"], e["t"], e["r"], e["b"]))
-    cx, cy = (l+rt)//2, (t+b)//2
-    pct = f" ({100*l//w}% from left, {100*t//h}% from top)" if w and h else ""
-    print(f'{line}\n  box x={l} y={t} w={rt-l} h={b-t}  center=({cx},{cy}){pct}')
+    if mode == "boxes":
+        print(f"{l} {t} {rt-l} {b-t}")
+    else:
+        cx, cy = (l+rt)//2, (t+b)//2
+        pct = f" ({100*l//w}% from left, {100*t//h}% from top)" if w and h else ""
+        print(f'{line}\n  box x={l} y={t} w={rt-l} h={b-t}  center=({cx},{cy}){pct}')
     found += 1
 if not found:
-    print("not found"); sys.exit(1)
+    sys.exit(1)
 PYEOF
-    rm -f "$tsv"
+  rm -f "$tsv"
+}
+
+case $cmd in
+  where)
+    pattern=${1:-}; img=${2:-}
+    [[ -n $pattern && -f $img ]] || usage
+    locate "$pattern" "$img" where || { echo "not found"; exit 1; }
+    ;;
+  highlight)
+    pattern=${1:-}; img=${2:-}
+    [[ -n $pattern && -f $img ]] || usage
+    boxes=$(locate "$pattern" "$img" boxes) || { echo "not found"; exit 1; }
+    command -v magick >/dev/null || { echo "error: highlight needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
+    out="${img%.*}-highlighted.png"
+    draw=""
+    while read -r l t w h; do
+      draw+=" rectangle $l,$t $((l+w)),$((t+h))"
+    done <<< "$boxes"
+    magick "$img" -stroke red -strokewidth 4 -fill none -draw "$draw" "$out" 2>/dev/null \
+      && echo "highlighted: $out"
     ;;
   shot)
     out=${SCREENWATCH_OUT:-$HOME/.cache/screenwatch.png}; qmp=""
