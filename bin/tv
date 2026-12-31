@@ -30,6 +30,14 @@
 #   tv ws <name>       context-sensitive TV workspace: from the desktop, move
 #                      the focused window to it (created + bound to the TV
 #                      output on first use); from the TV, switch to it.
+#   tv focus <ws> [more...]
+#                      show workspace(s) on the TV: bind them there and
+#                      relocate existing ones (games on 8/9 land on the TV);
+#                      ends focused on the last name.
+#   tv game [ws]       the game button: show the game workspace (default 9 —
+#                      the sway config pins steam windows there); if 8 or 9
+#                      already has windows, just show it, otherwise launch
+#                      Steam Big Picture on it.
 #   tv yt <name|url|id>...
 #                      wake the TV if needed, open YouTube on it, play the
 #                      first stream and queue the rest (names in tv-streams).
@@ -530,6 +538,78 @@ cmd_stats() { # [WxH@R] [ws...] — focus the TV's btm dashboard; extend first
     ensure_awake
 }
 
+cmd_focus() { # tv focus <ws> [more...] — show workspace(s) on the TV output
+    # Bind + relocate (the bind alone only affects creation — an existing
+    # numbered workspace stays put without the explicit move), then focus.
+    # Ends on the LAST name, so `tv focus 8 9` leaves the TV showing 9.
+    [ $# -ge 1 ] || die "usage: tv focus <ws> [more...]"
+    out=$(headless_outputs | head -n 1)
+    [ -n "$out" ] || die "no TV output — run: tv stats"
+    for ws in "$@"; do
+        sway workspace "$ws" output "$out" >/dev/null
+        if ws_misplaced "$ws" "$out"; then
+            sway workspace "$ws" >/dev/null
+            sway "move workspace to output $out" >/dev/null
+        fi
+        sway workspace "$ws" >/dev/null
+    done
+    echo "focused $* on $out"
+}
+
+ws_windows() { # $1 = workspace name -> count of real windows on it (0 if absent)
+    swaymsg -t get_tree -r 2>/dev/null | python3 -c '
+import json, sys
+want = sys.argv[1]
+count = 0
+
+def count_windows(n):
+    c = 1 if (n.get("app_id") or n.get("window_properties")) else 0
+    for ch in n.get("nodes", []) + n.get("floating_nodes", []):
+        c += count_windows(ch)
+    return c
+
+def walk(n):
+    global count
+    if n.get("type") == "workspace" and n.get("name") == want:
+        count = count_windows(n)
+        return True
+    for ch in n.get("nodes", []) + n.get("floating_nodes", []):
+        if walk(ch):
+            return True
+    return False
+
+walk(json.load(sys.stdin))
+print(count)
+' "$1"
+}
+
+cmd_game() { # tv game [ws] — show the game workspace, or bring up Steam BPM
+    # The sway config pins every steam window to ws 9 (for_window class
+    # steam), so 9 is the default; `tv game 8` forces 8 for non-steam games.
+    ws="${1:-9}"
+    other=8
+    [ "$ws" = 8 ] && other=9
+    out=$(headless_outputs | head -n 1)
+    [ -n "$out" ] || die "no TV output — run: tv stats"
+    if [ "$(ws_windows "$ws")" -gt 0 ]; then
+        cmd_focus "$ws"
+    elif [ "$(ws_windows "$other")" -gt 0 ]; then
+        cmd_focus "$other"
+        ws=$other
+    else
+        cmd_focus "$ws"                # bind + focus: steam maps onto it
+        swaymsg exec "setsid steam steam://open/bigpicture" >/dev/null 2>&1
+        echo "steam launching on $ws ($out) — first start can take ~30s"
+        i=0
+        while [ "$i" -lt 80 ]; do
+            [ "$(ws_windows "$ws")" -gt 0 ] && break
+            i=$((i + 1)); sleep 0.5
+        done
+        sway '[class="(?i)^steam$"] fullscreen enable' >/dev/null 2>&1
+    fi
+    echo "game view: $ws on $out"
+}
+
 cmd_ws() { # tv ws <name> — context-sensitive TV workspace:
     #   from the desktop: move the focused window there (workspace created
     #     on first use and bound to the TV output, so it always appears there)
@@ -554,8 +634,10 @@ case "${1:-}" in
     extend) shift; cmd_extend "$@" ;;
     stats)  shift; cmd_stats "$@" ;;
     ws)     shift; cmd_ws "$@" ;;
+    focus)  shift; cmd_focus "$@" ;;
+    game)   shift; cmd_game "$@" ;;
     yt)     shift; cmd_yt "$@" ;;
     mute)   shift; cmd_mute "$@" ;;
     off)    shift; cmd_off ;;
-    *) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats [WxH@R] [ws...]|ws <name>|yt <name|url|id>...|mute [on|off]|off}" ;;
+    *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats [WxH@R] [ws...]|ws <name>|focus <ws> [more...]|game [ws]|yt <name|url|id>...|mute [on|off]|off}" ;;
 esac
