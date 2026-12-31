@@ -348,6 +348,7 @@ sourced in the interactive block.
 | `grep-rails PATTERN` | Rails-tree grep (app/config/lib/spec) |
 | `hex2int` | Hex → integer |
 | `oldest-line` | Find the oldest changed line in a repo |
+| `opnsense-backup` | Pull the newest OPNsense config revision via the API and write it to the NAS share only when its sha256 changed; needs `~/.config/opnsense-backup.env` (API key/secret) and the nas-backup mount |
 | `osx-restart-dock/finder/menubar` | macOS UI restarts |
 | `password` | Random password generator (Ruby) |
 | `plan` / `weekly-plan` | Open today's / this week's `~/plan/MM-DD-YY.plan` note |

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# opnsense-backup — pull the newest config revision from OPNsense and store it
+# on the NAS only when the config actually changed (sha256-dedupe — an
+# identical revision is never written twice).
+# Downloads /conf/backup's newest revision via the OPNsense API
+# (core/backup/backups|download on the "this" provider) and writes
+# config-opnsense.marg.town-<YYYYMMDDHHMMSS>.xml to the nas-backup share,
+# matching the pre-existing manual-backup naming.
+set -euo pipefail
+
+ENV_FILE="$HOME/.config/opnsense-backup.env"
+STATE_DIR="$HOME/.local/state/opnsense-backup"
+NAS_DIR="/mnt/backup/nas-backup"
+API="https://opnsense.marg.town/api"
+
+[[ -r $ENV_FILE ]] || { echo "error: $ENV_FILE missing" >&2; exit 1; }
+set -a
+# shellcheck source=/dev/null
+source "$ENV_FILE"
+set +a
+: "${OPNSENSE_API_KEY:?}" "${OPNSENSE_API_SECRET:?}"
+mkdir -p "$STATE_DIR"
+STATE="$STATE_DIR/last-hash"
+
+newest=$(curl -s -u "$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET" --max-time 60 \
+  "$API/core/backup/backups/this" \
+  | python3 -c "import json,sys;print(json.load(sys.stdin)['items'][0]['id'])")
+
+xml=$(curl -s -u "$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET" --max-time 120 \
+  "$API/core/backup/download/this/$newest")
+case "$xml" in
+  \<?xml*) ;;
+  *) echo "error: unexpected response: ${xml:0:100}" >&2; exit 1 ;;
+esac
+
+hash=$(printf '%s' "$xml" | sha256sum | cut -d' ' -f1)
+if [[ -f $STATE && "$hash" == "$(cat "$STATE")" ]]; then
+  echo "config unchanged since last backup, nothing written"
+  exit 0
+fi
+
+out="$NAS_DIR/config-opnsense.marg.town-$(date +%Y%m%d%H%M%S).xml"
+printf '%s' "$xml" > "$out"
+echo "$hash" > "$STATE"
+echo "backed up config revision $newest -> $out ($(printf '%s' "$xml" | wc -c) bytes)"
