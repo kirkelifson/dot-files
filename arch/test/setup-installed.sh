@@ -20,9 +20,17 @@ exec > >(tee /share/setup.log) 2>&1
 mkdir -p "$SHARE"
 mountpoint -q "$SHARE" || mount -t 9p -o trans=virtio,version=9p2000.L vmshare "$SHARE"
 
-# Installed system: btrfs root on the virtio disk. archinstall may have created
-# @/@home subvolumes — mount the right ones (a plain mount only shows the
-# default subvolume, silently hiding /home and breaking key installation).
+# Installed system: btrfs root on the virtio disk. The root may be
+# LUKS-encrypted (disk_encryption in the baked config) — unlock it from the
+# share's credentials BEFORE device probing, or there is no btrfs to find.
+# NB: lsblk reports the fstype as "crypto_LUKS" — match case-insensitively.
+LUKS_DEV=$(lsblk -nrpo NAME,FSTYPE /dev/vda | awk 'tolower($2)=="crypto_luks"{print $1; exit}')
+if [[ -n $LUKS_DEV && ! -e /dev/mapper/vmroot ]]; then
+  echo "setup-installed: unlocking LUKS $LUKS_DEV"
+  PASS="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("encryption_password",""))' "$SHARE/user_credentials.json")"
+  printf '%s' "$PASS" | cryptsetup open --type luks "$LUKS_DEV" vmroot -
+  unset PASS
+fi
 ROOT_DEV=$(lsblk -nrpo NAME,FSTYPE,SIZE /dev/vda | awk '$2=="btrfs"{print $1; exit}')
 ESP_DEV=$(lsblk -nrpo NAME,FSTYPE,SIZE /dev/vda | awk '$2=="vfat"{print $1; exit}')
 mountpoint -q "$MNT" && umount -R "$MNT" 2>/dev/null
@@ -37,10 +45,56 @@ if [[ -d "$MNT/@" ]]; then
 fi
 mount "$ESP_DEV" "$MNT/boot" 2>/dev/null || true
 
+# VM-ONLY: enroll a throwaway keyfile as a second LUKS key so the installed
+# system boots unattended (the OCR harness cannot reliably type the console
+# passphrase prompt — send-key reaches the ISO env but the installed
+# initramfs hung with dead input on every attempt). The keyfile lives on the
+# unencrypted ESP, which weakens LUKS on THIS throwaway VM only; never copy
+# this pattern to a real install. The user's passphrase remains key #1.
+#
+# encrypt-hook runtime: the root device's keyfile comes from the cryptkey=
+# kernel parameter, and the file must be embedded in the initramfs via
+# FILES= — crypttab.initramfs is only for additional devices.
+if [[ -n $LUKS_DEV && -d $MNT/boot ]]; then
+  if [[ ! -f $MNT/boot/luks-vm-keyfile ]]; then
+    dd if=/dev/urandom of="$MNT/boot/luks-vm-keyfile" bs=512 count=4 2>/dev/null
+    chmod 600 "$MNT/boot/luks-vm-keyfile"
+    PASS="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("encryption_password",""))' "$SHARE/user_credentials.json")"
+    printf '%s' "$PASS" | cryptsetup luksAddKey "$LUKS_DEV" "$MNT/boot/luks-vm-keyfile" -
+    unset PASS
+  fi
+  # embed the keyfile in every generated initramfs
+  if ! grep -q luks-vm-keyfile "$MNT/etc/mkinitcpio.conf"; then
+    sed -i 's/^FILES=(/FILES=("\/boot\/luks-vm-keyfile" /' "$MNT/etc/mkinitcpio.conf"
+    grep -q 'FILES=.*luks-vm-keyfile' "$MNT/etc/mkinitcpio.conf" || \
+      echo 'FILES=("/boot/luks-vm-keyfile")' >> "$MNT/etc/mkinitcpio.conf"
+  fi
+  # append the cryptkey= parameter to every systemd-boot entry
+  for f in "$MNT"/boot/loader/entries/*.conf; do
+    [[ -f $f ]] || continue
+    grep -q cryptkey "$f" || sed -i 's/^options /options cryptkey=rootfs:\/boot\/luks-vm-keyfile /' "$f"
+  done
+  arch-chroot "$MNT" mkinitcpio -P
+  echo "setup-installed: LUKS keyfile enrolled — boots unattended now"
+fi
+
 TARGET_USER=$(awk -F: '$3==1000{print $1; exit}' "$MNT/etc/passwd")
 UID_NUM=$(awk -F: -v u="$TARGET_USER" '$1==u{print $3}' "$MNT/etc/passwd")
 GID_NUM=$(awk -F: -v u="$TARGET_USER" '$1==u{print $4}' "$MNT/etc/passwd")
 echo "setup-installed: target user = $TARGET_USER (root_dev=$ROOT_DEV)"
+
+# archinstall 4.x generates mkinitcpio HOOKS WITHOUT 'keyboard' — with an
+# encrypted root the initramfs then has no input driver and the LUKS
+# passphrase prompt can never be answered (the system is unbootable).
+# Insert 'keyboard' before 'keymap' and regenerate the initramfs.
+if grep -q '^HOOKS=' "$MNT/etc/mkinitcpio.conf" \
+   && ! grep '^HOOKS=' "$MNT/etc/mkinitcpio.conf" | grep -qw keyboard; then
+  # archinstall writes the parenthesized array form: HOOKS=(base udev ... keymap ...)
+  sed -i '/^HOOKS=/s/\bkeymap\b/keyboard keymap/' "$MNT/etc/mkinitcpio.conf"
+  grep '^HOOKS=' "$MNT/etc/mkinitcpio.conf"
+  arch-chroot "$MNT" mkinitcpio -P
+  echo "setup-installed: keyboard hook added + initramfs regenerated"
+fi
 
 # chroot DNS: the installed resolv.conf points at the systemd-resolved stub,
 # which is not running inside the chroot — use the live env's.
@@ -82,11 +136,18 @@ mkdir -p "$MNT/mnt/testshare"
 arch-chroot "$MNT" systemctl enable mnt-testshare.mount
 printf '9p\n9pnet\n9pnet_virtio\n' > "$MNT/etc/modules-load.d/vm-test-9p.conf"
 sync; sync  # flush before any reset — btrfs loses <30s-old writes on hard reset
+# The passphrase rode the gitignored share only for the unlock above; don't
+# leave a second plaintext copy lying around.
+rm -f "$SHARE/user_credentials.json"
 
 # Minimal deterministic sshd_config + throwaway root password (VM-only).
 # A hard QMP reset loses <30s-old writes (btrfs commit interval), so these
 # land here — inside the prep — and get an explicit sync before shutdown.
 cat > "$MNT/etc/ssh/sshd_config" <<'EOF'
+# NOTE: the Include must stay — post-install.sh drops its LAN-hardening
+# (Port 8631, AllowUsers) into sshd_config.d/ and this file is the only
+# thing that pulls it in. Without it sshd stays on port 22 forever.
+Include /etc/ssh/sshd_config.d/*.conf
 PermitRootLogin yes
 PubkeyAuthentication yes
 PasswordAuthentication yes

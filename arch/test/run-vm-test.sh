@@ -39,8 +39,9 @@ KEY="$DIR/keys/test_key"
 missing=()
 command -v /opt/homebrew/bin/qemu-system-x86_64 >/dev/null 2>&1 \
   || { command -v qemu-system-x86_64 >/dev/null 2>&1 || missing+=("qemu-system-x86_64 — brew install qemu"); }
-[[ -f /opt/homebrew/share/qemu/edk2-i386-vars.fd || -f /usr/share/OVMF/OVMF_VARS.fd ]] \
-  || missing+=("edk2/OVMF vars firmware — brew install qemu (macOS) or OVMF (Linux)")
+[[ -f /opt/homebrew/share/qemu/edk2-i386-vars.fd || -f /usr/share/OVMF/OVMF_VARS.fd \
+   || -f /opt/homebrew/share/qemu/edk2-x86_64-code.fd ]] \
+  || missing+=("edk2/OVMF firmware — brew install qemu (macOS) or OVMF (Linux)")
 case "${1:-}" in
   install) ;;
   *) [[ -f "$DISK" ]] || missing+=("test-disk.qcow2 — run './run-vm-test.sh install' first to create it") ;;
@@ -62,11 +63,36 @@ qmp() { (cd "$DIR" && python3 qmp.py "$@"); }
 wait_screen() { (cd "$DIR" && python3 waitfor.py "$1" "${2:-600}" "${3:-15}"); }
 type_keys() { qmp key "$1"; }
 
+# autostart.sh's prompt sequence (post-caf91b6): hostname → drive inventory →
+# protect list → target. Shared by every stage — each stage is a separate
+# process, so these live at top level, not inside a stage function.
+answer_hostname() {
+  wait_screen "Hostname for the" 600 15
+  qmp keyraw ret   # bare Enter accepts the random suggestion
+}
+answer_protect_none() {
+  wait_screen "Disks to PROTECT" 120 5
+  qmp keyraw ret   # Enter = protect nothing (VM disk is throwaway)
+}
+
+# Newer brew qemu dropped the edk2-i386-vars.fd template. OVMF auto-formats
+# a blank varstore pflash, so synthesize one of the exact pair size
+# (4194304 = 3653632-byte code + 540672-byte vars) when no template exists.
+ensure_vars() {
+  [[ -s $VARS ]] && return 0
+  if [[ -f /opt/homebrew/share/qemu/edk2-i386-vars.fd ]]; then
+    cp /opt/homebrew/share/qemu/edk2-i386-vars.fd "$VARS"
+  elif [[ -f /usr/share/OVMF/OVMF_VARS.fd ]]; then
+    cp /usr/share/OVMF/OVMF_VARS.fd "$VARS"
+  else
+    dd if=/dev/zero of="$VARS" bs=540672 count=1 status=none
+  fi
+}
+
 launch_vm() {
   vm_running && return 0
   rm -f "$VARS"
-  cp /opt/homebrew/share/qemu/edk2-i386-vars.fd "$VARS" 2>/dev/null \
-    || cp /usr/share/OVMF/OVMF_VARS.fd "$VARS"
+  ensure_vars
   rm -f "$MON"
   mkdir -p "$SHARE_DIR"
   # Test-only throwaway SSH key (gitignored) — never your real one.
@@ -75,16 +101,29 @@ launch_vm() {
   cp "$REPO/arch/post-install.sh" "$SHARE_DIR/post-install.sh"
   cp "$DIR/setup-installed.sh" "$SHARE_DIR/setup-installed.sh"
   # VM_WITH_CD=0 boots the installed disk (no ISO attached)
+  # bootindex is the only thing OVMF honors for boot order (fw_cfg bootorder
+  # beats both NVRAM entries and the legacy -boot d hint). Both drives are
+  # explicit -device attachments so their bootindex can be controlled:
+  # prep-ssh boots the ISO (cd=1, disk=2); post-install boots the installed
+  # disk (QEMU_DISK_BOOTINDEX=1, cd=2) — AND the CD stays attached there:
+  # QMP send-key input is dead on no-CD VMs (the console never receives
+  # keystrokes) but works whenever an ide-cd device is present.
+  local DISK_BOOTINDEX=${QEMU_DISK_BOOTINDEX:-2}
+  local CD_BOOTINDEX=1
+  [[ $DISK_BOOTINDEX == 1 ]] && CD_BOOTINDEX=2
+  local DISK_ARGS=(-drive if=none,id=disk0,file="$DISK",format=qcow2 \
+    -device virtio-blk-pci,drive=disk0,bootindex=$DISK_BOOTINDEX)
   local CD_ARGS=()
   if [[ ${VM_WITH_CD:-1} == 1 ]]; then
-    CD_ARGS=(-cdrom "$ISO" -boot d)
+    CD_ARGS=(-drive if=none,id=cd0,media=cdrom,file="$ISO" \
+      -device ide-cd,drive=cd0,bootindex=$CD_BOOTINDEX)
   fi
   # hostfwd 2222->sshd and 18631->post-install's hardened sshd (:8631 in-guest)
   /opt/homebrew/bin/qemu-system-x86_64 \
     -accel tcg,thread=multi -cpu max -smp 4 -m 4096 -machine q35 \
     -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd \
     -drive if=pflash,format=raw,file="$VARS" \
-    -drive file="$DISK",if=virtio,format=qcow2 \
+    ${DISK_ARGS[@]+"${DISK_ARGS[@]}"} \
     ${CD_ARGS[@]+"${CD_ARGS[@]}"} \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${SSH_PORT_POST}-:8631" \
     -device virtio-net-pci,netdev=n0 \
@@ -98,10 +137,12 @@ stage_install() {
   [[ -f "$DISK" ]] && { echo "test-disk.qcow2 exists — delete it for a fresh install:"; echo "  rm $DISK"; exit 1; }
   qemu-img create -f qcow2 "$DISK" 40G >/dev/null
   launch_vm
-  echo "== waiting for installer target prompt (TCG boot is slow) =="
-  wait_screen "Type the device" 600 15
+  echo "== waiting for installer prompts (TCG boot is slow) =="
+  answer_hostname
   # The P3 won't exist in a VM — cancel autostart to seed the package cache
   # from the 9p share (if filled via fill-pkg-cache.sh), then restart it.
+  # Ctrl+C works at any of its prompts.
+  answer_protect_none
   qmp keyraw ctrl+c
   sleep 2
   cat > "$DIR/cmds.tmp" <<'EOF'
@@ -111,8 +152,9 @@ cp -R -n /share/pkg-cache/. /var/cache/pacman/pkg/
 bash /root/autostart.sh
 EOF
   qmp keysfile "$DIR/cmds.tmp" 4
-  sleep 3
-  wait_screen "Type the device" 60 5
+  answer_hostname
+  answer_protect_none
+  wait_screen "Type the device" 120 5
   type_keys "/dev/vda"
   qmp keyraw ret
   # hard-target prompt: retype the path to confirm the wipe
@@ -128,11 +170,28 @@ EOF
 }
 
 stage_prep_ssh() {
+  # The installed root is LUKS-encrypted (disk_encryption in the baked
+  # config): the chroot prep needs the passphrase to unlock it, and the
+  # post-install boot needs it typed at the console. The host-local
+  # credentials file is already plaintext on this machine; a copy rides the
+  # gitignored share and setup-installed.sh deletes it after use.
+  [[ -f "$SHARE_DIR/user_credentials.json" ]] || \
+    cp "$REPO/arch/archinstall/user_credentials.json" "$SHARE_DIR/"
+  # The installed system registered itself in NVRAM during install; with
+  # those boot entries OVMF boots the disk over the DVD even with -boot d
+  # (a legacy-BIOS hint). A fresh VM with blank NVRAM enumerates the DVD
+  # first again — kill + wipe vars, never reuse a running VM here.
+  pkill -f "qemu-system-x86_64.*test-disk" 2>/dev/null || true
+  sleep 2
+  rm -f "$VARS"
   launch_vm
   # Reboot into the ISO env (cdrom is attached; -boot d puts it first).
   (cd "$DIR" && python3 vm-reset.py reset)
-  wait_screen "Type the device" 600 15
-  qmp keyraw ctrl+c   # do NOT install again — we chroot the existing install
+  answer_hostname
+  # cancel autostart at the protect prompt — we chroot the existing install,
+  # no install should start
+  answer_protect_none
+  qmp keyraw ctrl+c
   sleep 2
   cat > "$DIR/cmds.tmp" <<'EOF'
 mkdir -p /share
@@ -146,18 +205,47 @@ EOF
 }
 
 stage_post_install() {
-  launch_vm
-  # Boot the installed system: eject cd, reset.
-  (cd "$DIR" && python3 vm-reset.py boot-disk)
-  echo "== waiting for sshd in the installed system =="
+  # A clean powerdown makes qemu EXIT (no -no-shutdown), so the eject+reset
+  # dance can't work — launch a FRESH VM with no CD attached instead: the
+  # installed disk is then the only bootable device.
+  pkill -f "qemu-system-x86_64.*test-disk" 2>/dev/null || true
+  sleep 2
+  # NB: the CD stays ATTACHED (bootindex=2, disk=1) — QMP send-key input is
+  # dead on no-CD VMs (console never receives keystrokes) but works when an
+  # ide-cd is present; the disk's bootindex wins so the installed system boots.
+  VM_WITH_CD=1 QEMU_DISK_BOOTINDEX=1 launch_vm
+  # The installed root is LUKS-encrypted, but setup-installed.sh enrolled a
+  # VM-only keyfile (crypttab.initramfs) — the boot unlocks unattended.
+  echo "== waiting for a real ssh handshake on :$SSH_PORT (guest boot under TCG is slow) =="
+  local ssh_ok=0
   for _ in $(seq 1 60); do
-    nc -z 127.0.0.1 "$SSH_PORT" 2>/dev/null && break
+    # NB: nc -z ALWAYS succeeds through slirp hostfwd (qemu accepts, the
+    # guest may not answer) — only a real handshake proves sshd is up.
+    if ssh -p "$SSH_PORT" -i "$KEY" -o StrictHostKeyChecking=no \
+         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
+         root@127.0.0.1 true 2>/dev/null; then
+      ssh_ok=1
+      break
+    fi
     sleep 10
   done
-  nc -z 127.0.0.1 "$SSH_PORT" || { echo "sshd never came up on :$SSH_PORT" >&2; exit 1; }
+  [[ $ssh_ok == 1 ]] || { echo "sshd never came up on :$SSH_PORT" >&2; exit 1; }
   echo "== running post-install.sh (sudo NOPASSWD was set in prep) — 10-40 min under TCG =="
-  printf 'n\n' | ssh -p "$SSH_PORT" -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    root@127.0.0.1 "bash /mnt/testshare/post-install.sh"
+  # DETACHED, not foreground: post-install hardens sshd (port 8631, root
+  # login off) and RESTARTS it — a foreground ssh session dies mid-run at
+  # exactly that step. Detached via nohup, log rides the 9p share (readable
+  # from the host), and the verify stage reconnects as the user on
+  # :18631 (the throwaway key is in both accounts' authorized_keys).
+  ssh -p "$SSH_PORT" -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    root@127.0.0.1 "nohup bash /mnt/testshare/post-install.sh > /mnt/testshare/post-install.log 2>&1 < /dev/null &"
+  echo "== post-install running detached; log: arch/test/vm-share/post-install.log =="
+  for _ in $(seq 1 90); do
+    grep -q "post-install summary" "$REPO/arch/test/vm-share/post-install.log" 2>/dev/null && break
+    sleep 30
+  done
+  grep -q "post-install summary" "$REPO/arch/test/vm-share/post-install.log" 2>/dev/null \
+    || { echo "post-install did not reach its summary in 45min — tail of log:" >&2; tail -10 "$REPO/arch/test/vm-share/post-install.log" >&2; exit 1; }
+  grep "post-install summary" "$REPO/arch/test/vm-share/post-install.log"
   echo "== post-install finished =="
 }
 
@@ -178,8 +266,7 @@ stage_watch() {
   # View the VM in a window on your desktop (boots the installed disk).
   vm_running && { echo "a headless VM is already running — kill it first: pkill -f qemu-system" >&2; exit 1; }
   rm -f "$VARS" "$MON"
-  cp /opt/homebrew/share/qemu/edk2-i386-vars.fd "$VARS" 2>/dev/null \
-    || cp /usr/share/OVMF/OVMF_VARS.fd "$VARS"
+  ensure_vars
   mkdir -p "$SHARE_DIR"
   /opt/homebrew/bin/qemu-system-x86_64 \
     -accel tcg,thread=multi -cpu max -smp 4 -m 4096 -machine q35 \

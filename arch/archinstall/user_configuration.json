@@ -37,10 +37,11 @@
     "networkmanager"
   ],
   "custom_commands": [
-    "echo '[post-install] Stage 1 complete - run /root/post-install.sh after reboot'"
+    "echo '[post-install] Stage 1 complete - run /root/post-install.sh after reboot'",
+    "if ! grep -qw keyboard /etc/mkinitcpio.conf; then awk '/^HOOKS=/ && !/keyboard/ { if (sub(/keymap/, \"keyboard keymap\")) { print; next } if (sub(/udev/, \"udev keyboard\")) { print; next } } { print }' /etc/mkinitcpio.conf > /etc/mkinitcpio.conf.new && mv /etc/mkinitcpio.conf.new /etc/mkinitcpio.conf && mkinitcpio -P; fi; true"
   ],
   "disk_encryption": {
-    "encryption_type": "luks2",
+    "encryption_type": "luks",
     "partitions": [
       "22222222-2222-4222-8222-222222222222"
     ]
