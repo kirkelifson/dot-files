@@ -144,7 +144,7 @@ if ! grep -q '^\[multilib\]' /etc/pacman.conf; then
   sed -i '/^#\[multilib\]/{N;s/^#\[multilib\]\n#Include = \(.*\)$/[multilib]\nInclude = \1/}' /etc/pacman.conf
   # Verify the multilib block now has both header and Include (SC2015-safe form)
   if ! { grep -q '^\[multilib\]' /etc/pacman.conf \
-         && grep -A1 '^\[multilib\]' /etc/pacman.conf | grep -q '^Include'; }; then
+         && grep -A1 '^\[multilib\]' /etc/pacman.conf | grep '^Include' >/dev/null; }; then
     die "Could not enable [multilib] in /etc/pacman.conf — enable it by hand (uncomment [multilib] and its Include line)."
   fi
   warn "Enabled [multilib] in /etc/pacman.conf."
@@ -330,7 +330,7 @@ if [[ -f $SB_KEYS/db/db.db && -f $SB_KEYS/KEK/KEK.db && -f $SB_KEYS/PK/PK.db ]];
   sbctl status || true
   # Matches "Secure Boot: enabled"; "Disabled" never matches ("disabled"
   # does not contain "enabled").
-  if sbctl status 2>/dev/null | grep -qi 'secure boot:.*enabled'; then
+  if sbctl status 2>/dev/null | grep -i 'secure boot:.*enabled' >/dev/null; then
     echo "  Secure Boot is enabled in firmware — setup fully complete."
   else
     warn "Keys are enrolled but firmware Secure Boot is not confirmed enabled."
@@ -957,9 +957,9 @@ fi
 # Gated on the hermes launcher AND a free port — an ad-hoc `hermes proxy
 # start` holding 8645 makes the unit crash-loop on 'address already in use'.
 if [[ -x /home/$TARGET_USER/.hermes/hermes-agent/.hermes/bin/hermes ]] \
-  && ! ss -tln 2>/dev/null | grep -q ':8645 '; then
+  && ! ss -tln 2>/dev/null | grep ':8645 ' >/dev/null; then
   enable_user_unit hermes-proxy.service
-elif ss -tln 2>/dev/null | grep -q ':8645 '; then
+elif ss -tln 2>/dev/null | grep ':8645 ' >/dev/null; then
   warn "port 8645 already bound — stop the ad-hoc 'hermes proxy start' first, then: systemctl --user enable --now hermes-proxy.service"
 fi
 

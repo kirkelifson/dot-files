@@ -88,7 +88,7 @@ echo "setup-installed: target user = $TARGET_USER (root_dev=$ROOT_DEV)"
 # passphrase prompt can never be answered (the system is unbootable).
 # Insert 'keyboard' before 'keymap' and regenerate the initramfs.
 if grep -q '^HOOKS=' "$MNT/etc/mkinitcpio.conf" \
-   && ! grep '^HOOKS=' "$MNT/etc/mkinitcpio.conf" | grep -qw keyboard; then
+   && ! grep '^HOOKS=' "$MNT/etc/mkinitcpio.conf" | grep -w keyboard >/dev/null; then
   # archinstall writes the parenthesized array form: HOOKS=(base udev ... keymap ...)
   sed -i '/^HOOKS=/s/\bkeymap\b/keyboard keymap/' "$MNT/etc/mkinitcpio.conf"
   grep '^HOOKS=' "$MNT/etc/mkinitcpio.conf"
