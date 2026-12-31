@@ -17,7 +17,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE=${REMOTE_VM_HOST:-xeno}
-REMOTE_DIR=${REMOTE_VM_DIR:-'~/dot-files-vm-test'}
+REMOTE_DIR=${REMOTE_VM_DIR:-dot-files-vm-test}   # relative = xeno's home; a literal '~' would create a dir named '~'
 CREDS="$REPO_DIR/arch/archinstall/user_credentials.json"
 START=$SECONDS
 
