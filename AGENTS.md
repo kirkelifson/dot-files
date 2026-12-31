@@ -37,7 +37,9 @@ the home directory; it is idempotent and safe to re-run at any time.
 - Platform policy: the macOS install path targets Apple Silicon
   (`/opt/homebrew` is hardcoded in `install` + `macos/gui-env.sh`). The only
   non-AS machine (the Omarchy T2) runs Arch, where no brew code executes.
-- `test_install.py` — unit tests for `install`; run it after installer edits.
+- `tests/` — offline unit suites (`test_install.py` for `install`, `test_arch_*.py`
+  for the arch kit, `test_screenwatch.py` for the bin/ tool); run the relevant
+  suite after edits.
 - `CONTRIBUTING.md` — commit format and rules; every commit (human or agent)
   follows it.
 - `arch/` — Arch install kit; see `arch/README.md` (design + kit),
@@ -72,7 +74,7 @@ the home directory; it is idempotent and safe to re-run at any time.
 Run the relevant checks before claiming done (and before committing — see
 CONTRIBUTING.md):
 
-- `python3 test_install.py` after any `install` edit.
+- `python3 tests/test_install.py` after any `install` edit.
 - Per-file validation: `fish -n` on fish files, `bash -n` on shell scripts,
   `vim -Nu ~/.vimrc -es -c quit` for vimrc, `sway --validate` for sway
   configs, `ruby -c Brewfile` (it is a Ruby DSL).
@@ -83,7 +85,7 @@ CONTRIBUTING.md):
 
 - `gitleaks.yml` — scans pushes to master and PRs, including Markdown-only changes.
 - `lint.yml` — one runner for ShellCheck, `fish -n`, `ruby -c Brewfile`,
-  actionlint and `python3 -B -m unittest test_*.py` (root only).
+  actionlint and `python3 -B -m unittest discover -s tests` (never arch/test).
 - `test-install.yml` — on installer or linked config changes, run the CI link
   path twice on Ubuntu 26.04, macOS and FreeBSD. Check exact targets and
   stable backups, then load Vim, tmux, Git and fish headlessly.

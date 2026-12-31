@@ -4,12 +4,12 @@ set -euo pipefail
 [[ -n ${CI:-} ]] || { echo 'Requires a disposable CI home' >&2; exit 1; }
 
 # The lint job already runs the unit suite on Linux. Keep BSD and Bash 3.2 coverage.
-if [[ $(uname -s) != Linux ]]; then python3 test_install.py; fi
+if [[ $(uname -s) != Linux ]]; then python3 tests/test_install.py; fi
 snapshots=$(mktemp -d)
 trap 'rm -rf "$snapshots"' EXIT
 for pass in first second; do
   bash ./install
-  python3 test_install.py --link-snapshot > "$snapshots/$pass"
+  python3 tests/test_install.py --link-snapshot > "$snapshots/$pass"
 done
 diff -u "$snapshots/first" "$snapshots/second"
 

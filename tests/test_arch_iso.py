@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parent.parent
 ARCH = REPO / 'arch'
 LIVE = ARCH / 'iso/airootfs/root'
 

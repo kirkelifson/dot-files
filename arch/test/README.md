@@ -68,8 +68,9 @@ shutdown. Do not flash a VM image. Never reuse legacy password-bearing ISOs.
 
 ## CI and offline tests
 
-`python3 -B -m unittest discover -s . -p 'test_arch_*.py'` runs offline
-fixtures only. `python3 arch/test/check-configs.py` validates the tracked
+`python3 -B -m unittest discover -s tests` from the repo root runs the offline
+suites, including the arch contract tests. `python3 arch/test/check-configs.py`
+validates the tracked
 layout. CI also prepares a profile with a throwaway public key. `iso-smoke`
 builds the real ISO and polls `/dev/vcs1` over SSH for the hostname prompt,
 without attaching a target. QEMU tries KVM first, then TCG. Only failures

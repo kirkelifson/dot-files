@@ -272,7 +272,7 @@ arch/
 │   └── scripts/               ← autotile, screensaver, idle-gate, screenshots, wallpapers, waylust
 ├── archinstall/
 │   └── user_configuration.json   ← archinstall 4.x layout, packages and services
-├── test/                      ← LOCAL-ONLY guest harness (never boots in CI; scripts self-guard; its offline contract tests run in CI via the root test_*.py suites) — see test/README.md
+├── test/                      ← LOCAL-ONLY guest harness (never boots in CI; scripts self-guard; its offline contract tests run in CI via the tests/ suites) — see test/README.md
 └── iso/                       ← custom archiso profile
     ├── profiledef.sh
     ├── packages.x86_64           ← packages on the LIVE ISO only

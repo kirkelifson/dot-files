@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-DIR = Path(__file__).resolve().parent / 'arch/test'
+DIR = Path(__file__).resolve().parent.parent / 'arch/test'
 
 
 def load(name):

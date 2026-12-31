@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parent.parent
 DEFINITIONS = (REPO / 'install').read_text().split('# --- Main ---')[0]
 PACKAGE_FIXTURE = r'''
     mkdir -p "$HOME/repo/packages"
@@ -115,7 +115,9 @@ class InstallTests(unittest.TestCase):
             done
             repo="$HOME/checkout"
             mkdir -p "$repo/bin" "$repo/.pi/agent" "$repo/.config/"{fish,mise,opencode,ghostty}
-            cp "$dir/install" "$dir/test_install.py" "$repo/"
+            mkdir -p "$repo/tests"
+            cp "$dir/install" "$repo/"
+            cp "$dir/tests/test_install.py" "$repo/tests/"
             touch "$repo/.vimrc" "$repo/.tmux.conf" "$repo/.gitconfig" "$repo/.config/mise/config.toml"
             touch "$repo/.pi/agent/"{models,settings}.json "$repo/.config/opencode/opencode.json" "$repo/.config/ghostty/config"
             touch "$HOME/.vimrc"
@@ -126,7 +128,7 @@ class InstallTests(unittest.TestCase):
                 else
                     bash "$repo/install" --link-only
                 fi
-                python3 "$repo/test_install.py" --link-snapshot > "$HOME/snapshot.$pass"
+                python3 "$repo/tests/test_install.py" --link-snapshot > "$HOME/snapshot.$pass"
                 grep -Fxq "$HOME/.vimrc-backup" "$HOME/snapshot.$pass"
             done
             cmp "$HOME/snapshot.1" "$HOME/snapshot.2"
@@ -134,7 +136,7 @@ class InstallTests(unittest.TestCase):
             test -d "$HOME/.vim/undo"
             # An existing but wrong target inside the repo must fail too.
             ln -sfn "$repo/.tmux.conf" "$HOME/.vimrc"
-            if python3 "$repo/test_install.py" --link-snapshot 2> "$HOME/err"; then exit 1; fi
+            if python3 "$repo/tests/test_install.py" --link-snapshot 2> "$HOME/err"; then exit 1; fi
             grep -Fq '.vimrc' "$HOME/err"
         ''')
 

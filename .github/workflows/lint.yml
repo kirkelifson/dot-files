@@ -39,12 +39,12 @@ jobs:
             sudo apt-get install -y --no-install-recommends fish
           fi
           git ls-files -z -- '.config/fish/*.fish' | xargs -0 -n1 fish -n
-      - name: Run root-level offline tests (never discover arch/test/)
+      - name: Run offline tests (never discover arch/test/)
         run: |
           set -o pipefail
-          python3 -B -m unittest test_*.py 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          python3 -B -m unittest discover -s tests 2>&1 | tee "$RUNNER_TEMP/tests.log"
           # 'Ran 0 tests ... OK' exits 0 — fail if discovery silently collapses
-          # (e.g. an untracked suite). 50 = current 59 minus headroom; bump
+          # (e.g. an untracked suite). 50 = current 68 minus headroom; bump
           # deliberately when the suite grows past it.
           ran=$(grep -oE '^Ran [0-9]+ tests?' "$RUNNER_TEMP/tests.log" | awk '{s+=$2} END {print s+0}')
           (( ran >= 50 )) || { echo "expected >= 50 offline tests, ran $ran"; exit 1; }

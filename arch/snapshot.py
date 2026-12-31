@@ -20,7 +20,7 @@ def snapshot(mode):
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
         archive.add('arch', recursive=False)
         for name in sorted(files):
-            if not name or name.endswith(('.md', '.example')) or name.startswith(('.github/', 'test_')):
+            if not name or name.endswith(('.md', '.example')) or name.startswith(('.github/', 'tests/', 'test_')):
                 continue
             if mode == 'iso' and name not in ISO and not name.startswith('arch/iso/'):
                 continue

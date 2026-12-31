@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parent / 'bin' / 'screenwatch'
+SCRIPT = Path(__file__).resolve().parent.parent / 'bin' / 'screenwatch'
 
 
 class ScreenwatchTests(unittest.TestCase):

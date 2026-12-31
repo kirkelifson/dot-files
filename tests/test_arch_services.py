@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 POST = (ROOT / 'arch/post-install.sh').read_text()
 VERIFY = (ROOT / 'arch/verify-install.sh').read_text()
 

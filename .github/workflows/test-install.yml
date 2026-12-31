@@ -12,7 +12,7 @@ on:
     branches: [master]
     paths: &install-paths
       - install
-      - test_install.py
+      - tests/test_install.py
       - '.*'
       - '.config/**'
       - '.pi/agent/*.json'

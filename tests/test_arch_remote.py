@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parent.parent
 
 
 class RemoteTests(unittest.TestCase):
