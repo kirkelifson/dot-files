@@ -52,3 +52,6 @@ __pycache__/
 # Docker Desktop and mise (usage-cli) regenerate completions — local only
 .config/fish/completions/docker.fish
 .config/fish/completions/mise.fish
+
+# iso build: throwaway pubkey baked into the ISO (iso-smoke generates a fresh one)
+arch/iso/airootfs/root/.ssh/
