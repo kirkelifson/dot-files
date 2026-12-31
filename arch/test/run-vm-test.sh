@@ -133,12 +133,12 @@ launch_vm() {
   local DISK_BOOTINDEX=${QEMU_DISK_BOOTINDEX:-2}
   local CD_BOOTINDEX=1
   [[ $DISK_BOOTINDEX == 1 ]] && CD_BOOTINDEX=2
-  local DISK_ARGS=(-drive if=none,id=disk0,file="$DISK",format=qcow2 \
-    -device virtio-blk-pci,drive=disk0,bootindex=$DISK_BOOTINDEX)
+  local DISK_ARGS=(-drive "if=none,id=disk0,file=$DISK,format=qcow2" \
+    -device "virtio-blk-pci,drive=disk0,bootindex=$DISK_BOOTINDEX")
   local CD_ARGS=()
   if [[ ${VM_WITH_CD:-1} == 1 ]]; then
-    CD_ARGS=(-drive if=none,id=cd0,media=cdrom,file="$ISO" \
-      -device ide-cd,drive=cd0,bootindex=$CD_BOOTINDEX)
+    CD_ARGS=(-drive "if=none,id=cd0,media=cdrom,file=$ISO" \
+      -device "ide-cd,drive=cd0,bootindex=$CD_BOOTINDEX")
   fi
   # hostfwd 2222->sshd and 18631->post-install's hardened sshd (:8631 in-guest)
   # KVM when available (Linux builders) — near-native; TCG otherwise (macOS).
