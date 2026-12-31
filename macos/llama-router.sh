@@ -1,0 +1,107 @@
+#!/bin/bash
+# llama-router.sh — llama.cpp model router LaunchAgent for macOS.
+#
+# macOS counterpart of the Arch kit's llama-router.service: llama-server in
+# ROUTER mode (no -m) on port 8080 — one OpenAI-compatible endpoint that
+# spawns/unloads per-model child servers on demand from the preset at
+# ~/.config/llama.cpp/models.ini (one model resident at a time, so agents can
+# mix models without exhausting unified memory). The preset and GGUFs are
+# host-local: curate them with bin/arch/llama-pull, then re-run this script.
+#
+# Plain HTTP on the LAN (0.0.0.0), matching what "Serve on Local Network" did
+# for LM Studio. TLS termination via the OPNsense DNS-01 pipeline can be
+# layered on later the same way the Arch unit does it.
+#
+# Usage:
+#   macos/llama-router.sh            install/refresh the LaunchAgent + start
+#   macos/llama-router.sh no-agent   run the server in the foreground (agent)
+#   macos/llama-router.sh stop       unload the LaunchAgent
+set -euo pipefail
+
+PLIST_LABEL="dev.marg.llama-router"
+PLIST_DIR="$HOME/Library/LaunchAgents"
+PLIST="$PLIST_DIR/$PLIST_LABEL.plist"
+PRESET="$HOME/.config/llama.cpp/models.ini"
+PORT="8080"
+
+server_path() {
+  if command -v llama-server > /dev/null 2>&1; then
+    command -v llama-server
+  elif [ -x /opt/homebrew/bin/llama-server ]; then
+    echo /opt/homebrew/bin/llama-server
+  else
+    return 1
+  fi
+}
+
+if [ "${1:-}" = "stop" ]; then
+  launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2> /dev/null || true
+  rm -f "$PLIST"
+  echo "llama-router LaunchAgent removed."
+  exit 0
+fi
+
+if [ "${1:-}" = "no-agent" ]; then
+  SERVER="$(server_path)" || {
+    echo "llama-server not found — brew install llama.cpp" >&2
+    exit 1
+  }
+  # Small fit margin: macOS wired-limits a process to ~75% of unified memory
+  # (~24GB on 32GB) and the preset models are 15-20GB — a bigger margin would
+  # make them unfittable.
+  exec "$SERVER" \
+    --models-preset "$PRESET" \
+    --models-max 1 \
+    --models-memory-margin 3072 \
+    --fit-target 2048 \
+    --host 0.0.0.0 \
+    --port "$PORT"
+fi
+
+# --- installer (no arguments) ---
+if [ "$(uname)" != "Darwin" ]; then
+  echo "llama-router.sh is macOS-only (Arch uses llama-router.service)." >&2
+  exit 1
+fi
+if ! SERVER="$(server_path)"; then
+  echo "[!] llama-server not found — run 'brew bundle' first; skipping." >&2
+  exit 0
+fi
+if [ ! -f "$PRESET" ]; then
+  echo "[!] no preset at $PRESET yet — pull models with ~/bin/arch/llama-pull," >&2
+  echo "    write models.ini, then re-run this script; skipping agent install." >&2
+  exit 0
+fi
+
+mkdir -p "$PLIST_DIR"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$PLIST_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>$SELF</string>
+        <string>no-agent</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$HOME/.local/state/llama-router.log</string>
+    <key>StandardErrorPath</key>
+    <string>$HOME/.local/state/llama-router.log</string>
+</dict>
+</plist>
+EOF
+mkdir -p "$HOME/.local/state"
+# bootout first so a re-run picks up plist edits (KeepAlive restarts it).
+launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2> /dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "[+] llama-router LaunchAgent installed — endpoint: http://$(hostname -s):$PORT/v1"
+echo "    (preset: $PRESET)"
