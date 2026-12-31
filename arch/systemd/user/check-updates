@@ -13,6 +13,9 @@
 #      posts land here — state file in ~/.cache/check-updates)
 #   4. pinned release-asset apps   (pinned-update check: Sunshine;
 #      exit 0 = current, 1 = stale, 2 = manifest unreachable → never nags)
+#   5. AI coding CLIs              (agent-updates: bun globals pi/claude/codex
+#      + vendor grok/agy/opencode; exit 0 = current, 1 = stale, 2 = all
+#      probes failed → never nags)
 #
 # --dry-run prints the summary/body instead of sending the notification.
 #
@@ -95,6 +98,26 @@ else
   fi
 fi
 
+# --- 5. AI coding CLIs (pi, claude-code, codex, grok, agy, opencode) ---
+# bin/arch/agent-updates: exit 0 = current, 1 = stale (tab-separated
+# name/installed/latest/update-cmd lines on stdout), 2 = nothing probed
+# (offline or no tools — stay quiet).
+AU="$HOME/dot-files/bin/arch/agent-updates"
+[[ -x $AU ]] || AU="$(dirname "$(readlink -f "${BASH_SOURCE[0]:-$0}")")/../../../bin/arch/agent-updates"
+agent_count=0
+agent_body=""
+if agent_out=$("$AU" 2>/dev/null); then
+  :  # all current
+else
+  rc=$?
+  if (( rc == 1 )); then
+    while IFS=$'\t' read -r name old new cmd; do
+      agent_body+="$name $old → $new (via $cmd)"$'\n'
+      agent_count=$((agent_count + 1))
+    done <<<"$agent_out"
+  fi
+fi
+
 # --- assemble ---
 summary_parts=()
 body=""
@@ -125,6 +148,10 @@ if (( pinned_count > 0 )); then
   more=""
   if (( pinned_count > 3 )); then more=" — and $((pinned_count - 3)) more"; fi
   body+=$'\n'"pinned apps: $shown"$'\n'"${more}click to open the updater (password prompt inside)"
+fi
+if (( agent_count > 0 )); then
+  summary_parts+=("$agent_count AI CLI update(s)")
+  body+=$'\n'"AI CLIs: $agent_body"$'apply manually — no click action for these'
 fi
 if (( ${#summary_parts[@]} == 0 )); then
   exit 0

@@ -255,7 +255,8 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
 
 The persistent `check-updates.timer` runs Fridays at noon plus up to 30
 minutes. [check-updates](systemd/user/check-updates) checks repos/AUR,
-firmware, Arch news and pinned Sunshine. It doesn't install updates. Its
+firmware, Arch news, pinned Sunshine and AI coding CLIs. It doesn't install
+updates. Its
 `--dry-run` suppresses notifications, **not** network access, firmware
 metadata refresh or news cursor changes. Failed probes can be skipped.
 
@@ -272,6 +273,14 @@ success of every stage. Firmware updates remain manual.
 | `check` (default) | Compares the installed upstream version with the latest release. Exit 1 means stale; missing packages and failed manifest lookups can still yield 0. |
 | `verify` | Compares installed version with `SUNSHINE_VER`, ignoring package release suffix; skips absent packages. **No file or hash verification.** |
 | `apply` | Root operation. Downloads over HTTPS, computes a SHA-256 from those bytes, installs with pacman and edits [post-install.sh](post-install.sh). The computed digest is **not** compared against an independent checksum before installing. Review the source and resulting Git diff. |
+
+[`agent-updates`](../bin/arch/agent-updates) detects stale user-level AI
+coding CLIs: bun globals (pi, Claude Code, Codex) against the npm registry,
+plus vendor installs (grok, agy; opencode when present) via their own
+checkers or release manifests. Detection only — apply with `bun update -g`,
+`grok update`, `opencode upgrade` or `agy update`. Failed probes are
+skipped; when nothing can be probed (offline or no tools installed) the
+check stays quiet.
 
 `pkg-drift` compares explicitly installed packages against the pacman,
 gaming and AUR lists plus its [allowlist](../bin/arch/pkg-drift.allowlist).

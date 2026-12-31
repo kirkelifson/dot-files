@@ -1,0 +1,140 @@
+#!/bin/bash
+# agent-updates — detect pending updates for user-level AI coding CLIs.
+# Covers the install channels the kit actually uses (see bun-globals.txt and
+# post-install.sh's AI-CLIs step):
+#   - bun globals: @earendil-works/pi-coding-agent (pi), claude-code, codex
+#     — installed version read from ~/.bun, latest from the npm registry
+#   - vendor installers: grok (its own `grok update --check --json`) and
+#     opencode (npm registry `opencode-ai`) — skipped when absent
+#   - vendor installers: agy (Antigravity) — no check-only mode, so the
+#     installed version is compared against the same manifest the official
+#     installer reads (linux_<arch>.json); skipped when absent
+# Notify only, never installs: apply with `bun update -g`, `grok update`,
+# `opencode upgrade` or `agy update` (keep this in sync with the check-updates
+# philosophy).
+#
+# Output: one "<name><TAB><installed><TAB><latest><TAB><update command>" line
+# per stale tool on stdout.
+# Exit codes: 0 = all current (or nothing to check), 1 = update(s) available,
+# 2 = every probe failed (offline / unreachable) — callers stay quiet.
+set -euo pipefail
+
+# --- helpers -------------------------------------------------------------
+# Registry names carry a slash (npm scopes); the registry wants it encoded.
+npm_latest() {
+  local enc=${1//\//%2F}
+  curl -fsSL --max-time 15 "https://registry.npmjs.org/$enc/latest" 2>/dev/null |
+    python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("version", ""))
+except Exception: pass' 2>/dev/null
+}
+
+bun_installed() {
+  local pkg_json="$HOME/.bun/install/global/node_modules/$1/package.json"
+  [[ -f $pkg_json ]] || return 1
+  python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("version", ""))
+except Exception: pass' "$pkg_json" 2>/dev/null
+}
+
+BUN_UPDATE="bun update -g"
+
+# --- 1. bun-global AI CLIs ----------------------------------------------
+# probed = attempts that yielded an installed+latest pair; stale = findings.
+probed=0
+stale=0
+for pkg in @earendil-works/pi-coding-agent @anthropic-ai/claude-code @openai/codex; do
+  inst=$(bun_installed "$pkg") || continue
+  [[ -n $inst ]] || continue
+  latest=$(npm_latest "$pkg")
+  [[ -n $latest ]] || continue
+  probed=$((probed + 1))
+  if [[ $inst != "$latest" ]]; then
+    printf '%s\t%s\t%s\t%s %s\n' "pi $pkg" "$inst" "$latest" "$BUN_UPDATE" "$pkg"
+    stale=$((stale + 1))
+  fi
+done
+
+# --- 2. grok (vendor installer at ~/.grok/bin) ---------------------------
+GROK_BIN="$HOME/.grok/bin/grok"
+[[ -x $GROK_BIN ]] || GROK_BIN=$(command -v grok 2>/dev/null || true)
+if [[ -n ${GROK_BIN:-} && -x $GROK_BIN ]]; then
+  # updateAvailable is authoritative — trust it instead of a string compare
+  # (the tool knows its own channels: stable vs alpha).
+  gjson=$(timeout 30 "$GROK_BIN" update --check --json 2>/dev/null || true)
+  gupdate=$(python3 -c 'import json,sys
+try: d=json.load(sys.stdin); print("yes" if d.get("updateAvailable") else "no")
+except Exception: pass' <<<"$gjson" 2>/dev/null || true)
+  if [[ -n $gupdate ]]; then
+    probed=$((probed + 1))
+    if [[ $gupdate == yes ]]; then
+      gold=$(python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("currentVersion","?"))
+except Exception: pass' <<<"$gjson" 2>/dev/null || echo '?')
+      gnew=$(python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("latestVersion","?"))
+except Exception: pass' <<<"$gjson" 2>/dev/null || echo '?')
+      printf '%s\t%s\t%s\t%s\n' 'grok' "$gold" "$gnew" 'grok update'
+      stale=$((stale + 1))
+    fi
+  fi
+fi
+
+# --- 3. opencode (vendor installer; only checked when present) -----------
+OC_BIN="$HOME/.opencode/bin/opencode"
+[[ -x $OC_BIN ]] || OC_BIN=$(command -v opencode 2>/dev/null || true)
+if [[ -n ${OC_BIN:-} && -x $OC_BIN ]]; then
+  # Output format varies across releases; only report a parseable pair.
+  over=$(timeout 20 "$OC_BIN" --version 2>/dev/null |
+    grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?' | head -n 1 || true)
+  if [[ -n $over ]]; then
+    olat=$(npm_latest opencode-ai)
+    if [[ -n $olat ]]; then
+      probed=$((probed + 1))
+      if [[ $over != "$olat" ]]; then
+        printf '%s\t%s\t%s\t%s\n' 'opencode' "$over" "$olat" 'opencode upgrade'
+        stale=$((stale + 1))
+      fi
+    fi
+  fi
+fi
+
+# --- 4. agy (Antigravity vendor installer at ~/.local/bin) ---------------
+# `agy update` installs unconditionally (no --check), so detect via the
+# manifest the official installer itself queries.
+AGY_BIN="$HOME/.local/bin/agy"
+[[ -x $AGY_BIN ]] || AGY_BIN=$(command -v agy 2>/dev/null || true)
+if [[ -n ${AGY_BIN:-} && -x $AGY_BIN ]]; then
+  aver=$(timeout 20 "$AGY_BIN" --version 2>/dev/null |
+    grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?' | head -n 1 || true)
+  case "$(uname -m)" in
+    x86_64|amd64) agy_arch=amd64 ;;
+    aarch64|arm64) agy_arch=arm64 ;;
+    *) agy_arch="" ;;
+  esac
+  if [[ -n $aver && -n $agy_arch ]]; then
+    alat=$(curl -fsSL --max-time 15 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_${agy_arch}.json" 2>/dev/null |
+      python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("version", ""))
+except Exception: pass' 2>/dev/null)
+    if [[ -n $alat ]]; then
+      probed=$((probed + 1))
+      if [[ $aver != "$alat" ]]; then
+        printf '%s\t%s\t%s\t%s\n' 'agy' "$aver" "$alat" 'agy update'
+        stale=$((stale + 1))
+      fi
+    fi
+  fi
+fi
+
+# --- verdict --------------------------------------------------------------
+# Nothing probed (offline, no tools installed) → exit 2 so the weekly nudge
+# stays quiet instead of crying wolf. Partial probe failure reports what it
+# could see and exits on stale/current as usual.
+if (( probed == 0 )); then
+  exit 2
+fi
+if (( stale > 0 )); then
+  exit 1
+fi
+exit 0
