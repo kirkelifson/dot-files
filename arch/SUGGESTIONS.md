@@ -115,6 +115,12 @@ current behavior.
 40. **SSH config template.** Consider an optional base include for keepalives,
     connection multiplexing and explicit agent-forwarding policy. Preserve
     local hosts and existing config; don't enable forwarding globally.
+41. **Gitea CI offload to xeno.** Register the official `gitea-runner`
+    (extra repo) on xeno against the debprox gitea; a shell label for
+    `/dev/kvm` jobs (VM tests, ISO builds) and podman-container labels for
+    the rest. Guardrails: dedicated runner user (never `xtc`), rootless
+    podman, concurrency 1 for VM jobs, own repos only, and runner storage
+    on a pruned schedule (host disk is 83% full).
 
 ## Done register (numbers kept for cross-references)
 
