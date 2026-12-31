@@ -13,6 +13,10 @@ import warnings
 
 ROOT = Path(__file__).parent
 MIB = 1024 ** 2
+ENCRYPTED_TYPES = {
+    'ca7d7ccb-63ed-4c53-861c-1742536059cc',  # Linux LUKS
+    '7ffec5c9-2d00-49b7-8941-3ea10a5586b7',  # Linux plain dm-crypt
+}
 WINDOWS_TYPES = {
     'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7',  # Microsoft basic data
     'e3c9e316-0b5c-4db8-817d-f92df00215ae',  # reserved
@@ -50,10 +54,11 @@ def target(disk, protected):
                                           (device['type'] != 'part' or device.get('children'))):
             raise ValueError('Mounted, mapped or otherwise busy disk')
         fs = (device['fstype'] or '').lower()
-        if fs == 'crypto_luks':
-            raise ValueError('Existing LUKS volume')
-        if (fs in {'ntfs', 'ntfs3', 'bitlocker', 'iso9660'}
-                or (device['parttype'] or '').lower() in WINDOWS_TYPES):
+        parttype = (device['parttype'] or '').lower()
+        # A detached header can leave the GPT type as the only warning.
+        if fs == 'crypto_luks' or parttype in ENCRYPTED_TYPES:
+            raise ValueError('Existing LUKS or dm-crypt volume')
+        if fs in {'ntfs', 'ntfs3', 'bitlocker', 'iso9660'} or parttype in WINDOWS_TYPES:
             raise ValueError('Windows partition or installation media')
     return disk['path']
 
@@ -145,7 +150,7 @@ def verify_target(path):
     disk = next(d for d in inventory() if d['path'] == path)
     parts = disk['children']
     esp = [p['path'] for p in parts if p['fstype'] == 'vfat']
-    roots = [os.path.realpath(m['path']) for p in parts if p['fstype'] == 'crypto_LUKS'
+    roots = [os.path.realpath(m['path']) for p in parts if (p['fstype'] or '').lower() == 'crypto_luks'
              for m in p.get('children', []) if m['type'] == 'crypt' and m['fstype'] == 'btrfs']
     if roots != [source('/mnt')] or esp != [source('/mnt/boot')]:
         raise ValueError('Installed mounts do not match the selected encrypted target')
@@ -183,7 +188,7 @@ def main():
     del credentials
     verify_target(path)
     os.sync()
-    print('Install verified. Remove the USB and reboot.')
+    print('Encrypted root, ESP and initramfs checked. Remove the USB and reboot to test unlock.')
 
 
 if __name__ == '__main__':

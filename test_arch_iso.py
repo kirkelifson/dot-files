@@ -94,6 +94,14 @@ class InstallerTests(unittest.TestCase):
                 with self.subTest(candidate=candidate), self.assertRaisesRegex(ValueError, 'LUKS'):
                     self.driver.target(candidate, set())
 
+    def test_encrypted_gpt_type_blocks_wipe_without_a_filesystem_signature(self):
+        part = dict(self.disk, path='/dev/vda1', type='part', fstype=None)
+        for guid in ('CA7D7CCB-63ED-4C53-861C-1742536059CC',  # Linux LUKS
+                     '7ffec5c9-2d00-49b7-8941-3ea10a5586b7'):  # plain dm-crypt
+            disk = dict(self.disk, children=[dict(part, parttype=guid)])
+            with self.subTest(guid=guid), self.assertRaisesRegex(ValueError, 'LUKS|dm-crypt'):
+                self.driver.target(disk, set())
+
     def test_rechecks_disk_after_confirmation_before_install(self):
         d = self.driver
         # The selected disk acquired a LUKS signature between the two probes.
@@ -121,6 +129,25 @@ class InstallerTests(unittest.TestCase):
         cfg['disk_encryption']['partitions'] = [mod['partitions'][0]['obj_id']]
         with self.assertRaises(ValueError):
             self.driver.configure(cfg, self.disk, 'testbox')
+
+    def test_only_adjusts_keyboard_on_the_selected_encrypted_mounts(self):
+        d = self.driver
+        mapping = dict(path='/dev/dm-9', type='crypt', fstype='btrfs')
+        root = dict(fstype='crypto_luks', children=[mapping])
+        esp = dict(path='/dev/vda1', fstype='vfat')
+        disk = dict(self.disk, children=[esp, root])
+        with patch.object(d, 'inventory', return_value=[disk]), \
+                patch.object(d, 'ensure_keyboard') as adjust, \
+                patch.object(d.subprocess, 'check_output') as mounts, patch.object(Path, 'stat') as image:
+            image.return_value.st_size = 1
+            for sources in (['/dev/dm-8'], ['/dev/dm-9', '/dev/vdb1']):
+                mounts.side_effect = sources
+                with self.assertRaisesRegex(ValueError, 'mounts'):
+                    d.verify_target('/dev/vda')
+                adjust.assert_not_called()
+            mounts.side_effect = ['/dev/dm-9', '/dev/vda1']
+            d.verify_target('/dev/vda')
+            adjust.assert_called_once_with(Path('/mnt/etc/mkinitcpio.conf'))
 
     def test_keyboard_precedes_autodetect_and_rebuild_must_succeed(self):
         with tempfile.TemporaryDirectory() as tmp:

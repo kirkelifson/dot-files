@@ -136,6 +136,7 @@ if [[ -z ${TARGET_USER:-} ]]; then
 fi
 id "$TARGET_USER" >/dev/null 2>&1 || die "Could not determine the target user (guessed: '${TARGET_USER:-none}'). Re-run with: sudo TARGET_USER=<name> bash post-install.sh"
 step "Target user: $TARGET_USER"
+TREE="/home/$TARGET_USER/dot-files"
 
 step "Multilib repository"
 if ! grep -q '^\[multilib\]' /etc/pacman.conf; then
@@ -184,6 +185,7 @@ missing=()
   || missing+=("arch/ssh/authorized_keys — sshd gets hardened pubkey-only; without keys you cannot ssh in")
 [[ -f arch/sway/config ]] || missing+=("arch/sway/config — sway session config")
 [[ -f arch/sway/foot.ini ]] || missing+=("arch/sway/foot.ini — foot terminal config")
+[[ -s arch/iso/airootfs/root/installer.py ]] || missing+=("arch/iso/airootfs/root/installer.py — keyboard hook helper")
 ls arch/sway/scripts/shot-* >/dev/null 2>&1 || missing+=("arch/sway/scripts/shot-* — screenshot scripts")
 [[ -f packages/pacman.txt ]] || missing+=("packages/pacman.txt — installed-system package list")
 [[ -f packages/pacman-gaming.txt ]] || missing+=("packages/pacman-gaming.txt — gaming package list")
@@ -276,30 +278,29 @@ printf 'timeout 3\ndefault arch.conf\n' > "$CONF"
 bootctl update --no-variables 2>/dev/null || bootctl install --no-variables
 
 step "Fallback initramfs (archinstall only builds 'default'; re-enable fallback)"
-# archinstall 4.x generates HOOKS without 'keyboard' — with an encrypted
-# root the initramfs then has no input driver and the LUKS passphrase
-# prompt can never be answered. Insert 'keyboard' before 'keymap'; the
-# mkinitcpio -P below (or the fallback step's) rebuilds the images.
-if grep -q '^HOOKS=' /etc/mkinitcpio.conf \
-   && ! grep '^HOOKS=' /etc/mkinitcpio.conf | grep -qw keyboard; then
-  # archinstall writes the parenthesized array form: HOOKS=(base udev ... keymap ...)
-  sed -i '/^HOOKS=/s/\bkeymap\b/keyboard keymap/' /etc/mkinitcpio.conf
-  echo "  Added the missing 'keyboard' hook (archinstall 4.x omits it — encrypted root was unbootable)."
-fi
+# Older installations may predate the ISO's ensure_keyboard. Inspect only
+# the active array, and include keyboard drivers before autodetect/unlock.
+MKCONF=/etc/mkinitcpio.conf
+HOOK_CHANGE=$(python3 -IB - "$TREE/arch/iso/airootfs/root/installer.py" "$MKCONF" <<'PY'
+from pathlib import Path
+import runpy, sys
+
+adjust_keyboard = runpy.run_path(sys.argv[1])['adjust_keyboard']
+if adjust_keyboard(Path(sys.argv[2])):
+    print('changed')
+PY
+) || die "Cannot verify keyboard/unlock hooks in $MKCONF"
 PRESET=/etc/mkinitcpio.d/linux.preset
+FALLBACK=/boot/initramfs-linux-fallback.img
 if grep -q "^PRESETS=('default')$" "$PRESET" 2>/dev/null; then
   sed -i "s/^PRESETS=('default')$/PRESETS=('default' 'fallback')/" "$PRESET"
   sed -i 's/^#fallback_image/fallback_image/' "$PRESET"
-  mkinitcpio -P
-  echo "  Fallback initramfs rebuilt."
-elif grep '^HOOKS=' /etc/mkinitcpio.conf | grep -qw keyboard && [[ ! -f /boot/initramfs-linux-fallback.img ]]; then
-  mkinitcpio -P
-  echo "  Initramfs rebuilt with the keyboard hook."
-elif [[ -f /boot/initramfs-linux-fallback.img ]]; then
-  echo "  Fallback initramfs already present."
-else
-  mkinitcpio -P
-  echo "  Rebuilt all initramfs presets."
+fi
+grep -Eq '^PRESETS=\([^#)]*\bfallback\b' "$PRESET" || die "Missing fallback preset in $PRESET"
+if [[ -n $HOOK_CHANGE || ! -s $FALLBACK || $PRESET -nt $FALLBACK || $MKCONF -nt $FALLBACK ]]; then
+  mkinitcpio -P || die "Failed to rebuild initramfs — resolve before rebooting"
+  [[ -s $FALLBACK ]] || die "mkinitcpio did not create $FALLBACK"
+  echo "  Initramfs rebuilt with keyboard and fallback."
 fi
 
 step "Boot order: Arch first, Windows second"
