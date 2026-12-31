@@ -38,6 +38,16 @@ forbidden = subprocess.check_output([
 ], cwd=repo, text=True).splitlines()
 check(not forbidden, f"no credentials or generated profile files tracked (found: {forbidden})")
 
+# The live ~/.config dirs are symlinks INTO this repo, so a stray
+# `ln -sfn ~/.config/<name>/config ~/.config/<name>/config` writes through
+# the dir symlink and clobbers the tracked file with a self-referential
+# symlink (seen live: the mako config became a link to itself and mako
+# silently fell back to stock defaults). No tracked config file may be a link.
+tracked_cfg = subprocess.check_output(["git", "ls-files", "--", ".config/", ".pi/"],
+                                      cwd=repo, text=True).splitlines()
+cfg_links = [t for t in tracked_cfg if (repo / t).is_symlink()]
+check(not cfg_links, f"tracked .config//.pi files are regular files, not symlinks (found: {cfg_links})")
+
 # Always validate the source, even when checking the generated copy below.
 source = repo / "arch/archinstall/user_configuration.json"
 cfg = json.loads(source.read_text(), object_hook=config_object)
