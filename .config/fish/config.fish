@@ -68,6 +68,7 @@ end
 
 # Homebrew (macOS only)
 if test "$os" = Darwin
+    set -gx HOMEBREW_NO_ENV_HINTS 1 # hide auto-update/hint noise
     fish_add_path /opt/homebrew/bin /opt/homebrew/sbin
     fish_add_path /opt/homebrew/opt/openjdk/bin
     fish_add_path "/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
