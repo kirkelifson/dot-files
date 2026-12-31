@@ -53,48 +53,80 @@ def sway_tree():
         return {}
 
 
+def _proc_cwd(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return None
+
+
 def holds_tty(pid, tty, depth=0):
-    """True when a process or any descendant has `tty` on its stdio fds.
+    """Pid of the process (or a descendant) holding `tty` on its stdio fds,
+    else None.
 
     Each tmux client (and its shell) owns the pts as fd 0/1/2, so walking
     /proc/<pid>/fd/* against the pts path pins the client to its window.
+    The holder pid (not just a bool) is returned so window_for_tty can
+    tiebreak same-pid windows by the holder's cwd; it is always truthy
+    when a holder exists, so boolean callers keep working.
     """
     for fd in (0, 1, 2):
         try:
             if os.readlink(f"/proc/{pid}/fd/{fd}") == tty:
-                return True
+                return pid
         except OSError:
             continue
     if depth >= DEPTH_CAP:
-        return False
+        return None
     try:
         out = subprocess.run(["ps", "-o", "pid=", "--ppid", str(pid)],
                              capture_output=True, text=True, timeout=5).stdout.split()
     except (OSError, subprocess.SubprocessError):
-        return False
-    return any(holds_tty(int(kid), tty, depth + 1) for kid in out)
+        return None
+    for kid in out:
+        got = holds_tty(int(kid), tty, depth + 1)
+        if got:
+            return got
+    return None
 
 
 def window_for_tty(tree, tty):
-    """(con_id, title, workspace-num) of the first window carrying `tty`.
+    """(con_id, title, workspace-num) of the window carrying `tty`.
 
-    Document-order walk: candidates are tested depth-first, so the topmost
-    window wins when several could claim the client. No match → all None.
+    One terminal process owns EVERY window it spawns (ghostty runs all
+    windows from a single pid), so a pid-based holds_tty match hits every
+    window of that terminal: collect them all, then tiebreak with the only
+    per-window identity the tree leaves — the title, against the tty
+    holder's cwd basename (terminal titles embed the directory, shortened:
+    "hermes ~/s/proj", "tai . ~/dir"). No discriminating title falls back
+    to document order — the historical first-match behavior, kept as the
+    best-effort default rather than guessing None. No match → all None.
     """
+    matches = []
+
     def walk(node, num):
         if node.get("type") == "workspace" and isinstance(node.get("num"), int):
             num = node["num"]
-        if (node.get("type") in ("con", "floating_con") and node.get("pid")
-                and holds_tty(node["pid"], tty)):
-            workspace = num if num is not None and num >= 1 else None
-            return node["id"], node.get("name"), workspace
+        if (node.get("type") in ("con", "floating_con") and node.get("pid")):
+            holder = holds_tty(node["pid"], tty)
+            if holder:
+                workspace = num if num is not None and num >= 1 else None
+                matches.append((node["id"], node.get("name"), workspace, holder))
         for child in node.get("nodes", []) + node.get("floating_nodes", []):
-            got = walk(child, num)
-            if got is not None:
-                return got
-        return None
+            walk(child, num)
 
-    return walk(tree, None) or (None, None, None)
+    walk(tree, None)
+    if not matches:
+        return None, None, None
+    if len(matches) > 1:  # shared terminal pid: pick the window by title
+        bases = {os.path.basename(c.rstrip("/"))
+                 for c in (_proc_cwd(m[3]) for m in matches) if c}
+        titled = [m for m in matches
+                  if any(b and b in (m[1] or "") for b in bases)]
+        if titled:
+            matches = titled
+    con_id, name, workspace = matches[0][:3]
+    return con_id, name, workspace
 
 
 def window_for_pid(tree, pid):

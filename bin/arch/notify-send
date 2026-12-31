@@ -136,8 +136,29 @@ def resolve_target():
     """(con_id, title, workspace-num) of the caller's window, best effort.
 
     con_id feeds click-to-jump (bin/arch/notify-jump); workspace-num feeds
-    the [wN] tag."""
+    the [wN] tag. Resolution order:
+
+    1. stdio pts — a caller in a terminal window holds that window's pty on
+       fd 0/1/2; tty matching is per-window where surface-pid matching is
+       not (one terminal process owns every window it spawns, so the pid
+       walk below cannot tell them apart). Pane processes (tmux) hold the
+       server's pts, which no window process carries, so this only fires
+       for direct-terminal callers.
+    2. surface pid — own pid first (an exec'd wrapper keeps the caller's
+       pid), then ancestors, against sway's surface pids.
+    3. tmux session — callers inside tmux panes resolve via their $TMUX
+       session's attached clients.
+    """
     tree = sway_window.sway_tree()
+    for pid in [os.getpid()] + ancestors():
+        try:
+            fd0 = os.readlink(f"/proc/{pid}/fd/0")
+        except OSError:
+            continue
+        if fd0.startswith("/dev/pts/"):
+            got = sway_window.window_for_tty(tree, fd0)
+            if got[0] is not None:
+                return got
     for pid in [os.getpid()] + ancestors():  # own pid: an exec'd wrapper keeps
         got = sway_window.window_for_pid(tree, pid)   # the caller's pid
         if got[0] is not None:

@@ -124,16 +124,6 @@ current behavior.
     the rest. Guardrails: dedicated runner user (never `xtc`), rootless
     podman, concurrency 1 for VM jobs, own repos only, and runner storage
     on a pruned schedule (host disk is 83% full).
-42. **Per-window identity in `bin/arch/sway-window` when one terminal owns
-    several windows.** ghostty spawns every window from ONE process, so
-    `window_for_tty`/`window_for_pid` (holds_tty / surface-pid matching)
-    match every window of that terminal and return the first in tree order —
-    a toast click can focus the WRONG window when two ghostty windows exist
-    (seen live: `tai . ~/dot-files` and `hermes ~/s/preferredathlete`, both
-    pid 3049). The linux-notify plugin works around it with title matching
-    (`windows_by_title`); `tmux-agent-state` and `hermes-follow` still use
-    `window_for_tty` and can mis-target until this is fixed (e.g. tiebreak
-    matching windows by the tty-holding process's cwd against the title).
 
 ## Done register (numbers kept for cross-references)
 
@@ -160,6 +150,11 @@ These are changes shipped in the repository, not claims about a live host.
 - **#32** wf-recorder and the region recording toggle.
 - **#33** `pkg-drift` report, allowlist, interactive triage and JSON output.
 - **#34** Arch news in the weekly check, alongside #28.
+- **#42** Per-window identity for multi-window terminals: `window_for_tty`
+  collects same-pid matches and tiebreaks by the tty holder's cwd against
+  window titles; the notify-send wrapper resolves stdio pts first, so
+  direct-terminal senders (and tmux-agent-state / hermes-follow through the
+  shared module) hit the right window when one ghostty process owns several.
 
 **Recorded decisions:** skip distrobox; keep #10 as the Compose proposal.
 [YubiKey PAM](../YUBIKEY.md) is guided and optional, with host-local
