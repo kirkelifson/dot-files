@@ -61,9 +61,9 @@ class QMP:
                 self.s.close()
                 self.__init__()
 
-    def screendump(self, path):
+    def screendump(self, path, fmt="png"):
         self.f.write(json.dumps({"execute": "screendump",
-                                 "arguments": {"filename": path, "format": "png"}}) + "\n")
+                                 "arguments": {"filename": path, "format": fmt}}) + "\n")
         self.f.flush()
         self.s.settimeout(30)
         deadline = time.time() + 30
@@ -93,6 +93,10 @@ def main():
     if action == "shot":
         ok = q.screendump(sys.argv[2])
         print("shot:", sys.argv[2], "ok" if ok else "TIMEOUT")
+    elif action == "shotppm":
+        # Raw PPM — trivially parseable in pure python (no PIL on builders).
+        ok = q.screendump(sys.argv[2], fmt="ppm")
+        print("shotppm:", sys.argv[2], "ok" if ok else "TIMEOUT")
     elif action == "key":
         text = sys.argv[2]
         for ch in text:
