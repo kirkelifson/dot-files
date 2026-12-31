@@ -245,31 +245,21 @@ and `arch/flash-usb.sh` writes it to the USB stick when you plug it in.
 **Faster: build natively on an Arch box** with `bin/arch/remote-iso`
 (defaults to `xeno`; `REMOTE_ISO_HOST=<ssh-alias>` to override). It
 tar-syncs the repo to `/tmp/dot-files-iso-build`, runs
-`arch/build-iso.sh --prep-only` (no Docker needed), builds via a fixed
-root-owned entry point, and fetches the ISO back to `arch/iso/out/`. The
-LUKS credentials file rides each build and is deleted on the builder
-afterwards. One-time builder setup (sudo once, then passwordless builds
-forever — the root-owned script takes no arguments and copies the
-user-writable profile into a root-owned temp dir before mkarchiso reads
-it, so the build user cannot tamper with root's inputs mid-build):
+`arch/build-iso.sh --prep-only` as your user (no root), builds with
+`sudo mkarchiso` (one sudo prompt per build, asked in your terminal),
+and fetches the ISO back to `arch/iso/out/`. The LUKS credentials file
+rides each build and is deleted on the builder afterwards. One-time
+setup: `sudo pacman -S --needed archiso` on the builder.
 
-    sudo pacman -S --needed archiso
-    sudo tee /usr/local/bin/iso-build-remote >/dev/null <<'EOF'
-    #!/bin/bash
-    # Fixed entry point for passwordless remote ISO builds (dot-files kit).
-    set -euo pipefail
-    OUT=$(mktemp -d /root/iso-profile-XXXXXX)
-    trap 'rm -rf "$OUT"' EXIT
-    cp -r /tmp/dot-files-iso-build/arch/iso/. "$OUT/"
-    mkarchiso -v -w /tmp/archiso-work-remote "$OUT"
-    EOF
-    sudo chmod 755 /usr/local/bin/iso-build-remote
-    echo '<user> ALL=(root) NOPASSWD: /usr/local/bin/iso-build-remote' | sudo tee /etc/sudoers.d/iso-build-remote
-    sudo chmod 440 /etc/sudoers.d/iso-build-remote
-
-(Rootless podman is not viable for this build: pacstrap needs proc and
-sysfs mounts inside its chroot; sysfs requires an owned network
-namespace, which has no network for pacman.)
+mkarchiso must run as root on any machine because pacstrap installs
+packages into a chroot and mounts proc/sysfs there — rootless containers
+cannot do this (sysfs needs an owned netns, which has no network for
+pacman). Nothing else in the flow touches the system outside /tmp, and
+a passwordless sudoers rule is *not* required; if you ever want
+prompt-free builds, a fixed root-owned wrapper script plus a sudoers
+rule scoped to exactly that script is the safe way (ask — do not grant
+NOPASSWD to mkarchiso directly: it sources user-writable profile files
+as root).
 
 **Split of responsibilities — the ISO installs almost nothing:**
 

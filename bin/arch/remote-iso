@@ -46,17 +46,13 @@ if [[ ${FETCH_ONLY:-0} != 1 ]]; then
   echo "[remote-iso] running profile prep"
   ssh "$REMOTE" "cd '$REMOTE_DIR' && ./arch/build-iso.sh --prep-only"
 
-  # 4. mkarchiso on the builder via the fixed root-owned entry point
-  # (/usr/local/bin/iso-build-remote, set up once with the sudoers rule
-  # shown in arch/README.md). Rootless podman is NOT viable here: pacstrap
-  # needs proc AND sysfs mounts in its chroot; sysfs requires an owned
-  # netns, and a new netns has no network for pacman. Root-owned copy of
-  # the profile keeps user-writable input away from root mid-build.
-  echo "[remote-iso] building ISO (root, via fixed entry point)"
-  ssh "$REMOTE" "sudo -n /usr/local/bin/iso-build-remote" || {
-    echo "error: /usr/local/bin/iso-build-remote missing on $REMOTE — see arch/README.md 'Remote ISO builds' for the one-time setup" >&2
-    exit 1
-  }
+  # 4. mkarchiso as root on the builder — one sudo prompt per build (asked
+  # in your terminal via ssh -t). mkarchiso must run as root on any machine
+  # because pacstrap installs packages into a chroot and mounts proc/sysfs
+  # there; rootless containers can't (no owned netns with network for
+  # sysfs). No passwordless sudo is required or configured.
+  echo "[remote-iso] building ISO (sudo password prompt for the build step)"
+  ssh -t "$REMOTE" "sudo mkarchiso -v -w /tmp/archiso-work-remote '$REMOTE_DIR/arch/iso'"
 fi
 
 # 5. fetch the newest ISO back
