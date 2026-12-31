@@ -49,7 +49,7 @@ if [[ ${FETCH_ONLY:-0} != 1 ]]; then
   # 4. mkarchiso in rootless podman — no sudo needed. keep-id maps the
   # container root to xtc so the profile and package cache stay user-owned.
   echo "[remote-iso] building ISO in rootless podman"
-  ssh "$REMOTE" "cd '$REMOTE_DIR' && command -v podman >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm podman; podman run --rm --security-opt seccomp=unconfined --userns=keep-id -v '$REMOTE_DIR/arch/iso':/profile -v /tmp/archiso-work-remote:/work -v '$REMOTE_DIR/arch/iso/.pkg-cache':/var/cache/pacman/pkg archlinux:latest bash -euo pipefail -c 'pacman -Syu --noconfirm --disable-sandbox archiso >/dev/null; cd /profile; mkarchiso -v -w /work .'"
+  ssh "$REMOTE" "mkdir -p /tmp/archiso-work-remote && cd '$REMOTE_DIR' && command -v podman >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm podman; podman run --rm --security-opt seccomp=unconfined -v '$REMOTE_DIR/arch/iso':/profile -v /tmp/archiso-work-remote:/work -v '$REMOTE_DIR/arch/iso/.pkg-cache':/var/cache/pacman/pkg archlinux:latest bash -euo pipefail -c 'pacman -Syu --noconfirm --disable-sandbox archiso >/dev/null; cd /profile; mkarchiso -v -w /work .'"
 fi
 
 # 5. fetch the newest ISO back
