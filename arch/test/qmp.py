@@ -9,7 +9,7 @@ Usage:
 """
 import json, os, socket, sys, time
 
-SOCK = os.environ.get("ARCH_VM_QMP", "/tmp/arch-vm-qmp.sock")
+SOCK = os.environ.get('ARCH_VM_QMP', os.path.join(os.path.dirname(__file__), 'vm', 'qmp.sock'))
 
 class QMP:
     def __init__(self, path=SOCK):
@@ -29,7 +29,8 @@ class QMP:
                     self.s.close()
                 except Exception:
                     pass
-                time.sleep(5 * (attempt + 1))
+                if attempt < 3:
+                    time.sleep(2 ** attempt)
         raise RuntimeError(f"QMP connect failed after retries: {last}")
 
     def _read_until_event(self, name, timeout=30):
@@ -47,39 +48,30 @@ class QMP:
                 return msg
 
     def cmd(self, name, **args):
-        # One retry with reconnect: the main loop can wedge briefly under TCG
-        # (9p mounts etc.) and drop/reset the socket mid-command.
-        for attempt in range(2):
-            try:
-                self.f.write(json.dumps({"execute": name, "arguments": args}) + "\n")
-                self.f.flush()
-                return self._read_until_event(None)
-            except Exception:
-                if attempt == 1:
-                    raise
-                time.sleep(5)
-                self.s.close()
-                self.__init__()
+        # Never replay a key press or reset after an ambiguous timeout.
+        self.f.write(json.dumps({'execute': name, 'arguments': args}) + '\n')
+        self.f.flush()
+        response = self._read_until_event(None)
+        if 'return' not in response:
+            raise RuntimeError(f'{name}: {response}')
+        return response
+
+    def type_line(self, line):
+        for char in line + '\n':
+            if char in UPPERMAP:  # uppercase: hold shift + letter
+                keys = [{'type': 'qcode', 'data': 'shift'},
+                        {'type': 'qcode', 'data': UPPERMAP[char]}]
+            else:
+                qc = KEYMAP.get(char)
+                if qc is None:
+                    raise ValueError(f'no keymap for {char!r}')
+                keys = [{'type': 'qcode', 'data': qc}]
+            self.cmd('send-key', keys=keys, **{'hold-time': 45})
+            time.sleep(0.095)
 
     def screendump(self, path, fmt="png"):
-        self.f.write(json.dumps({"execute": "screendump",
-                                 "arguments": {"filename": path, "format": fmt}}) + "\n")
-        self.f.flush()
-        self.s.settimeout(30)
-        deadline = time.time() + 30
-        while time.time() < deadline:
-            line = self.f.readline()
-            if not line:
-                raise RuntimeError("QMP socket closed")
-            msg = json.loads(line)
-            if "error" in msg:
-                raise RuntimeError(msg)
-            if "return" in msg:
-                time.sleep(1.5)
-                import os
-                if os.path.exists(path):
-                    return True
-        return False
+        self.cmd('screendump', filename=os.path.abspath(path), format=fmt)
+        return os.path.getsize(path) > 0
 
 KEYMAP = {c: c for c in "abcdefghijklmnopqrstuvwxyz0123456789"}
 KEYMAP.update({" ": "spc", "/": "slash", "-": "minus", "_": "underscore",
@@ -88,6 +80,8 @@ KEYMAP.update({" ": "spc", "/": "slash", "-": "minus", "_": "underscore",
 UPPERMAP = {c: c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ('shot', 'shotppm', 'key', 'keysfile', 'keyraw', 'reset', 'status'):
+        sys.exit('usage: qmp.py {shot|shotppm|key|keysfile|keyraw|reset|status} [argument]')
     action = sys.argv[1]
     q = QMP()
     if action == "shot":
@@ -113,8 +107,8 @@ def main():
         print(f"typed {len(text)} chars")
     elif action == "keysfile":
         # Batch-typing over ONE connection: lines are typed + Enter'd in order.
-        # Survives QEMU main-loop wedges (e.g. guest mounting the 9p share),
-        # because send-keys queue in the chardev while the loop is blocked.
+        # send-keys queue in the chardev while the guest is busy, so a slow
+        # boot or a wedged main loop delays delivery instead of losing keys.
         path = sys.argv[2]
         delay = float(sys.argv[3]) if len(sys.argv) > 3 else 2.0
         lines = [l.rstrip("\n") for l in open(path) if l.strip()]
@@ -132,7 +126,7 @@ def main():
             q.cmd("send-key", keys=[{"type": "qcode", "data": "ret"}])
             if i < len(lines) - 1:
                 time.sleep(delay)
-            print(f"typed line {i + 1}/{len(lines)}: {line}")
+            print(f"typed line {i + 1}/{len(lines)}")
     elif action == "keyraw":
         for combo in sys.argv[2].split(","):
             keys = [{"type": "qcode", "data": k} for k in combo.split("+")]
@@ -141,6 +135,8 @@ def main():
         print("sent raw keys")
     elif action == "status":
         print(json.dumps(q.cmd("query-status")))
+    elif action == 'reset':
+        q.cmd('system_reset')
 
 if __name__ == "__main__":
     main()
