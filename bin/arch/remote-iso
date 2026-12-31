@@ -32,9 +32,12 @@ esac
 #    either side); full copy each build — the tree is a few MB without .git
 echo "[remote-iso] syncing repo to $REMOTE:$REMOTE_DIR"
 ssh "$REMOTE" "rm -rf '$REMOTE_DIR' && mkdir -p '$REMOTE_DIR'"
-tar -C "$REPO_DIR" --exclude .git --exclude 'arch/iso/out' \
+# COPYFILE_DISABLE=1: bsdtar otherwise emits AppleDouble ._* twins for files
+# with extended attributes; a ._archiso.conf once landed in the airootfs and
+# mkinitcpio's *.conf glob sourced its binary content — initramfs build died.
+COPYFILE_DISABLE=1 tar -C "$REPO_DIR" --exclude .git --exclude 'arch/iso/out' \
   --exclude 'arch/iso/.pkg-cache' --exclude 'arch/test' \
-  --exclude '.config/mise' \
+  --exclude '.config/mise' --exclude '._*' --exclude '.DS_Store' \
   -cf - . | ssh "$REMOTE" "tar --warning=no-unknown-keyword -C '$REMOTE_DIR' -xf -"
 
 # 2. credentials ride the build only — deleted from the remote afterwards
