@@ -246,6 +246,14 @@ reflector
 # ISO builder for bin/arch/remote-iso — small; harmless on machines that never build
 archiso
 
+# VM test harness (arch/test/run-vm-test.sh): headless qemu engine, UEFI
+# firmware for the guest, OCR + English data for reading the console via
+# screenshots. qemu-base is enough — the harness runs -display none.
+qemu-base
+edk2-ovmf
+tesseract
+tesseract-data-eng
+
 # checkupdates for the weekly update-visibility timer (arch/systemd/user)
 pacman-contrib
 
