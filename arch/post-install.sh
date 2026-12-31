@@ -416,7 +416,9 @@ fi
 # preferred in 10.7). Gated on absence so a
 # re-run never clobbers existing keys. No passphrase: nothing here prompts.
 install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 700 "/home/$TARGET_USER/.ssh"
-KEY_COMMENT="$TARGET_USER@$(hostname -s)"
+# `hostname` is an inetutils binary the minimal bootstrap doesn't carry —
+# /etc/hostname is always there (systemd manages it).
+KEY_COMMENT="$TARGET_USER@$(< /etc/hostname)"
 for keypair in id_ed25519:id_ed25519 id_mldsa44_ed25519:mldsa44-ed25519; do
   KEY_NAME=${keypair%%:*}
   KEY_TYPE=${keypair##*:}
