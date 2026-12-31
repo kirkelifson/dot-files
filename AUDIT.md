@@ -1,5 +1,62 @@
 # Audit checklist — 2026-12-30
 
+## Follow-up: 100 commits through be7f36b
+
+Review window: `4b601d0..be7f36b` (87 changed paths). References below are
+against that head. The earlier checklist is historical, not a current health
+report. A KVM guest is not a bare-metal boot. The saved manual report was
+73 pass, 6 fail, 24 warn; the automated verify log ended in SSH denial.
+
+### Status after the follow-up edits
+
+The findings below describe `be7f36b`, not the revised working tree. The
+changes address the installer, builders, verifier, CI, guides, Pi linking
+and screenwatch. The historical results do **not** validate these changes.
+
+- [x] Offline disk refusal, credential lifecycle, profile and VM contracts;
+  policy, unit and mount fixtures. The builder's current pacman catalog
+  resolved all 219 selected entries, excluding comments.
+- [x] Transport only: native KVM answered `query-kvm`; a separate blank
+  Mac guest booted UEFI with isolated loopback forwards and QMP control.
+- [ ] Run a fresh native install per [the harness guide](arch/test/README.md).
+  Require both keyboard unlocks and the actual post-reboot verifier exit.
+- [ ] Check hosted CI for the new revision, including the tty1 smoke boot.
+- [ ] Review legacy media, remote work trees and any exposed credentials
+  separately. No automatic deletion or migration. Test both OSes on hardware.
+
+### Original findings: install safety
+
+- [ ] Disk selection (`arch/iso/airootfs/root/autostart.sh:28-30,62-104`): lowercase `ntfs` is missed, probe errors pass, aliases bypass the protect list, partitions count as targets. Require a verified whole disk, canonicalize protected paths, reject mounted/in-use devices and Windows markers regardless of case. Never target the Windows disk.
+- [ ] Encrypted boot (`arch/archinstall/user_configuration.json:39-47`, `arch/post-install.sh:279-303`, `arch/test/setup-installed.sh:86-97`): comments can satisfy the keyboard test, a failed rebuild is ignored and guest prep papers over the result. Check active hooks and LUKS mapping before any VM-only adjustments. A VM keyfile cannot prove keyboard unlock.
+- [ ] Credentials and workspace (`bin/arch/remote-iso:29-75`, `bin/arch/remote-vm-test:30-68`, `arch/build-iso.sh:58-79,115-124`): both wrappers archive ignored files and leave generated credentials or images; even fetch resets the destination. Use tracked inputs, private per-run dirs, disposable VM credentials, read-only fetch, and cleanup on failure. Existing artifacts require a separate owner decision.
+- [ ] Host policy (`arch/post-install.sh:378-411,463-509`, `arch/verify-install.sh:196-206,282-291`): a policy-accept substring does not identify a stock ruleset; prior guest logs say firewall setup was skipped. Preserve custom rules, verify actual SSH policy and active firewall, distinguish permission errors from absent rules. Do not open more ports implicitly.
+
+### Original findings: validation and speed
+
+- [ ] Reboot and result (`arch/test/run-vm-test.sh:267-312`, `arch/test/qmp.py:90-146`): stale or failed summary accepted, `qmp reset` unimplemented, no boot-ID change required, verify ends with `wc -l`. Require fresh exit status, new boot ID, hardened login and the actual verifier's status. Test the intended checkout rather than mixing local scripts with remote defaults (`arch/post-install.sh:172-200`).
+- [ ] VM isolation / speed (`arch/test/run-vm-test.sh:85-167,170-184,208-244`, `bin/arch/remote-vm-test:51-65`, `arch/test/setup-installed.sh:7-9,143-169`): avoid global process kills/socket and static passwords, keep firmware state, use KVM and configured resources throughout, skip absent cache work, stop on prep errors. Keep the full chain out of CI.
+- [ ] Verify the six failures (`arch/verify-install.sh:28-51,77-90,114-115,230-254`): skip AMD runtime only for a guest without AMD, verify driver packages, test boot entries and real root/ESP mounts rather than `nvme` text. Preserve strict checks on hardware. Check the packaged Sunshine unit/alias and PipeWire sockets even headless. Both enable steps actually warned (`arch/post-install.sh:73-79,635-653`); missing GPU is not an enablement gate.
+- [ ] Package CI (`.github/workflows/arch-kit.yml:85-89`, `.github/workflows/packages.yml:47-55,115-125`, `install:209-219`): parse inline comments consistently and batch lookups. Runs `52896141826` and `52881329386` flagged comment text; FreeBSD also flagged `awscli` separately. Require exact nonempty matches and test installer stdin (`test_install.py:307-319`).
+- [ ] Coverage (`arch/test/check-configs.py:35-64,85-103`, `.github/workflows/iso-smoke.yml:22-30,91-104`): validate real bootstrap list, LUKS root, hostname pool, CI guards and generated inputs. Smoke-test the tty1 prompt, not a process substring. Include relevant changed paths and fix ShellCheck errors (`arch/build-iso.sh:23`, `arch/post-install.sh:146,284-295,332,946-948`, `arch/test/setup-installed.sh:91`).
+- [ ] Symlink proof (`.github/workflows/test-install.yml:45-58,132-145,192-196`, `test_install.py:407-439`): assert the intended targets and no extra backups, check source integrity instead of ignoring failure, test EOF outside an `if` context.
+- [ ] OCR (`bin/screenwatch:71-78,120-136,162-164,212-246`, `arch/test/waitfor.py:50-56`): restore actual captures, handle Bash 3.2 and nonmatches, keep one path through live/where/highlight, duplicate RGB pixels not bytes and never overwrite input.
+
+### Original findings: guides and installer
+
+- [ ] Build and test docs (`arch/README.md:237-305,339-432,460-483`, `arch/test/README.md:29-60`, `AGENTS.md:31-34,86-95,114-121`): consolidate bootstrap, sensitive media, first clone, reboot, KVM vs TCG, and manual-only checks. Correct hostname source (`arch/iso/airootfs/root/autostart.sh:12`) and unit label (`:146`).
+- [ ] Tool guides (`README.md:123,138`, `YUBIKEY.md:109-134`, `TMUX.md:35`, `arch/KEYBOARD.md:149-167`, `arch/USAGE.md:114-121,158-174,199-213,314,331`, `arch/HERMES-RESTORE.md:39-72`): align prerequisites, actual keys, cache/update guarantees and opt-in network changes. Preserve open items and remove duplicate #35 in `arch/SUGGESTIONS.md:10-60,115-164`.
+- [ ] Pi state (`install:253-264,661-675`): blanket dotdir link contradicts file-only policy. Avoid new whole-directory links; plan migration of existing state separately, without reading or copying auth data.
+### Deferred tools and dependencies
+
+- [ ] Dependencies (`install:65-70`, `Brewfile:53,72-73,103,159`, `.config/mise/config.toml:23-25`, `packages/pacman.txt:211,249-255`): review stale tap grants and overlapping tool providers before dropping packages.
+- [ ] Quiet failures (`bin/arch/mem-watch:38-51`, `bin/arch/waybar-yubikey:79-108,157-161,218-221`, `bin/stock-quote:145-169,245-276`): fix helper paths, PID/notification handling and stale-price labels.
+- [ ] Desktop ownership (`bin/tv:149-176,203-225,268-274`, `arch/sway/scripts/idle-gate:27-40`, `bin/arch/sway-session:124-156,223,271-273`): protect unrelated outputs, idle locking, named workspaces and the previous session snapshot.
+- [ ] Wi-Fi (`bin/arch/waybar-wifi:242-254,298-358`, `bin/arch/starlink:189-214`, `arch/starlink-tui/src/main.rs:740-783`): remove duplicate switching paths, keep credentials off argv and verify the chosen route before reporting success.
+- [ ] Hibernation (`bin/arch/hibernate-setup:95-104,129-132`): detect stale swap offsets and missing boot entries before claiming success.
+- [ ] Restore (`bin/arch/hermes-restore:12,38-64`, `bin/arch/opnsense-cert-register:115-134`, `bin/arch/hermes-tls-bridge:20-26`): check prerequisites before changing state, confirm existing certificate targets and propagate name overrides consistently.
+
+## Earlier review (historical decisions)
+
 Full read-only audit of install (macOS/root + arch kit), docs, and cruft.
 Tick items off as they land. Each item cites file:line so it can be verified
 in place. Commit per AGENTS.md rules (one concern per commit).
