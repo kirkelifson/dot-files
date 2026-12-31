@@ -277,17 +277,38 @@ stage_post_install() {
   echo "== post-install finished =="
 }
 
+stage_reboot() {
+  # A real user reboots after post-install ("Next: reboot") — the hardened
+  # sshd port, sddm and user units only come up then. QMP reset needs no
+  # guest access (port 22 is already gone once the hardening applied).
+  echo "== rebooting the guest to apply the hardened config =="
+  qmp reset
+  for i in $(seq 1 60); do
+    if ssh -p "$SSH_PORT_POST" -i "$KEY" -o StrictHostKeyChecking=no \
+         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
+         "${TARGET_USER:-xtc}@127.0.0.1" true 2>/dev/null; then
+      echo "guest back up after ~$((i*10))s — hardened sshd on :8631"
+      return 0
+    fi
+    sleep 10
+  done
+  echo "guest did not come back on :$SSH_PORT_POST within 600s" >&2
+  exit 1
+}
+
 stage_verify() {
   echo "== verifying post-install outcomes over ssh :$SSH_PORT_POST =="
-  SSH="ssh -p $SSH_PORT_POST -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1"
-  $SSH 'echo; echo "--- sshd on 8631:"; ss -tlnp | grep 8631
-echo "--- multilib:"; grep -A1 "^\[multilib\]" /etc/pacman.conf | head -2
+  # The hardened sshd forbids root (PermitRootLogin no) — connect as the
+  # target user and elevate with NOPASSWD sudo per command.
+  SSH="ssh -p $SSH_PORT_POST -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${TARGET_USER:-xtc}@127.0.0.1"
+  $SSH 'echo; echo "--- sshd on 8631:"; sudo -n ss -tlnp | grep 8631
+echo "--- multilib:"; sudo -n grep -A1 "^\[multilib\]" /etc/pacman.conf | head -2
 echo "--- zram:"; zramctl | head -2
 echo "--- sway config:"; ls /home/*/.config/sway 2>/dev/null
-echo "--- bootctl:"; cat /boot/loader/loader.conf
+echo "--- bootctl:"; sudo -n cat /boot/loader/loader.conf
 echo "--- dot-files:"; ls -d /home/*/dot-files 2>/dev/null
-echo "--- gaming spot-check:"; pacman -Q steam lutris wine 2>/dev/null || pacman -Q | grep -icE "steam|lutris|wine"
-echo "--- pkg count:"; pacman -Q | wc -l'
+echo "--- gaming spot-check:"; sudo -n pacman -Q steam lutris wine 2>/dev/null || pacman -Q | grep -icE "steam|lutris|wine"
+echo "--- pkg count:"; sudo -n pacman -Q | wc -l'
 }
 
 stage_watch() {
@@ -296,9 +317,9 @@ stage_watch() {
   rm -f "$VARS" "$MON"
   ensure_vars
   mkdir -p "$SHARE_DIR"
-  /opt/homebrew/bin/qemu-system-x86_64 \
+  "$QEMU" \
     -accel tcg,thread=multi -cpu max -smp 4 -m 4096 -machine q35 \
-    -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$VARS" \
     -drive file="$DISK",if=virtio,format=qcow2 \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${SSH_PORT_POST}-:8631" \
@@ -312,7 +333,8 @@ case "${1:-}" in
   install)      stage_install ;;
   prep-ssh)     stage_prep_ssh ;;
   post-install) stage_post_install ;;
+  reboot)       stage_reboot ;;
   verify)       stage_verify ;;
   watch)        stage_watch "$@" ;;
-  *) echo "usage: $0 {install|prep-ssh|post-install|verify|watch}" >&2; exit 1 ;;
+  *) echo "usage: $0 {install|prep-ssh|post-install|reboot|verify|watch}" >&2; exit 1 ;;
 esac

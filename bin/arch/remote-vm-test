@@ -58,6 +58,9 @@ ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh prep-ssh"
 banner "stage 3/4: post-install detached in the guest (~3-6 min; polls the 9p-share log)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh post-install"
 
+banner "stage 3.5/4: reboot to apply the hardened config (~1-2 min)"
+ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh reboot"
+
 banner "stage 4/4: verify (~1 min)"
 ssh "$REMOTE" "cd '$REMOTE_DIR/arch/test' && ./run-vm-test.sh verify"
 
