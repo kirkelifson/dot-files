@@ -32,7 +32,6 @@
 #   screenwatch wait 'done' --timeout 120 -- ssh box 'screencapture -x /tmp/s.png' && scp ...
 set -euo pipefail
 
-SCALE=2
 
 usage() { grep '^#' "$0" | sed 's/^# \{0,1\}//;1d' | head -30; exit 2; }
 
@@ -124,11 +123,12 @@ do_wait() {
   # writing ~30MB/shot continuously for no accuracy gain.
   (( every < 1 )) && every=1
   local deadline=$(( SECONDS + timeout ))
+  local ocr low=${pattern,,}
   while (( SECONDS < deadline )); do
-    if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
-      if ocr_file "$tmp" | grep -qiF -- "$pattern"; then
-        echo "FOUND: $pattern"; exit 0
-      fi
+    # NB: capture-then-match, not `ocr | grep -q` — that pipe is racy under
+    # pipefail (SC2337).
+    if ocr=$(ocr_file "$tmp") && [[ -n $ocr && ${ocr,,} == *"$low"* ]]; then
+      echo "FOUND: $pattern"; exit 0
     fi
     sleep "$every"
   done
