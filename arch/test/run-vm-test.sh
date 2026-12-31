@@ -46,13 +46,19 @@ else
   QEMU=$(command -v qemu-system-x86_64 2>/dev/null) || missing+=("qemu-system-x86_64 — brew install qemu (macOS) or pacman -S qemu-desktop (Arch)")
   # Arch's edk2-ovmf uses lowercase '.4m.fd'; Debian/OVMF uses '.4M.fd'/'.fd';
   # qemu's own firmware dir uses 'edk2-x86_64-code.fd'. Accept them all.
+  # NB: [[ -f ]] tests, not `ls multi-glob | head` — under pipefail, ls exits
+  # 2 when ANY pattern misses and set -e kills the script silently.
   for d in /usr/share/edk2/x64 /usr/share/OVMF /usr/share/qemu /usr/share/ovmf; do
-    _code=$(ls "$d"/OVMF_CODE.4m.fd "$d"/OVMF_CODE.4M.fd "$d"/OVMF_CODE.fd "$d"/edk2-x86_64-code.fd 2>/dev/null | head -1)
-    if [[ -n $_code ]]; then
-      OVMF_CODE=$_code
-      OVMF_VARS_TMPL=$(ls "$d"/OVMF_VARS.4m.fd "$d"/OVMF_VARS.4M.fd "$d"/OVMF_VARS.fd "$d"/edk2-i386-vars.fd 2>/dev/null | head -1)
-      break
-    fi
+    for f in "$d"/OVMF_CODE.4m.fd "$d"/OVMF_CODE.4M.fd "$d"/OVMF_CODE.fd "$d"/edk2-x86_64-code.fd; do
+      if [[ -f $f ]]; then
+        OVMF_CODE=$f
+        for v in "$d"/OVMF_VARS.4m.fd "$d"/OVMF_VARS.4M.fd "$d"/OVMF_VARS.fd "$d"/edk2-i386-vars.fd; do
+          [[ -f $v ]] && { OVMF_VARS_TMPL=$v; break; }
+        done
+        break
+      fi
+    done
+    [[ -n ${OVMF_CODE:-} ]] && break
   done
   [[ -n ${OVMF_CODE:-} ]] || missing+=("edk2/OVMF firmware — brew install qemu (macOS) or pacman -S edk2-ovmf (Arch)")
 fi
