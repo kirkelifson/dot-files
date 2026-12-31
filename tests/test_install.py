@@ -552,6 +552,35 @@ class InstallTests(unittest.TestCase):
                     done
                 ''')
 
+    def test_configure_opencode_service_sets_once_and_skips_when_absent(self):
+        self.run_shell(r'''
+            mkdir -p "$HOME/stubs"
+            cat > "$HOME/stubs/opencode" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/opencode-calls"
+if [ "$1 $2" = "service get" ] && [ -f "$HOME/configured" ]; then
+    printf '{\n  "password": "host-local",\n  "hostname": "0.0.0.0"\n}\n'
+fi
+if [ "$1 $2" = "service set" ]; then touch "$HOME/configured"; fi
+EOF
+            chmod +x "$HOME/stubs/opencode"
+            PATH="$HOME/stubs:$PATH"
+            configure_opencode_service
+            grep -qx 'service set hostname 0.0.0.0' "$HOME/opencode-calls"
+            # already configured: a re-run must not touch the service again
+            : > "$HOME/opencode-calls"
+            configure_opencode_service
+            ! grep -q 'service set' "$HOME/opencode-calls"
+            # no opencode binary: silent no-op (PATH stripped so the real
+            # opencode from the invoking environment can't leak in)
+            rm "$HOME/stubs/opencode"
+            hash -r
+            mkdir "$HOME/empty-path"
+            PATH="$HOME/empty-path"
+            configure_opencode_service
+            ! grep -q 'service set' "$HOME/opencode-calls"
+        ''')
+
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--link-snapshot']:
