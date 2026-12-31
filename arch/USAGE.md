@@ -211,9 +211,9 @@ alongside another virtual display. Changes to `output_name` in
 | Command | Effect |
 |---|---|
 | `tv wake` | Send a wake packet; discovery doesn't prove the panel is awake. |
-| `tv extend [WxH@R] [workspaces...]` | Reuse the first `HEADLESS-*` output or create one, set capture, bind workspaces and open fullscreen `btm` on `tv:stats`. Setup can move other workspaces back to the main output. |
-| `tv stats` / `tv ws NAME` | Focus or start stats / send a window from the desk or switch workspace from the TV. |
-| `tv off` / `tv mirror` | Unplug **every** `HEADLESS-*` output and clear the capture override, not restore its previous value. Mirror also requests a wake. |
+| `tv extend [WxH@R] [workspaces...]` | Reuse the first `HEADLESS-*` output or create one, set capture, bind workspaces and open fullscreen `btm` on `tv:stats`. Re-runs only apply mode/position/capture that drifted; empty auto-created workspaces are reaped by a same-output focus change (no desktop repaints). |
+| `tv stats [WxH@R] [ws...]` / `tv ws NAME` | Focus the dashboard, extending first when there is no TV output (args go to extend); the TV is woken only when a DIAL probe says the panel is down. `tv ws` sends a window from the desk or switches workspace from the TV. |
+| `tv off` / `tv mirror` | Park the btm dashboard in the scratchpad (nothing from the TV strands on the desk), unplug **every** `HEADLESS-*` output and clear the capture override, not restore its previous value. Mirror also requests a wake. Sunshine restarts triggered by `tv` don't fire the disconnect lock/pause (`tv-reconfigure.inhibit` flag, consumed by sunshine-prep). |
 | `tv yt NAME...` | Cast a [named stream](../bin/tv-streams), YouTube URL or ID and queue additional items. May install `pychromecast` into a local cache venv. |
 
 ## tmux and Fish

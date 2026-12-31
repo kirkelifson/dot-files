@@ -50,7 +50,7 @@ and screenwatch. The historical results do **not** validate these changes.
 
 - [ ] Dependencies (`install:65-70`, `Brewfile:53,72-73,103,159`, `.config/mise/config.toml:23-25`, `packages/pacman.txt:211,249-255`): review stale tap grants and overlapping tool providers before dropping packages.
 - [ ] Quiet failures (`bin/arch/mem-watch:38-51`, `bin/arch/waybar-yubikey:79-108,157-161,218-221`, `bin/stock-quote:145-169,245-276`): fix helper paths, PID/notification handling and stale-price labels.
-- [ ] Desktop ownership (`bin/tv:149-176,203-225,268-274`, `arch/sway/scripts/idle-gate:27-40`, `bin/arch/sway-session:124-156,223,271-273`): protect unrelated outputs, idle locking, named workspaces and the previous session snapshot.
+- [ ] Desktop ownership (`bin/tv:214-261,263-295,358-363`, `arch/sway/scripts/idle-gate:27-40`, `bin/arch/sway-session:124-156,223,271-273`): protect unrelated outputs, idle locking, named workspaces and the previous session snapshot.
 - [ ] Wi-Fi (`bin/arch/waybar-wifi:242-254,298-358`, `bin/arch/starlink:189-214`, `arch/starlink-tui/src/main.rs:740-783`): remove duplicate switching paths, keep credentials off argv and verify the chosen route before reporting success.
 - [ ] Hibernation (`bin/arch/hibernate-setup:95-104,129-132`): detect stale swap offsets and missing boot entries before claiming success.
 - [ ] Restore (`bin/arch/hermes-restore:12,38-64`, `bin/arch/opnsense-cert-register:115-134`, `bin/arch/hermes-tls-bridge:20-26`): check prerequisites before changing state, confirm existing certificate targets and propagate name overrides consistently.

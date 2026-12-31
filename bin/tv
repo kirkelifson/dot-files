@@ -18,9 +18,15 @@
 #                      opens fullscreen on it (workspace tv:stats) right
 #                      away. Moonlight's pointer/keyboard inject into the
 #                      sway seat like a real second screen's input; your
-#                      physical keyboard follows sway focus.
+#                      physical keyboard follows sway focus. Re-running is
+#                      nearly a no-op: mode/position/capture/btm only change
+#                      when they differ, nothing on the desktop repaints,
+#                      and the TV is woken only when a probe says asleep.
 #   tv off             tear the extend output down and restore default capture.
-#   tv stats           focus the TV's btm dashboard (launch it when missing).
+#   tv stats [WxH@R] [ws...]
+#                      focus the TV's btm dashboard; when there is no TV
+#                      output this extends first (args go to extend), and
+#                      the TV is woken only when a probe says it's asleep.
 #   tv ws <name>       context-sensitive TV workspace: from the desktop, move
 #                      the focused window to it (created + bound to the TV
 #                      output on first use); from the TV, switch to it.
@@ -87,6 +93,21 @@ EOF
     echo "wake packet sent to $TV_NAME ($mac); the panel needs ~15-20s"
 }
 
+tv_awake() { # true when the panel is up: the DIAL endpoint answers only from a
+             # powered state (mDNS alone answers from standby — see cast_py)
+    ip=$(tv_ip)
+    [ -n "$ip" ] && curl -sm2 "http://$ip:8008/ssdp/device-desc.xml" >/dev/null 2>&1
+}
+
+ensure_awake() { # wake the TV only when the probe says it's down; never fatal
+    if tv_awake; then
+        echo "TV already awake"
+    else
+        # subshell: tv_wake's die must not abort the surrounding command
+        ( tv_wake ) || echo "TV unreachable — run 'tv wake' once it's on"
+    fi
+}
+
 # --- outputs ----------------------------------------------------------------
 
 outputs_json() { swaymsg -t get_outputs -r; }
@@ -113,6 +134,30 @@ for o in json.load(sys.stdin):
 '
 }
 
+output_needs() { # $1 = output, $2 = WxH[@R[Hz]], $3 = wanted x; prints "mode"
+                 # and/or "pos" for every property that drifted. sway IPC
+                 # reports mode refresh in mHz, so it is compared at kHz.
+    outputs_json | python3 -c '
+import json, sys
+name, res, right = sys.argv[1], sys.argv[2], int(sys.argv[3])
+wh, _, r = res.partition("@")
+if r.lower().endswith("hz"):
+    r = r[:-2]
+w, h = (int(v) for v in wh.split("x"))
+for o in json.load(sys.stdin):
+    if o["name"] != name:
+        continue
+    m, rect = o.get("current_mode") or {}, o.get("rect") or {}
+    if m:
+        if (m["width"], m["height"]) != (w, h) or \
+                (r and round(m["refresh"] / 1000) != int(float(r))):
+            print("mode")
+        if rect.get("x") != right or rect.get("y") != 0:
+            print("pos")
+    break
+' "$1" "$2" "$3"
+}
+
 focus_output() { # output of the focused workspace ("" if sway is gone)
     swaymsg -t get_workspaces -r 2>/dev/null | python3 -c '
 import json, sys
@@ -128,12 +173,20 @@ conf_set_capture() { # $1 = output name, or "" for sunshine's default pick
     [ -n "$1" ] && printf 'output_name = %s\n' "$1" >> "$tmp"
     if ! cmp -s "$tmp" "$SUNSHINE_CONF"; then
         mv "$tmp" "$SUNSHINE_CONF"
-        if ! systemctl --user restart "$SUNSHINE_UNIT"; then
+        # desk-side reconfigure: the killed session's disconnect prep must
+        # not lock the desk or pause playback — sunshine-prep disconnect
+        # skips both while this flag exists (removed after the restart)
+        inhibit="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tv-reconfigure.inhibit"
+        : > "$inhibit"
+        systemctl --user restart "$SUNSHINE_UNIT" || {
             # StartLimitBurst can trip on rapid mode switches
             systemctl --user reset-failed "$SUNSHINE_UNIT" 2>/dev/null
-            systemctl --user start "$SUNSHINE_UNIT" \
-                || die "sunshine would not start — journalctl --user -u $SUNSHINE_UNIT"
-        fi
+            systemctl --user start "$SUNSHINE_UNIT"
+        }
+        rc=$?
+        rm -f "$inhibit"
+        [ "$rc" -eq 0 ] \
+            || die "sunshine would not start — journalctl --user -u $SUNSHINE_UNIT"
         if [ -n "$1" ]; then
             echo "sunshine capture -> $1 (unit restarted)"
         else
@@ -147,32 +200,62 @@ conf_set_capture() { # $1 = output name, or "" for sunshine's default pick
 
 # --- commands ----------------------------------------------------------------
 
+ws_misplaced() { # $1 = workspace, $2 = output; 0 only when $1 exists on a
+                 # DIFFERENT output. The `workspace <name> output <output>`
+                 # bind affects creation only — it never relocates an existing
+                 # workspace (verified live: binding ws 2 left it in place).
+    swaymsg -t get_workspaces -r 2>/dev/null | python3 -c '
+import json, sys
+ws = sys.argv[1]
+print(next((w["output"] for w in json.load(sys.stdin) if w["name"] == ws), ws))
+' "$1" | { read -r actual; [ "$actual" != "$1" ] && [ "$actual" != "$2" ]; }
+}
+
 launch_btm() { # $1 = tv output name — resource monitor fullscreen on the TV
-    if swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
-        echo "btm already running on the TV output"
-        return 0
-    fi
+    # Focus dance rules: switching focus between outputs does NOT repaint the
+    # desktop's visible workspace, so focus moves are flicker-free — but a
+    # window mapping on the focused workspace and a focused workspace moving
+    # to another output ARE. The whole flow keeps every repaint off the desk.
     cur=$(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; print(next((w["name"] for w in json.load(sys.stdin) if w["focused"]), ""))')
     # bind a stats workspace to THIS output every extend (the assignment
     # persists, so a stale name from an earlier extend can't misplace it)
     sway workspace tv:stats output "$1" >/dev/null
+    if ws_misplaced tv:stats "$1"; then
+        # repair: a leftover tv:stats sits on another output (bind only
+        # affects creation) — focus it where it is, then move it. Only
+        # repaints the desk in this already-messed-up state.
+        sway workspace tv:stats >/dev/null
+        sway "move workspace to output $1" >/dev/null
+    fi
+    if swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
+        echo "btm already running on the TV output"
+        # pull it back (scratchpad park from tv off, or a stranding) and
+        # re-arm fullscreen — the park drops it
+        sway '[app_id=tv-btm] move to workspace tv:stats' >/dev/null 2>&1
+        sway workspace tv:stats >/dev/null
+        sway '[app_id=tv-btm] fullscreen enable' >/dev/null 2>&1
+        [ -n "$cur" ] && sway workspace "$cur" >/dev/null 2>&1
+        return 0
+    fi
+    # foot maps onto the FOCUSED workspace: focus tv:stats first so btm is
+    # born on the TV output and never flashes on the desk; focusing away
+    # from it also reaps the empty numbered workspace sway auto-created on
+    # a fresh output (empty workspaces die on same-output focus change)
+    sway workspace tv:stats >/dev/null
     swaymsg exec "foot --app-id=tv-btm -f 'JetBrainsMono Nerd Font Mono:size=20' btm" >/dev/null
     i=0
-    while [ $i -lt 40 ]; do
+    while [ $i -lt 100 ]; do
         swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"' && break
-        i=$((i + 1)); sleep 0.25
+        i=$((i + 1)); sleep 0.1
     done
-    sway '[app_id=tv-btm] move to workspace tv:stats' >/dev/null 2>&1
     sway '[app_id=tv-btm] fullscreen enable' >/dev/null 2>&1
-    # a numbered auto-workspace can still linger here (created after the
-    # extend-time sweep) and sit VISIBLE while tv:stats stays hidden — sweep
-    # it, then make tv:stats the output's active workspace
+    # numbered auto-workspaces created meanwhile are reaped the same way:
+    # focus each, then switch back within the same output
     for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$1"); do
         case $wsn in (*[!0-9]*) continue ;; esac
         sway workspace "$wsn" >/dev/null
-        sway "move workspace to output $(main_output)" >/dev/null
+        sway workspace tv:stats >/dev/null
     done
-    sway workspace tv:stats >/dev/null   # focus flickers to the TV for ~50ms
     [ -n "$cur" ] && sway workspace "$cur" >/dev/null 2>&1
     echo "btm fullscreen on $1 (workspace tv:stats)"
 }
@@ -201,12 +284,13 @@ cmd_status() {
 }
 
 cmd_mirror() {
+    park_btm
     for o in $(headless_outputs); do
         sway output "$o" unplug
         echo "unplugged $o"
     done
     conf_set_capture ""
-    tv_wake || echo "TV unreachable — run 'tv wake' once it's on"
+    ensure_awake
     echo "open Moonlight on the TV and connect — it shows the whole desktop"
 }
 
@@ -230,23 +314,21 @@ cmd_extend() { # args: [WxH[@R]] [workspace names...]
             case "$before" in (*"$o"*) ;; (*) new="$o" ;; esac
         done
         [ -n "$new" ] || die "create_output ran but no new HEADLESS-* output appeared"
+        echo "created $new"
     fi
 
-    sway output "$new" mode --custom "$res" >/dev/null
-    sway output "$new" position "$(main_output_right_edge)" 0 >/dev/null
-    echo "created $new at $res, right of $(main_output)"
-
-    # sway auto-creates the next numbered workspace on a fresh output; move
-    # it back (there are no workspace criteria, so focus-move-refocus) so
-    # the TV output holds only the bound workspaces
-    main="$(main_output)"
-    cur="$(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; print(next((w["name"] for w in json.load(sys.stdin) if w["focused"]), ""))')"
-    for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$new"); do
-        case $wsn in (*[!0-9]*) continue ;; esac
-        sway workspace "$wsn" >/dev/null
-        sway "move workspace to output $main" >/dev/null
-    done
-    [ -n "$cur" ] && sway workspace "$cur" >/dev/null
+    # re-runs must not blip the stream: only touch mode/position when they
+    # actually drifted from what the output already shows. sway auto-creates
+    # a numbered workspace on a fresh output — launch_btm reaps it via the
+    # same-output focus change, so no focus-move dance (and no desktop
+    # repaint) happens here.
+    needs=$(output_needs "$new" "$res" "$(main_output_right_edge)")
+    case "$needs" in
+        *mode*) sway output "$new" mode --custom "$res" >/dev/null; echo "mode -> $res" ;;
+    esac
+    case "$needs" in
+        *pos*) sway output "$new" position "$(main_output_right_edge)" 0 >/dev/null; echo "positioned right of $(main_output)" ;;
+    esac
 
     conf_set_capture "$new"
     launch_btm "$new"
@@ -262,11 +344,19 @@ cmd_extend() { # args: [WxH[@R]] [workspace names...]
     else
         echo "tip: bind workspaces to it, e.g.: tv extend $res tv:1 tv:2 tv:3"
     fi
-    tv_wake || echo "TV unreachable — run 'tv wake' once it's on"
+    ensure_awake
     echo "open Moonlight on the TV and connect — it shows ONLY $new"
 }
 
+park_btm() { # scratchpad-park the dashboard so an unplug can't strand it on
+             # the desk: sway relocates non-empty workspaces to remaining
+             # outputs, and a fullscreen btm landing there is exactly that.
+             # launch_btm pulls it back out onto the TV output.
+    sway '[app_id=tv-btm] move to scratchpad' >/dev/null 2>&1
+}
+
 cmd_off() {
+    park_btm
     for o in $(headless_outputs); do
         sway output "$o" unplug
         echo "unplugged $o"
@@ -416,17 +506,28 @@ yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
     esac
 }
 
-cmd_stats() { # focus the TV's btm dashboard; launch it when extended but missing
-    if swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"'; then
-        sway workspace tv:stats >/dev/null
+cmd_stats() { # [WxH@R] [ws...] — focus the TV's btm dashboard; extend first
+              # when there is no TV output yet (args go to extend), and wake
+              # the TV only when a probe says the panel is down
+    out=$(headless_outputs | head -n 1)
+    if [ -z "$out" ]; then
+        # extending IS the job — even when a stranded btm is running on the
+        # desk (checked before btm, or `tv off` leftovers would stop us)
+        cmd_extend "$@"
+        return 0
+    fi
+    running=0
+    swaymsg -t get_tree -r 2>/dev/null | grep -q '"app_id": "tv-btm"' && running=1
+    # launch_btm owns the rescue: bind + misplaced repair + scratchpad pull
+    # + fullscreen + numbered-ws reap, all repaint-free on the desk
+    launch_btm "$out"
+    sway workspace tv:stats >/dev/null   # leave the TV showing the dashboard
+    if [ "$running" -eq 1 ]; then
         echo "focused tv:stats"
     else
-        out=$(headless_outputs | head -n 1)
-        [ -n "$out" ] || die "TV not extended — run: tv extend"
-        launch_btm "$out" >/dev/null
-        sway workspace tv:stats >/dev/null
         echo "btm launched on $out"
     fi
+    ensure_awake
 }
 
 cmd_ws() { # tv ws <name> — context-sensitive TV workspace:
@@ -451,10 +552,10 @@ case "${1:-}" in
     wake)   shift; tv_wake ;;
     mirror) shift; cmd_mirror "$@" ;;
     extend) shift; cmd_extend "$@" ;;
-    stats)  shift; cmd_stats ;;
+    stats)  shift; cmd_stats "$@" ;;
     ws)     shift; cmd_ws "$@" ;;
     yt)     shift; cmd_yt "$@" ;;
     mute)   shift; cmd_mute "$@" ;;
     off)    shift; cmd_off ;;
-    *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats|ws <name>|yt <name|url|id>...|mute [on|off]|off}" ;;
+    *) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats [WxH@R] [ws...]|ws <name>|yt <name|url|id>...|mute [on|off]|off}" ;;
 esac

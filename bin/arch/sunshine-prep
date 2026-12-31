@@ -112,6 +112,13 @@ connect)
     ;;
 disconnect)
     restore_audio
+    # bin/tv holds this flag only while IT restarts sunshine for a capture
+    # change: that session end is desk-side reconfiguration, not a couch
+    # departure — keep the desk unlocked and keep playing. bin/tv removes
+    # the flag right after the restart.
+    if [ -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tv-reconfigure.inhibit" ]; then
+        exit 0
+    fi
     # Pause whatever is playing so nothing blares from a locked, unattended
     # machine (see header: silence-on-disconnect option) — but not when the
     # desktop is extended to the TV (same detection as the lock skip): a
