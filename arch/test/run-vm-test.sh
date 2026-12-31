@@ -37,11 +37,19 @@ KEY="$DIR/keys/test_key"
 # keys/test_key and keys/rootpw are generated locally (gitignored) — test_key
 # is created on demand in launch_vm; rootpw must be created once by hand.
 missing=()
-command -v /opt/homebrew/bin/qemu-system-x86_64 >/dev/null 2>&1 \
-  || { command -v qemu-system-x86_64 >/dev/null 2>&1 || missing+=("qemu-system-x86_64 — brew install qemu"); }
-[[ -f /opt/homebrew/share/qemu/edk2-i386-vars.fd || -f /usr/share/OVMF/OVMF_VARS.fd \
-   || -f /opt/homebrew/share/qemu/edk2-x86_64-code.fd ]] \
-  || missing+=("edk2/OVMF firmware — brew install qemu (macOS) or OVMF (Linux)")
+# Portable tool + firmware detection: brew on macOS, distro packages on Linux.
+if [[ -x /opt/homebrew/bin/qemu-system-x86_64 ]]; then
+  QEMU=/opt/homebrew/bin/qemu-system-x86_64
+  OVMF_CODE=/opt/homebrew/share/qemu/edk2-x86_64-code.fd
+  OVMF_VARS_TMPL=/opt/homebrew/share/qemu/edk2-i386-vars.fd
+else
+  QEMU=$(command -v qemu-system-x86_64 2>/dev/null) || missing+=("qemu-system-x86_64 — brew install qemu (macOS) or pacman -S qemu-desktop (Arch)")
+  for d in /usr/share/edk2/x64 /usr/share/OVMF /usr/share/qemu /usr/share/ovmf; do
+    if [[ -f $d/OVMF_CODE.4M.fd ]]; then OVMF_CODE=$d/OVMF_CODE.4M.fd; OVMF_VARS_TMPL=$d/OVMF_VARS.4M.fd; break; fi
+    if [[ -f $d/OVMF_CODE.fd ]];   then OVMF_CODE=$d/OVMF_CODE.fd;   OVMF_VARS_TMPL=$d/OVMF_VARS.fd;   break; fi
+  done
+  [[ -n ${OVMF_CODE:-} ]] || missing+=("edk2/OVMF firmware — brew install qemu (macOS) or pacman -S edk2-ovmf (Arch)")
+fi
 case "${1:-}" in
   install) ;;
   *) [[ -f "$DISK" ]] || missing+=("test-disk.qcow2 — run './run-vm-test.sh install' first to create it") ;;
@@ -80,10 +88,8 @@ answer_protect_none() {
 # (4194304 = 3653632-byte code + 540672-byte vars) when no template exists.
 ensure_vars() {
   [[ -s $VARS ]] && return 0
-  if [[ -f /opt/homebrew/share/qemu/edk2-i386-vars.fd ]]; then
-    cp /opt/homebrew/share/qemu/edk2-i386-vars.fd "$VARS"
-  elif [[ -f /usr/share/OVMF/OVMF_VARS.fd ]]; then
-    cp /usr/share/OVMF/OVMF_VARS.fd "$VARS"
+  if [[ -n ${OVMF_VARS_TMPL:-} && -f $OVMF_VARS_TMPL ]]; then
+    cp "$OVMF_VARS_TMPL" "$VARS"
   else
     dd if=/dev/zero of="$VARS" bs=540672 count=1 status=none
   fi
@@ -119,9 +125,15 @@ launch_vm() {
       -device ide-cd,drive=cd0,bootindex=$CD_BOOTINDEX)
   fi
   # hostfwd 2222->sshd and 18631->post-install's hardened sshd (:8631 in-guest)
-  /opt/homebrew/bin/qemu-system-x86_64 \
-    -accel tcg,thread=multi -cpu max -smp 4 -m 4096 -machine q35 \
-    -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-x86_64-code.fd \
+  # KVM when available (Linux builders) — near-native; TCG otherwise (macOS).
+  local ACCEL="tcg,thread=multi" CPUOPT=max
+  if [[ -w /dev/kvm ]]; then
+    ACCEL=kvm
+    CPUOPT=host
+  fi
+  "$QEMU" \
+    -accel "$ACCEL" -cpu "$CPUOPT" -smp 4 -m 4096 -machine q35 \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file="$VARS" \
     ${DISK_ARGS[@]+"${DISK_ARGS[@]}"} \
     ${CD_ARGS[@]+"${CD_ARGS[@]}"} \
