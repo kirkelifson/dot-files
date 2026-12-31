@@ -1,0 +1,13 @@
+[Unit]
+Description=Watch the llama-router TLS cert directory (OPNsense SFTP pushes)
+# pushes touch the watched dir AND manual restarts land in the same seconds;
+# don't trip the default limit
+StartLimitIntervalSec=60
+StartLimitBurst=12
+
+[Path]
+PathModified=%h/.config/llama-tls
+PathModified=%h/.config/llama-tls/llama.marg.town
+
+[Install]
+WantedBy=paths.target

@@ -236,8 +236,13 @@ call on macOS only) and `tmux-quit` (preview, confirm, kill session).
 ## AI and model tools
 
 - `llama-router.service` uses [llama.cpp presets](llama/models.ini) at
-  `0.0.0.0:8080/v1` (LAN-reachable, unauthenticated — restrict with the
-  OPNsense firewall / WireGuard peers), one resident model at a time. Post-install links
+  `https://llama.marg.town:8080/v1` — a service DNS alias re-pointed at the
+  serving host, so a reinstall under a new hostname only needs the alias
+  re-registered. Native llama-server TLS with a cert pushed by the OPNsense
+  DNS-01 pipeline (register:
+  `TLS_NAME=llama.marg.town TLS_SFTP_PORT=8631 TLS_CERT_DIR=~/.config/llama-tls
+  bin/arch/opnsense-cert-register`; `llama-tls-reload.path` restarts the
+  router on renewal), one resident model at a time. Post-install links
   presets and attempts to enable the unit with `llama-cpp` installed;
   **weights are separate**.
 - [`llama-pull`](../bin/arch/llama-pull) downloads missing [manifest](llama/models.txt)

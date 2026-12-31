@@ -42,7 +42,7 @@
       ]
     },
     "llama": {
-      "baseUrl": "http://127.0.0.1:8080/v1",
+      "baseUrl": "https://llama.marg.town:8080/v1",
       "api": "openai-completions",
       "apiKey": "llama",
       "name": "llama.cpp router (local)",

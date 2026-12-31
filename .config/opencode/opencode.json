@@ -59,7 +59,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "llama.cpp router (local)",
       "options": {
-        "baseURL": "http://127.0.0.1:8080/v1"
+        "baseURL": "https://llama.marg.town:8080/v1"
       },
       "models": {
         "qwen3.8-35b-a3b": {

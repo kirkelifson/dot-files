@@ -1210,7 +1210,7 @@ else
   warn "hibernate-setup missing from the kit checkout — enable later: sudo ~/bin/arch/hibernate-setup"
 fi
 
-step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on 0.0.0.0:8080, LAN-reachable)"
+step "Local LLM: llama.cpp router (default local runtime — OpenAI endpoint on https://llama.marg.town:8080, native TLS via the OPNsense cert pipeline)"
 # Router mode serves every GGUF listed in the preset behind ONE endpoint; only
 # one model is resident at a time (LLMU eviction), which is what a single
 # 20GB card needs. The preset ships in the kit and is symlinked per-user.
@@ -1221,6 +1221,11 @@ link_managed "/home/$TARGET_USER/dot-files/arch/llama/models.ini" "$LLAMAINI"
 # The unit itself is symlinked with the other user units further down.
 if pacman -Q llama-cpp >/dev/null 2>&1; then
   enable_user_unit llama-router.service
+  enable_user_unit llama-tls-reload.path
+  echo "  TLS uses the llama.marg.town SERVICE alias (machine-independent). Register"
+  echo "  the cert push on this host after install (needs OPNsense creds in ~/.hermes/.env):"
+  echo "    TLS_NAME=llama.marg.town TLS_SFTP_PORT=8631 TLS_CERT_DIR=~/.config/llama-tls \\"
+  echo "      ~/dot-files/bin/arch/opnsense-cert-register"
   echo "  GGUFs are NOT pulled (multi-GB). Download the kit's model set when you"
   echo "  configure local inference:  ~/dot-files/bin/arch/llama-pull"
   echo "  (manifest: arch/llama/models.txt, serving presets: arch/llama/models.ini)"

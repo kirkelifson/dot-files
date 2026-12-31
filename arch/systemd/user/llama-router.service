@@ -1,17 +1,25 @@
 [Unit]
-Description=llama.cpp model router (OpenAI-compatible local LLM endpoint on 127.0.0.1:8080)
+Description=llama.cpp model router (OpenAI-compatible local LLM endpoint on https://llama.marg.town:8080)
 Documentation=https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+# pushed certs touch the watched dir AND manual restarts land together
+StartLimitIntervalSec=60
+StartLimitBurst=12
 
 [Service]
 ; Router mode (no -m): loads models on demand from the preset, one resident
 ; at a time, ~3GB VRAM margin kept free for the desktop.
+; Native TLS (register with: TLS_NAME=llama.marg.town TLS_SFTP_PORT=8631
+; TLS_CERT_DIR=~/.config/llama-tls bin/arch/opnsense-cert-register — OPNsense
+; DNS-01 push, llama-tls-reload.path restarts this unit on renewal).
 ExecStart=/usr/bin/llama-server \
   --models-preset %h/.config/llama.cpp/models.ini \
   --models-max 1 \
   --models-memory-margin 3072 \
   --fit-target 3584 \
-  --host 127.0.0.1 \
-  --port 8080
+  --host 0.0.0.0 \
+  --port 8080 \
+  --ssl-cert-file %h/.config/llama-tls/llama.marg.town/fullchain.pem \
+  --ssl-key-file %h/.config/llama-tls/llama.marg.town/key.pem
 ; Preset model paths are relative to this directory (~/models/llama.cpp).
 WorkingDirectory=%h
 Restart=on-failure
