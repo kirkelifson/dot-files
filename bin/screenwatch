@@ -120,6 +120,9 @@ do_wait() {
   local tmp
   tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
   export SCREENWATCH_OUT=$tmp   # the shot command writes here
+  # Floor at 1s: --every 0 (or negative) would spin a tight capture+OCR loop
+  # writing ~30MB/shot continuously for no accuracy gain.
+  (( every < 1 )) && every=1
   local deadline=$(( SECONDS + timeout ))
   while (( SECONDS < deadline )); do
     if "${shotcmd[@]}" >/dev/null 2>&1 && [[ -s $tmp ]]; then
