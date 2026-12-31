@@ -1,6 +1,7 @@
 #!/bin/bash
 # screenwatch — optional screen-sensor utility: screenshot -> OCR (2x upscale)
-# -> anchor match. Generalizes the pattern proven in arch/test/waitfor.py for
+# -> anchor match. Generalizes the screen-OCR driving pattern proven in the
+# arch VM harness (its OCR stage now lives in arch/test/vm.py) for
 # driving/watching systems that have no API (installers, legacy CLIs, kiosks).
 #
 # NOT for primary use: OCR is fragile (font/rendering dependent — see the
@@ -15,9 +16,11 @@
 # Usage:
 #   screenwatch ocr <image>                    # OCR (PPM gets 2x upscale), print text
 #   screenwatch where <pattern> <image>        # where on screen: pixel box + center + % per matching line
+#   screenwatch highlight <pattern> <image>    # draw boxes on a copy (ImageMagick)
+#   screenwatch live <pattern> [wait options]  # wait, highlight the matching frame and open it
 #   screenwatch shot [-o out.png] [--qmp sock] # macOS screen, or a QEMU VM console
-#   screenwatch wait <pattern> -- <shot cmd>   # poll: run <shot cmd>, OCR, until <pattern>
-#        [--timeout S] [--every S] [--b64]
+#   screenwatch wait <pattern> [--timeout S] [--every S] [--b64] -- <shot cmd>
+#        The shot command must write each frame to "$SCREENWATCH_OUT".
 #
 # Self-detection: the anchor is visible in your own terminal, so a full-screen
 # wait would match itself. wait clears the invoking terminal INCLUDING
@@ -28,61 +31,50 @@
 # Examples:
 #   screenwatch shot -o /tmp/screen.png
 #   screenwatch ocr /tmp/screen.png | grep -i error
-#   screenwatch wait 'Hostname for the' -- ./qmp.py shot /tmp/vm.png
-#   screenwatch wait 'done' --timeout 120 -- ssh box 'screencapture -x /tmp/s.png' && scp ...
+#   screenwatch wait 'Hostname for the' -- screenwatch shot --qmp ./qmp.sock
+#   screenwatch wait 'done' --timeout 120 -- screenwatch shot
 set -euo pipefail
 
 
-usage() { grep '^#' "$0" | sed 's/^# \{0,1\}//;1d' | head -30; exit 2; }
+usage() { sed -n '1d; /^set -/q; s/^# \{0,1\}//p' "$0"; exit 2; }
 
 # Pure-python nearest-neighbour 2x upscale for binary P6 PPM (no PIL needed).
 # Returns the input path unchanged for anything else (PNG passes through at
 # native resolution — macOS screencapture is often already 2x on Retina).
 upscale2x() {
   local path=$1 magic
-  magic=$(head -c 2 "$path" 2>/dev/null)
-  [[ $magic == "P6" ]] || { echo "$path"; return; }
-  python3 - "$path" <<'PYEOF'
-import sys
-path = sys.argv[1]
+  magic=$(head -c 2 < "$path") || return 1
+  [[ $magic == P6 ]] || { printf '%s\n' "$path"; return; }
+  python3 - "$path" "$work/2x.ppm" <<'PYEOF'
+import re, sys
+path, up = sys.argv[1:]
 data = open(path, "rb").read()
-if not data.startswith(b"P6"):
+# Only one separator follows maxval: whitespace and '#' can be pixel bytes.
+sep = rb"(?:\s|#[^\r\n]*[\r\n])+"
+header = re.match(rb"P6" + (sep + rb"([0-9]{1,10})") * 3 + rb"(?:\r\n|\s)", data)
+if not header:
+    sys.exit("invalid PPM header")
+w, h, maxval = map(int, header.groups())
+size = w * h * 3 * (1 if maxval < 256 else 2)
+pos = header.end()
+if not w or not h or not 1 <= maxval <= 65535 or len(data) - pos != size:
+    sys.exit("invalid PPM dimensions, maxval or raster length")
+# Only small console fonts need the boost; leave large captures at 1x.
+if w >= 2400 or maxval != 255:
     print(path); sys.exit(0)
-pos, fields = data.index(b"\n") + 1, []
-while len(fields) < 3:
-    while data[pos:pos+1].isspace(): pos += 1
-    if data[pos:pos+1] == b"#":
-        pos = data.index(b"\n", pos) + 1; continue
-    end = pos
-    while not data[end:end+1].isspace(): end += 1
-    fields.append(data[pos:end]); pos = end
-pos += 1
-w, h, maxval = int(fields[0]), int(fields[1]), int(fields[2])
-px = data[pos:]
-if maxval != 255 or len(px) < w * h * 3:
-    print(path); sys.exit(0)
-# The 2x upscale exists for small console fonts (a 1280-wide VM console
-# misreads m->n at 1x). Big captures (4K Retina desktops) already have
-# large text — upscaling them to 8K triples disk writes and OCR time for
-# nothing, so pass them through at native resolution.
-if w >= 2400:
-    print(path); sys.exit(0)
-out = bytearray()
-for y in range(h):
-    row = px[y*w*3:(y+1)*w*3]
-    wide = bytearray()
-    for b in row:
-        wide += bytes([b, b])
-    out += wide + wide
-up = path.replace(".ppm", "-2x.ppm")
-open(up, "wb").write(b"P6\n%d %d\n255\n" % (w*2, h*2) + bytes(out))
+with open(up, "wb") as out:
+    out.write(b"P6\n%d %d\n255\n" % (w*2, h*2))
+    for start in range(pos, len(data), w*3):
+        row = data[start:start+w*3]
+        wide = b"".join(row[i:i+3] * 2 for i in range(0, len(row), 3))
+        out.write(wide * 2)
 print(up)
 PYEOF
 }
 
 ocr_file() {
   local img=$1 up
-  up=$(upscale2x "$img")
+  up=$(upscale2x "$img") || return 1
   # stderr silenced: libpng iCCP warnings on macOS screenshots are noise;
   # a real failure shows up as empty OCR output anyway.
   tesseract "$up" stdout --psm 6 2>/dev/null
@@ -90,50 +82,67 @@ ocr_file() {
 
 # wait: poll a shot command until the anchor appears on screen.
 do_wait() {
-  local pattern=${1:-}; shift
+  local pattern=${1:-}
   [[ -n $pattern ]] || usage
+  shift
   local timeout=60 every=5 b64=0
-  local shotcmd=()
+  if [[ $cmd == live ]]; then
+    timeout=120
+    # Supply the default shot command only when the caller passed none:
+    # appending after their own "--" would leak extra args into their command.
+    local a supplied=0
+    for a in "$@"; do [[ $a == -- ]] && supplied=1; done
+    (( supplied )) || set -- "$@" -- "$0" shot
+  fi
   while [[ $# -gt 0 ]]; do
     case $1 in
       --timeout) timeout=$2; shift 2 ;;
       --every) every=$2; shift 2 ;;
       --b64) b64=1; shift ;;
-      --) shift; shotcmd=("$@"); break ;;
+      --) shift; break ;;
       *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
   done
-  (( ${#shotcmd[@]} )) || usage
+  (( $# )) || usage
   # --b64: the pattern arrives encoded so the invoking terminal never
   # displays the plaintext the OCR is searching for.
   if (( b64 )); then
     pattern=$(printf %s "$pattern" | base64 -d) || { echo "bad base64" >&2; exit 2; }
   fi
-  mkdir -p "$HOME/.cache"
   # Self-detection guard: wipe the invoking terminal INCLUDING scrollback so
   # the typed anchor is gone from the screen the OCR is about to read.
   [[ -t 1 ]] && printf '\033[3J\033[2J\033[H'
   echo "screenwatch: watching for the anchor (terminal cleared so it can't self-match)"
-  # NB: the X's must be the LAST chars of the mktemp template — a suffix
-  # after them makes mkstemp fail. tesseract detects format by content.
-  local tmp
-  tmp=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
-  export SCREENWATCH_OUT=$tmp   # the shot command writes here
+  # Lowercase once: case-insensitive substring matching without ${var,,}
+  # (bash 3.2 on macOS has no case-modification expansions) and without
+  # grep, which is line-based and cannot match an anchor spanning two
+  # OCR lines.
+  anchor=$(printf '%s' "$pattern" | tr '[:upper:]' '[:lower:]')
+  local frame=$work/frame ocr
   # Floor at 1s: --every 0 (or negative) would spin a tight capture+OCR loop
   # writing ~30MB/shot continuously for no accuracy gain.
   (( every < 1 )) && every=1
   local deadline=$(( SECONDS + timeout ))
-  local ocr low=${pattern,,}
   while (( SECONDS < deadline )); do
+    # Never OCR a partial or stale frame after a failed or empty capture.
+    rm -f "$frame"
     # NB: capture-then-match, not `ocr | grep -q` — that pipe is racy under
     # pipefail (SC2337).
-    if ocr=$(ocr_file "$tmp") && [[ -n $ocr && ${ocr,,} == *"$low"* ]]; then
-      echo "FOUND: $pattern"; exit 0
+    if SCREENWATCH_OUT="$frame" "$@" && [[ -s $frame ]] &&
+        ocr=$(ocr_file "$frame") &&
+        [[ $(printf '%s' "$ocr" | tr '[:upper:]' '[:lower:]') == *"$anchor"* ]]; then
+      echo "FOUND: $pattern"
+      if [[ $cmd == live ]]; then
+        local out=$HOME/.cache/screenwatch-highlighted.png
+        do_highlight "$pattern" "$frame" "$out"
+        if [[ $(uname) == Darwin ]]; then open "$out"; fi
+      fi
+      return 0
     fi
     sleep "$every"
   done
   echo "TIMEOUT waiting for $pattern after ${timeout}s" >&2
-  exit 1
+  return 1
 }
 
 # highlight: draw red boxes around every matching line (needs ImageMagick).
@@ -143,12 +152,16 @@ do_highlight() {
   local boxes out draw=""
   boxes=$(locate "$pattern" "$img" boxes) || { echo "not found"; exit 1; }
   command -v magick >/dev/null || { echo "error: highlight needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
-  out="${img%.*}-highlighted.png"
+  out=$img
+  if [[ ${img##*/} == *.* ]]; then out=${img%.*}; fi
+  out=${3:-$out-highlighted.png}
   while read -r l t w h; do
     draw+=" rectangle $l,$t $((l+w)),$((t+h))"
   done <<< "$boxes"
-  magick "$img" -stroke red -strokewidth 4 -fill none -draw "$draw" "$out" 2>/dev/null \
-    && echo "highlighted: $out"
+  # Publish only completed renders, without writing through an existing link.
+  magick "$img" -stroke red -strokewidth 4 -fill none -draw "$draw" "$work/highlight.png"
+  mv -- "$work/highlight.png" "$out"
+  echo "highlighted: $out"
 }
 
 cmd=${1:-}; shift || true
@@ -156,35 +169,20 @@ cmd=${1:-}; shift || true
 # Shared: OCR with word bounding boxes, group into lines, match pattern.
 # Emits per matching line: mode=where → human line + box; mode=boxes → "x y w h".
 locate() {
-  local pattern=$1 img=$2 mode=$3 up scale tsv
-  up=$(upscale2x "$img")
+  local pattern=$1 img=$2 mode=$3 up scale tsv=$work/ocr.tsv
+  up=$(upscale2x "$img") || return 1
   scale=1; [[ $up != "$img" ]] && scale=2
-  tsv=$(mktemp "$HOME/.cache/screenwatch-XXXXXX")
-  tesseract "$up" stdout --psm 11 tsv 2>/dev/null > "$tsv"
-  python3 - "$tsv" "$pattern" "$scale" "$img" "$mode" <<'PYEOF'
-import struct, sys
-tsv, pattern, scale, img = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3]), sys.argv[4]
-mode = sys.argv[5]
-with open(img, "rb") as f:
-    head = f.read(33)
-if head[:8] == b"\x89PNG\r\n\x1a\n":
-    w, h = struct.unpack(">II", head[16:24])
-elif head[:2] == b"P6":
-    data = open(img, "rb").read()
-    tok, pos = [], 2
-    while len(tok) < 3:
-        while data[pos:pos+1].isspace(): pos += 1
-        if data[pos:pos+1] == b"#":
-            pos = data.index(b"\n", pos) + 1; continue
-        end = pos
-        while not data[end:end+1].isspace(): end += 1
-        tok.append(data[pos:end]); pos = end
-    w, h = int(tok[0]), int(tok[1])
-else:
-    w = h = 0
+  tesseract "$up" stdout --psm 11 tsv 2>/dev/null > "$tsv" || return 1
+  python3 - "$tsv" "$pattern" "$scale" "$mode" <<'PYEOF'
+import sys
+tsv, pattern, scale, mode = sys.argv[1], sys.argv[2].lower(), int(sys.argv[3]), sys.argv[4]
+w = h = 0
 rows = [l.split("\t") for l in open(tsv).read().splitlines()[1:] if l.strip()]
 lines = {}
 for r in rows:
+    # The page row gives image dimensions for any format tesseract reads.
+    if len(r) >= 10 and r[0] == "1":
+        w, h = int(r[8]) // scale, int(r[9]) // scale
     if len(r) < 12 or r[11].strip() == "" or r[10] == "-1":
         continue
     key = (r[2], r[3], r[4])  # block, par, line
@@ -209,32 +207,25 @@ for e in lines.values():
 if not found:
     sys.exit(1)
 PYEOF
-  rm -f "$tsv"
 }
 
+if [[ $cmd != shot ]]; then
+  mkdir -p "$HOME/.cache"
+  work=$(mktemp -d "$HOME/.cache/screenwatch-XXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+fi
+
 case $cmd in
-  live)
-    # The everyday case: wait for the pattern on screen, then highlight the
-    # frame it appeared in and pop it open. Pass-through flags for wait.
-    pattern=${1:-}; shift
-    [[ -n $pattern ]] || usage
-    mkdir -p "$HOME/.cache"
-    shot_out=$HOME/.cache/screenwatch.png
-    if do_wait "$pattern" --timeout 120 "$@" -- "$0" shot; then
-      highlight "$pattern" "$shot_out"
-      if [[ $(uname) == Darwin ]]; then open "${shot_out%.*}-highlighted.png"; fi
-    fi
-    ;;
   where)
     pattern=${1:-}; img=${2:-}
     [[ -n $pattern && -f $img ]] || usage
     locate "$pattern" "$img" where || { echo "not found"; exit 1; }
     ;;
   highlight)
-    do_highlight "$@"
+    do_highlight "${1:-}" "${2:-}"
     ;;
   shot)
-    out=${SCREENWATCH_OUT:-$HOME/.cache/screenwatch.png}; qmp=""
+    out=${SCREENWATCH_OUT:-}; qmp=""
     while [[ $# -gt 0 ]]; do
       case $1 in
         -o) out=$2; shift 2 ;;
@@ -242,23 +233,38 @@ case $cmd in
         *) echo "unknown flag: $1" >&2; exit 2 ;;
       esac
     done
+    if [[ -z $out ]]; then
+      mkdir -p "$HOME/.cache"
+      out=$HOME/.cache/screenwatch.png
+      if [[ -n $qmp ]]; then out=${out%.png}.ppm; fi
+    fi
     if [[ -n $qmp ]]; then
-      [[ $out == *.ppm ]] || out="${out%.png}.ppm"   # PPM so ocr/wait get the 2x upscale
       python3 - "$qmp" "$out" <<'PYEOF'
-import json, socket, sys, time
-sock, path = sys.argv[1], sys.argv[2]
-s = socket.socket(socket.AF_UNIX); s.connect(sock)
-f = s.makefile("rwb")
-f.write(json.dumps({"execute":"qmp_capabilities"}).encode()+b"\n"); f.flush()
-f.readline()
-f.write(json.dumps({"execute":"screendump","arguments":{"filename":path,"format":"ppm"}}).encode()+b"\n"); f.flush()
-deadline = time.time()+30
-while time.time() < deadline:
-    line = f.readline()
-    if not line: sys.exit("qmp closed")
-    if b'"return"' in line and __import__("os").path.exists(path):
-        print("shot:", path); sys.exit(0)
-sys.exit("screendump timeout")
+import json, os, socket, sys
+sock, path = sys.argv[1:]
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(30)
+s.connect(sock)
+f = s.makefile("rb")
+
+def command(name, **args):
+    s.sendall(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
+    for line in f:
+        reply = json.loads(line)
+        if "error" in reply:
+            sys.exit(f"{name}: {reply['error']}")
+        if "return" in reply:
+            return
+    sys.exit("qmp closed")
+
+# Wait for each reply separately, ignoring asynchronous QMP events.
+if "QMP" not in json.loads(f.readline()):
+    sys.exit("missing QMP greeting")
+command("qmp_capabilities")
+command("screendump", filename=path, format="ppm")
+if not os.path.isfile(path) or not os.path.getsize(path):
+    sys.exit("missing screendump")
+print("shot:", path)
 PYEOF
     elif [[ $(uname) == Darwin ]]; then
       screencapture -x "$out" && echo "shot: $out"
@@ -271,7 +277,7 @@ PYEOF
     [[ -f ${1:-} ]] || usage
     ocr_file "$1"
     ;;
-  wait)
+  wait|live)
     do_wait "$@"
     ;;
   *) usage ;;
