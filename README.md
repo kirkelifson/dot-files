@@ -108,3 +108,9 @@ tai .                    # use the current directory
 A missing harness falls back to a shell. `tai-hermes` starts fresh unless
 invoked with `--resume`. A nonzero exit leaves agent/monitor/ops panes for
 inspection; `Ctrl+a e` replaces the selected pane's process.
+
+After a reboot, tmux-continuum's auto-restore brings snapshot sessions back
+with bare-shell panes (resurrect relaunches no agent processes). `tai`
+detects those on attach and offers to respawn the harness/monitor/ops panes;
+answering no leaves them for manual inspection. Set `TAI_ASSUME_YES=1` to
+skip the prompt.

@@ -35,8 +35,13 @@
 #   tai --no-project          skip the hermes project hook on --new
 #   tai --no-attach           create but don't attach/switch (for scripting)
 #
+# On attach, a session restored from a tmux snapshot (after a reboot, agent
+# panes come back as bare shells) offers to respawn the harness/monitor/ops
+# panes; answering no leaves them for manual inspection.
+#
 # Settings (environment): TAI_PROJECTS_DIR (default ~/projects),
-# TAI_HARNESS (default hermes).
+# TAI_HARNESS (default hermes), TAI_ASSUME_YES=1 (auto-accept the
+# snapshot-restore revive prompt).
 
 projects_root="${TAI_PROJECTS_DIR:-$HOME/projects}"
 default_harness="${TAI_HARNESS:-hermes}"
@@ -173,8 +178,61 @@ sessions_for() { # $1 = project safename; prints matching session names
   done
 }
 
+revive_restored() { # $1 = session name; offer to relaunch snapshot-restored panes
+  # A continuum auto-restore (fresh server after a reboot) rebuilds sessions
+  # as fresh shells in their saved cwds: resurrect relaunches only the
+  # whitelisted @resurrect-processes, and the agent harnesses are deliberately
+  # not whitelisted. pane_current_command is useless as a signature (panes run
+  # "fish -c tai-hermes", so every pane reports fish) — but pane_start_command
+  # sticks for the pane's life: tai-created agent panes keep their launcher
+  # (tai-hermes / tai-monitor / tai-ops) while restored panes carry the
+  # default shell or nothing. Alive agent-slot pane + empty/shell start
+  # command = restored zombie. Dead panes stay untouched on purpose:
+  # remain-on-exit=failed keeps them for inspection (Ctrl+a e revives).
+  local pane_id title start_cmd dead cmd answer i
+  local -a ids=() slots=()
+  # tmux does NOT expand \t in formats (od-verified: it emits a literal
+  # backslash-t), so the fields are pipe-separated; no field of this query
+  # can contain a pipe, and a title that did would fail the dead check below.
+  while IFS='|' read -r pane_id title start_cmd dead; do
+    [ "$dead" = "0" ] || continue
+    case "$title" in
+      monitor | ops) ;;
+      */*) continue ;; # agent titles never contain a slash; shell OSC titles do
+      [A-Za-z0-9_-]*:[0-9]) ;;
+      *) continue ;;
+    esac
+    case "$start_cmd" in
+      '' | *sh) ;; # empty or any shell: the resurrect-restore signature
+      *) continue ;;
+    esac
+    ids+=("$pane_id"); slots+=("$title")
+  done < <(tmux list-panes -t "=$1" -F '#{pane_id}|#{pane_title}|#{pane_start_command}|#{pane_dead}' 2>/dev/null)
+  [ "${#ids[@]}" -gt 0 ] || return 0
+
+  echo "tai: $1 was restored from a tmux snapshot; ${#ids[@]} agent pane(s) are bare shells:"
+  for i in "${!ids[@]}"; do printf 'tai:   %s\n' "${slots[$i]}"; done
+  if [ "${TAI_ASSUME_YES:-}" != 1 ]; then
+    [ -t 0 ] || return 0
+    printf 'tai: respawn them now? [y/N] '
+    IFS= read -r answer
+    case "$answer" in y* | Y*) ;; *) return 0 ;; esac
+  fi
+  for i in "${!ids[@]}"; do
+    case "${slots[$i]}" in
+      monitor) cmd=tai-monitor ;;
+      ops) cmd=tai-ops ;;
+      *) cmd="$(harness_pane_cmd "${slots[$i]%:*}")" ;;
+    esac
+    tmux respawn-pane -k -t "${ids[$i]}" "$cmd" &&
+      tmux set-option -p -t "${ids[$i]}" remain-on-exit failed
+  done
+  echo "tai: relaunched ${#ids[@]} agent pane(s) in $1"
+}
+
 attach() { # $1 = session name
   [ "$no_attach" -eq 1 ] && return 0
+  revive_restored "$1"
   if [ -n "${TMUX:-}" ]; then
     tmux switch-client -t "$1"
   else
