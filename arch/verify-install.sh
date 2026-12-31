@@ -1,7 +1,27 @@
 #!/bin/bash
 # verify-install.sh — health check for the Arch desktop build (arch/README.md).
-# Run as your normal user; sections needing root note it themselves.
+# Run as your normal user. Only the QEMU harness (--vm) uses sudo per probe;
+# it supplies one line on stdin, never in the command line or environment.
 set -u
+
+VM=0
+if (( $# )); then
+  if [[ $# != 1 || $1 != --vm ]]; then
+    echo "Usage: $0 [--vm]" >&2
+    exit 2
+  fi
+  if ! virt=$(systemd-detect-virt --vm) || [[ $virt != qemu && $virt != kvm ]]; then
+    echo "--vm is only for a QEMU/KVM guest" >&2
+    exit 2
+  fi
+  set +ax  # no allexport or command tracing of the throwaway login
+  unset vm_password
+  if ! IFS= read -rs vm_password || [[ -z $vm_password ]]; then
+    echo "--vm requires the guest login password on stdin" >&2
+    exit 2
+  fi
+  VM=1
+fi
 
 PASS=0; FAIL=0; WARN=0
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; PASS=$((PASS+1)); }
@@ -10,14 +30,26 @@ warn() { printf '  \033[33m!\033[0m %s\n' "$1"; WARN=$((WARN+1)); }
 hdr()  { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
+privileged() {
+  if (( VM )); then
+    printf '%s\n' "$vm_password" | sudo -kS -p '' "$@"
+  else
+    "$@"
+  fi
+}
+user_enabled() {
+  # Alias, static and enabled-runtime can all return success without permanent enablement.
+  local state
+  state=$(systemctl --user is-enabled "$1" 2>/dev/null) && [[ $state == enabled ]]
+}
 
 hdr "Secure Boot"
 if have mokutil && mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
   ok "Secure Boot: enabled"
 else
-  warn "Secure Boot: not enabled (fine if intentional — arch/README.md §10)"
+  warn "Secure Boot not confirmed enabled — arch/README.md §9"
 fi
-if have sbctl; then sbctl status 2>/dev/null | head -3 || warn "sbctl present but status failed"; else warn "sbctl not installed"; fi
+if have sbctl; then sbctl status 2>/dev/null || warn "sbctl present but status failed"; else warn "sbctl not installed"; fi
 
 hdr "Kernel / CPU"
 ok "Kernel: $(uname -r)"
@@ -26,29 +58,44 @@ PSTATE=$(cat /sys/devices/system/cpu/amd_pstate/status 2>/dev/null)
 have sensors && ok "lm_sensors present: $(sensors -u 2>/dev/null | awk -F': ' '/temp1_input/{printf "%.0f°C\n",$2; exit}')"
 
 hdr "GPU (expect AMD / RADV)"
-lspci | grep -qi 'vga\|3d' && ok "GPU present: $(lspci | grep -i 'vga\|3d' | head -1 | cut -d: -f3- | sed 's/^ *//')" || bad "No GPU found via lspci (pciutils missing?)"
-lsmod | grep -q '^amdgpu ' && ok "amdgpu kernel module loaded" || bad "amdgpu module not loaded"
-if have vulkaninfo; then
-  vulkaninfo --summary 2>/dev/null | grep -qi 'radv' && ok "Vulkan ICD: RADV (AMD) present" \
-    || bad "No RADV Vulkan ICD — check vulkan-radeon and lib32-vulkan-radeon"
-  vulkaninfo --summary 2>/dev/null | grep -qi 'nvidia' && warn "NVIDIA ICD also present — if no NVIDIA GPU is expected: pacman -Rns nvidia-utils lib32-nvidia-utils" || true
+for p in mesa lib32-mesa vulkan-radeon lib32-vulkan-radeon vulkan-tools lib32-vulkan-icd-loader; do
+  if pacman -Q "$p" >/dev/null 2>&1; then ok "$p installed"; else bad "$p MISSING"; fi
+done
+# Numeric PCI display class (03xx) + vendor (1002) distinguishes passthrough
+# from emulated VGA. Neither an AMD CPU nor a failed probe is a GPU test.
+AMD_RUNTIME=1
+if ! PCI=$(lspci -n) || [[ -z $PCI ]]; then
+  bad "Could not inventory PCI devices (pciutils)"
+elif ! grep -Eq '^[^ ]+ 03[[:xdigit:]]{2}: 1002:' <<< "$PCI"; then
+  if (( VM )); then
+    AMD_RUNTIME=0
+    echo "  SKIP AMD runtime: no AMD display controller in guest"
+  else bad "No AMD display controller found via lspci"; fi
 else
-  warn "vulkaninfo missing (vulkan-tools)"
+  ok "AMD display controller present"
 fi
-if have vainfo; then
-  vainfo 2>/dev/null | grep -q 'VA-API' && ok "VA-API working (video decode)" || warn "vainfo produced no VA-API entry points"
-else
-  warn "vainfo missing (libva-utils)"
+if (( AMD_RUNTIME )); then
+  if lsmod | grep -q '^amdgpu '; then ok "amdgpu kernel module loaded"; else bad "amdgpu module not loaded"; fi
+  if VULKAN_INFO=$(vulkaninfo --summary 2>/dev/null) && grep -qi radv <<< "$VULKAN_INFO"; then
+    ok "Vulkan ICD: RADV (AMD) present"
+  else
+    bad "No working RADV Vulkan ICD — check vulkan-radeon and lib32-vulkan-radeon"
+  fi
+  if grep -qi nvidia <<< "$VULKAN_INFO"; then warn "NVIDIA ICD also present — check driver selection"; fi
+  if vainfo 2>/dev/null | grep -q 'VA-API'; then ok "VA-API working (video decode)"
+  else warn "vainfo (libva-utils) produced no VA-API entry points"; fi
 fi
 
 hdr "Display / refresh / VRR"
-if have swaymsg && [ -n "${SWAYSOCK:-}" ]; then
+if (( VM )) && [[ -z ${SWAYSOCK:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+  echo "  SKIP refresh/VRR: no graphical session in guest"
+elif have swaymsg && [ -n "${SWAYSOCK:-}" ]; then
   swaymsg -t get_outputs -p 2>/dev/null | grep -qE '3840x2160 @ 14[34]\.' \
     && ok "144 Hz mode active (sway)" \
     || warn "No 3840x2160@144 mode — check swaymsg -t get_outputs and DP-1/DSC"
   swaymsg -t get_outputs -p 2>/dev/null | grep -qi 'Adaptive sync: enabled' \
     && ok "Adaptive sync (VRR) enabled" || warn "Adaptive sync off — check the adaptive_sync line in arch/sway/config"
-elif have wlr-randr && [ -n "$WAYLAND_DISPLAY" ]; then
+elif have wlr-randr && [ -n "${WAYLAND_DISPLAY:-}" ]; then
   wlr-randr 2>/dev/null | grep -q '3840x2160@144' \
     && ok "144 Hz mode active (wlr-randr)" \
     || warn "No 3840x2160@144 mode — run wlr-randr and check DP-1/DSC"
@@ -75,45 +122,68 @@ for p in waybar foot wofi mako swaylock swayidle grim slurp cliphist playerctl b
 done
 
 hdr "Dual boot / firmware entries"
-if have efibootmgr; then
-  ORDER=$(efibootmgr | awk '/BootOrder/{print $2}')
-  ARCH=$(efibootmgr | awk '/Linux Boot Manager/{print $1; exit}')
-  WIN=$(efibootmgr  | awk '/Windows Boot Manager/{print $1; exit}')
-  [[ -n $ARCH ]] && ok "Arch boot entry present: $ARCH" || bad "No 'Linux Boot Manager' NVRAM entry"
+if EFI=$(privileged efibootmgr); then
+  ORDER=$(awk '/^BootOrder:/{print $2}' <<< "$EFI")
+  ARCH_NUM=$(awk -v order=",$ORDER," '
+    /^Boot[[:xdigit:]]{4}\*[[:space:]]+Linux Boot Manager([[:space:]]|$)/ {
+      id=substr($1,5,4); if (index(order, "," id ",")) {print id; exit}
+    }' <<< "$EFI")
+  WIN=$(awk '/^Boot[[:xdigit:]]{4}.*Windows Boot Manager/{print $1; exit}' <<< "$EFI")
+  if [[ -z $ARCH_NUM ]]; then
+    bad "No active 'Linux Boot Manager' NVRAM entry in BootOrder ($ORDER)"
+  elif [[ ${ORDER%%,*} == "$ARCH_NUM" ]]; then
+    ok "Linux Boot Manager first in BootOrder ($ORDER)"
+  else
+    ok "Linux Boot Manager registered: Boot$ARCH_NUM"
+    warn "Arch not first: BootOrder=$ORDER (review with efibootmgr)"
+  fi
   [[ -n $WIN  ]] && ok "Windows boot entry present: $WIN" || warn "No Windows entry (expected if dual booting)"
-  ARCH_NUM=${ARCH#Boot}; ARCH_NUM=${ARCH_NUM%\*}
-  [[ -n $ARCH_NUM && $ORDER == "$ARCH_NUM",* ]] && ok "Arch is first in BootOrder ($ORDER)" || warn "Arch not first: BootOrder=$ORDER (fix: efibootmgr -o <arch>,<windows>)"
-  if [[ -r /boot ]]; then
-    ls /boot/EFI/BOOT/BOOTX64.EFI >/dev/null 2>&1 && ok "systemd-boot present on Arch's ESP" || bad "/boot/EFI/BOOT/BOOTX64.EFI missing — bootloader not installed on this ESP"
-    [[ -e /boot/initramfs-linux-fallback.img ]] && ok "fallback initramfs present" || bad "initramfs-linux-fallback.img missing — sudo mkinitcpio -P"
+  if [[ -r /boot || $VM == 1 ]]; then
+    for image in /boot/EFI/BOOT/BOOTX64.EFI /boot/EFI/systemd/systemd-bootx64.efi /boot/initramfs-linux-fallback.img; do
+      if privileged test -s "$image"; then ok "$image present"; else bad "$image missing or unreadable"; fi
+    done
   else
     warn "/boot not readable as this user (fmask 0177) — boot file checks skipped (verify with: sudo ls /boot/EFI/BOOT)"
   fi
   # Preset check works without root — catches archinstall's default-only preset
   PRESET=/etc/mkinitcpio.d/linux.preset
-  if [[ -r $PRESET ]]; then
-    grep -q "'fallback'" "$PRESET" && ok "mkinitcpio preset includes fallback" \
-      || bad "mkinitcpio preset missing fallback — re-run post-install.sh or: sudo sed -i \"s/^PRESETS=.*/PRESETS=('default' 'fallback')/\" $PRESET && sudo mkinitcpio -P"
+  if grep -Eq '^PRESETS=\([^#)]*\bfallback\b' "$PRESET"; then
+    ok "mkinitcpio preset includes fallback"
+  else
+    bad "mkinitcpio preset unreadable or missing fallback — check $PRESET"
   fi
-  have bootctl && { bootctl status 2>/dev/null | grep -q "systemd-boot" && ok "systemd-boot installed and reporting" || bad "bootctl does not report systemd-boot"; } || warn "bootctl missing (systemd pkg?)"
+  if BOOT_STATUS=$(privileged bootctl status 2>/dev/null) && [[ $BOOT_STATUS == *systemd-boot* ]]; then
+    ok "systemd-boot installed and reporting"
+  elif (( ! VM )) && [[ ! -r /boot ]]; then warn "Cannot inspect boot status as this user — check sudo bootctl status"
+  else bad "bootctl does not report systemd-boot"; fi
 else
-  bad "efibootmgr missing"
+  bad "Cannot read NVRAM with efibootmgr — check package, permissions and EFI variables"
 fi
 
 hdr "Filesystem (btrfs layout from arch/README.md §2)"
-ROOT_SRC=$(findmnt -n -o SOURCE / 2>/dev/null)
-ROOT_OPTS=$(findmnt -n -o OPTIONS / 2>/dev/null)
-if [[ $ROOT_SRC == *"@/"* || $ROOT_SRC == *"[/@]"* ]]; then
-  ok "root mounted from btrfs subvolume (@): $ROOT_SRC"
-elif [[ $ROOT_OPTS == *subvol=* ]]; then
-  ok "root mounted from btrfs subvolume: $ROOT_SRC ($(echo "$ROOT_OPTS" | grep -oP 'subvol=[^ ,]*'))"
-else
-  warn "root mount: '$ROOT_SRC' — expected a btrfs subvolume"
-fi
-findmnt -n -o FSTYPE / | grep -q btrfs && ok "root filesystem is btrfs" || bad "root is not btrfs: $(findmnt -n -o FSTYPE /)"
-FSTAB_NVME=$(grep -c "nvme" /etc/fstab 2>/dev/null || echo 0)
-(( FSTAB_NVME > 0 )) && ok "fstab references $FSTAB_NVME nvme line(s)" || bad "fstab has no nvme entries — installs may not survive reboot"
-findmnt -n -o OPTIONS / | grep -q "ssd" && ok "btrfs mounted with ssd option" || true
+# -M requires an actual mountpoint (not / as the parent of an unmounted
+# /boot). Compare filesystem UUIDs, not kernel names or the outer LUKS UUID.
+check_mount() {
+  local point=$1 type=$2 root=$3 config live source fs options uuid actual fsroot flags
+  if ! config=$(findmnt --fstab --nofsroot -rn -o SOURCE,FSTYPE,OPTIONS -M "$point") ||
+     ! live=$(findmnt -rn -o UUID,FSTYPE,FSROOT,OPTIONS -M "$point") ||
+     [[ $config == *$'\n'* || $live == *$'\n'* ]]; then
+    bad "$point must have one fstab entry and one live mount"
+    return
+  fi
+  read -r source fs options <<< "$config"
+  read -r uuid actual fsroot flags <<< "$live"
+  if [[ -z $uuid || $source != "UUID=$uuid" || $fs != "$type" || $actual != "$type" || $fsroot != "$root" || ,$options, == *,noauto,* ]]; then
+    bad "$point: expected persistent $type ($root); fstab: $config; live: $live"
+  elif [[ $point == / && ,$options, != *,subvol=@,* && ,$options, != *,subvol=/@,* ]]; then
+    bad "fstab must mount the @ root subvolume: $options"
+  else
+    ok "$point matches fstab: $source $type ($fsroot)"
+    if [[ ,$flags, == *,ssd,* ]]; then ok "$point mounted with ssd option"; fi
+  fi
+}
+check_mount / btrfs /@
+check_mount /boot vfat /
 warn "RealTimeIsUniversal not verifiable from Linux — set it once in Windows (post-install.sh prints the command)"
 
 hdr "Time"
@@ -194,13 +264,39 @@ else
 fi
 
 hdr "SSH (port 8631, pubkey auth)"
-systemctl is-active --quiet sshd && ok "sshd running" || bad "sshd not running (systemctl enable --now sshd)"
-LISTEN=$(ss -tln 2>/dev/null | awk '/:8631 /{print $4; exit}')
-[[ -n $LISTEN ]] && ok "listening: $LISTEN" || bad "nothing listening on port 8631"
-if grep -qs 'PasswordAuthentication no' /etc/ssh/sshd_config.d/10-lan-hardening.conf; then
-  ok "password auth disabled (pubkey only)"
+if systemctl is-active --quiet sshd && systemctl is-enabled --quiet sshd; then ok "sshd enabled and running"
+else bad "sshd not enabled and running (systemctl enable --now sshd)"; fi
+# OpenSSH -G prints the effective config without requiring private host keys.
+# In the guest also require the privileged validity checks performed by -T.
+SSH_MODE=-G
+if (( VM )); then SSH_MODE=-T; fi
+if SSH_RAW=$(privileged sshd "$SSH_MODE"); then
+  # OpenSSH 10.7 dump mode is mixed case ("Port 8631"); 10.6 and earlier were
+  # all lowercase — normalize so the checks below are version-independent.
+  SSH_CONFIG=$(tr '[:upper:]' '[:lower:]' <<< "$SSH_RAW")
+  SSH_OK=1
+  for expected in 'port 8631' "allowusers $USER" 'pubkeyauthentication yes' \
+      'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no' \
+      'x11forwarding no' 'maxauthtries 3'; do
+    if [[ $(grep "^${expected%% *} " <<< "$SSH_CONFIG") != "$expected" ]]; then
+      bad "Effective sshd config: expected only '$expected' — check Include order and overrides"
+      SSH_OK=0
+      break
+    fi
+  done
+  if (( SSH_OK )); then
+    ok "Effective sshd config: port 8631, public key only for $USER, no root login"
+  fi
+elif (( VM )); then bad "Cannot inspect effective sshd policy (sudo sshd -T)"
+else warn "Effective sshd policy unverified — check permissions and sudo sshd -T"; fi
+if LISTENERS=$(privileged ss -Hltnp) && awk -v require_owner="$VM" '
+    $4 ~ /:8631$/ && (!require_owner || /"sshd",/) {found=1}
+    $4 ~ /:22$/ || (/"sshd",/ && $4 !~ /:8631$/) {other=1}
+    END {exit !found || other}' <<< "$LISTENERS"; then
+  if (( VM )); then ok "sshd listening only on 8631"
+  else ok "8631 listening, 22 closed (confirm owner with sudo ss -Hltnp)"; fi
 else
-  bad "password auth not disabled — check /etc/ssh/sshd_config.d/10-lan-hardening.conf"
+  bad "Expected an SSH listener on 8631 and none on port 22 — inspect sudo ss -Hltnp"
 fi
 [[ -s "$HOME/.ssh/authorized_keys" ]] && ok "authorized_keys present ($(grep -cE '^(ssh-|ecdsa-|sk-)' "$HOME/.ssh/authorized_keys") key(s))" \
   || bad "\$HOME/.ssh/authorized_keys empty/missing — add keys in \$HOME/dot-files/arch/ssh/authorized_keys, then re-run post-install.sh"
@@ -213,12 +309,14 @@ pacman -Q lib32-mangohud >/dev/null 2>&1 && ok "lib32-mangohud installed" || bad
 grep -q '^\[multilib\]' /etc/pacman.conf 2>/dev/null && ok "[multilib] enabled in pacman.conf" || bad "[multilib] NOT enabled"
 
 hdr "Dot-files"
-if [[ -d $HOME/dot-files/.git ]]; then
-  ok "dot-files cloned ($HOME/dot-files)"
+TREE="$HOME/dot-files"
+if [[ -x $TREE/install && -s $TREE/arch/post-install.sh && -s $TREE/arch/verify-install.sh \
+      && ( $VM == 1 || -e $TREE/.git ) ]]; then
+  ok "dot-files checkout ($TREE)"
   [[ $(getent passwd "$USER" | cut -d: -f7) == *fish* ]] && ok "fish is your login shell" || warn "login shell is not fish (chsh needed)"
   [[ -L $HOME/.tmux.conf ]] && ok ".tmux.conf linked" || warn ".tmux.conf not symlinked — run ./install in ~/dot-files"
 else
-  bad "\$HOME/dot-files missing"
+  bad "\$HOME/dot-files missing or incomplete"
 fi
 
 hdr "Gaming runtime"
@@ -234,12 +332,16 @@ if [[ -x /usr/bin/sunshine ]] && getcap /usr/bin/sunshine 2>/dev/null | grep -q 
 else
   bad "sunshine lacks cap_sys_admin — re-run post-install.sh's setcap step (or sudo setcap cap_sys_admin,cap_sys_nice+ep /usr/bin/sunshine)"
 fi
-if systemctl --user list-unit-files 2>/dev/null | grep -qi '^sunshine'; then
-  systemctl --user is-active --quiet sunshine.service 2>/dev/null \
-    && ok "sunshine user unit active" \
-    || warn "sunshine unit installed but not active now (fine if not streaming)"
+SUNSHINE_UNIT=app-dev.lizardbyte.app.Sunshine.service
+if ! user_enabled "$SUNSHINE_UNIT"; then SUNSHINE_UNIT=sunshine.service; fi
+if ! user_enabled "$SUNSHINE_UNIT"; then
+  bad "Sunshine user unit not enabled — check app-dev.lizardbyte.app.Sunshine.service and sunshine.service"
 else
-  bad "no sunshine user unit — post-install.sh's streaming step didn't complete"
+  ok "$SUNSHINE_UNIT enabled"
+  if (( VM )) && [[ -z ${SWAYSOCK:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+    echo "  SKIP Sunshine capture: no graphical session in guest"
+  elif systemctl --user is-active --quiet "$SUNSHINE_UNIT"; then ok "$SUNSHINE_UNIT active"
+  else warn "Sunshine enabled but not running — check the graphical session"; fi
 fi
 systemctl is-active --quiet avahi-daemon && ok "avahi-daemon running (Moonlight mDNS discovery)" \
   || warn "avahi-daemon off — Moonlight discovery disabled (direct IP still works)"
@@ -248,10 +350,15 @@ hdr "Audio (PipeWire stack)"
 for p in pipewire pipewire-pulse wireplumber; do
   pacman -Q "$p" >/dev/null 2>&1 && ok "$p installed" || bad "$p MISSING (this was the manual fix once — keep it checked)"
 done
-systemctl --user is-active --quiet pipewire && ok "pipewire.service active" || bad "pipewire.service not active"
-systemctl --user is-active --quiet pipewire-pulse && ok "pipewire-pulse.service active (audio for apps)" \
-  || warn "pipewire-pulse not active — no PulseAudio compat"
-systemctl --user is-active --quiet wireplumber && ok "wireplumber active (session policy)" || warn "wireplumber not active"
+for u in pipewire.socket pipewire-pulse.socket wireplumber.service; do
+  if user_enabled "$u"; then ok "$u enabled"; else bad "$u not enabled"; fi
+done
+for u in pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service; do
+  if systemctl --user is-failed --quiet "$u"; then bad "$u failed"
+  elif systemctl --user is-active --quiet "$u"; then ok "$u active"
+  elif [[ $u == *.socket || ( $u == pipewire.service && $VM == 0 ) ]]; then bad "$u not active (check user manager)"
+  else warn "$u inactive — may be waiting for an audio client"; fi
+done
 
 hdr "Timers / maintenance"
 for t in btrfs-scrub@-.timer paccache.timer reflector.timer; do
@@ -280,16 +387,62 @@ grep -qs 'resume=' /proc/cmdline && ok "hibernation resume= on kernel cmdline" \
   || warn "Firefox policies missing (post-install.sh writes them)"
 
 hdr "Firewall (nftables, LAN-only inbound)"
-systemctl is-enabled --quiet nftables 2>/dev/null && ok "nftables.service enabled" \
-  || warn "nftables not enabled — sshd/Sunshine listen on all interfaces unfiltered"
-if have nft && nft list ruleset 2>/dev/null | grep -q 'set private_v4'; then
-  ok "dot-files ruleset loaded (LAN-only inbound)"
-elif have nft; then
-  warn "loaded ruleset isn't the dot-files one (no private_v4 set) — host-local edits? (delete /etc/nftables.conf to regenerate)"
+# Inspect the live table, not a file marker or an unrelated output policy.
+# nft sorts and wraps sets on output. Compare the members, not their order.
+kit_firewall() {
+  python3 -I -c '
+import re, sys
+text = re.sub(r"#.*", "", sys.stdin.read())
+def require(pattern, block):
+    m = re.search(pattern, block, re.M)
+    if not m:
+        sys.exit(1)
+    return m
+
+require(r"^table inet filter \{", text)
+addresses = require(r"set private_v4 \{[^{}]*elements\s*=\s*\{([^}]+)\}", text)[1]
+if set(re.split(r",\s*", addresses.strip())) != {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"}:
+    sys.exit(1)
+chain = require(r"(?s)^\s*chain input \{(.*?)^\s*\}", text)[1]
+chain = re.sub(r",\s*", ",", chain)
+require(r"^\s*type filter hook input priority (?:filter|0); policy drop;", chain)
+for proto, expected in [("tcp", {"8631", "47984", "47989", "47990", "48010"}),
+                        ("udp", {"47998-48002", "48010", "5353"})]:
+    ports = require(r"^\s*ip saddr @private_v4 " + proto + r" dport \{ ([^}]+) \} accept\s*$", chain)[1]
+    if set(ports.split(",")) != expected:
+        sys.exit(1)
+require(r"^\s*ct state established,related accept\s*$", chain)
+# No catch-all accept, alternate jump or extra open port ahead of the drop.
+for line in chain.splitlines():
+    line = line.strip()
+    if not line or line.startswith("type filter hook input "):
+        continue
+    if not re.fullmatch(r"iifname \"lo\" accept|ct state established,related accept|ct state invalid drop|udp dport 68 accept|"
+                        r"ip saddr @private_v4 (?:meta l4proto (?:icmp|1)|(?:tcp|udp) dport \{ [0-9,-]+ \}) accept|"
+                        r"meta l4proto (?:ipv6-icmp|icmpv6|58) accept|ip6 saddr fe80::/10 udp dport 5353 accept", line):
+        sys.exit(1)
+if chain.count(" dport {") != 2:
+    sys.exit(1)
+'
+}
+if ! systemctl is-enabled --quiet nftables.service || ! systemctl is-active --quiet nftables.service; then
+  # Report WHY before the table comparison is skipped: never enabled, failed
+  # at boot, or stuck activating all need different follow-ups. Unprivileged
+  # show/journal may be denied on a real box — empty fields then.
+  bad "nftables.service must be enabled and active (is-enabled: $(systemctl is-enabled nftables.service 2>&1), is-active: $(systemctl is-active nftables.service 2>&1), $(systemctl show nftables.service -p SubState,Result,ExecMainCode,ExecMainStatus 2>/dev/null | tr '\n' ' ')journal: $(journalctl -u nftables.service -b --no-pager -n 3 -o cat 2>/dev/null | tr '\n' ' | '))"
+elif ! LIVE_TABLE=$(LC_ALL=C privileged nft -n list table inet filter 2>&1); then
+  if (( ! VM )) && [[ $LIVE_TABLE == *'not permitted'* || $LIVE_TABLE == *'Permission denied'* ]]; then
+    warn "No permission to inspect live firewall — verify with sudo nft -n list table inet filter"
+  else
+    bad "Cannot inspect live inet filter table: $LIVE_TABLE"
+  fi
+elif kit_firewall <<< "$LIVE_TABLE"; then
+  ok "Active nftables input policy: default drop with private IPv4 SSH and streaming rules"
 else
-  warn "nft binary missing"
+  bad "Live inet filter policy differs from the kit — inspect sudo nft -n list table inet filter"
 fi
 
+unset vm_password
 printf '\n\033[1mResult:\033[0m %d pass, %d fail, %d warn\n' "$PASS" "$FAIL" "$WARN"
 [[ $FAIL -eq 0 ]] && echo "All hard checks passed — fix the warns at your leisure." || echo "Fix the ✗ items above (arch/README.md has the sections)."
 exit $FAIL
