@@ -1,0 +1,10 @@
+[Unit]
+Description=Check pinned vim plugins for upstream movement and notify
+# Ordering only: notifications need a session. Harmless without one —
+# notify-send fails and the journal records why.
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+ExecStart=%h/.config/systemd/user/vim-pin-check

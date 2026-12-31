@@ -1,0 +1,12 @@
+[Unit]
+Description=Monthly pinned vim plugin drift check (vim-pin-check.service)
+
+[Timer]
+# 1st of the month at noon; Persistent catches missed runs after the
+# machine was off — the whole point of a check you never think about.
+OnCalendar=*-*-01 12:00:00
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

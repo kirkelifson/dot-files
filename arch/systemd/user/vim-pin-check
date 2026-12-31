@@ -1,0 +1,58 @@
+#!/bin/bash
+# vim-pin-check — monthly nudge when a pinned vim plugin's upstream moved.
+# Run by the vim-pin-check.timer systemd user unit.
+#
+# The plugins in install's setup_vim_packages are pinned to audited commits
+# and NEVER move on their own — a stale pin is not broken, it just means
+# newer upstream commits exist to review. This makes that drift visible
+# without ever touching the checkouts.
+#
+# For each ~/.vim/pack/bundle/start plugin it compares the local HEAD with
+# `git ls-remote origin HEAD`. A failed ls-remote (offline, rate limit) stays
+# quiet — a monthly check that nags about the network is worse than none;
+# Persistent=true re-fires the timer after downtime anyway.
+#
+# Exit codes: 0 = all current, offline or nothing to check; 1 = stale pins.
+# --dry-run prints the summary/body instead of sending the notification.
+set -euo pipefail
+DRY_RUN=0
+if [[ ${1:-} == --dry-run ]]; then DRY_RUN=1; fi
+
+start="$HOME/.vim/pack/bundle/start"
+[[ -d $start ]] || exit 0
+
+stale=0
+checked=0
+body=""
+for d in "$start"/*/; do
+  [[ -d $d/.git ]] || continue
+  name=$(basename "$d")
+  checked=$((checked + 1))
+  pin=$(git -C "$d" rev-parse HEAD 2>/dev/null) || continue
+  # ls-remote is the only network call; one plugin being unreachable must
+  # not abort the loop, it just skips that plugin this month.
+  if ! up=$(timeout 60 git -C "$d" ls-remote origin HEAD 2>/dev/null | cut -f1); then
+    continue
+  fi
+  [[ -n $up ]] || continue
+  if [[ $pin != "$up" ]]; then
+    stale=$((stale + 1))
+    body+="$name  $(git -C "$d" rev-parse --short HEAD) -> ${up:0:7}"$'\n'
+  fi
+done
+
+if (( stale == 0 )); then
+  exit 0
+fi
+summary="$stale of $checked pinned vim plugins have newer upstream commits"
+body+=$'pins stay put until you move them — review with:\n  git -C ~/.vim/pack/bundle/start/<plugin> log --oneline HEAD..origin/master\nthen bump the SHA in ~/dot-files/install and re-run ./install'
+
+if (( DRY_RUN )); then
+  printf 'SUMMARY: %s\n\n%s\n' "$summary" "$body"
+  exit 1
+fi
+
+# No click action, so plain notify-send is enough (check-updates needs a
+# live sender only because its notification carries an action). -t 0 keeps
+# it until dismissed — a once-a-month note is easy to miss otherwise.
+notify-send -a "vim pins" -t 0 "$summary" "$body"

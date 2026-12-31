@@ -974,6 +974,7 @@ step "Update nudges: weekly checkupdates+paru check + notify-send (user systemd 
 # Arch never auto-updates; this only makes pending upgrades visible. The
 # script/units live in the repo and are symlinked (edits apply live).
 for f in check-updates check-updates-notify check-updates.service check-updates.timer \
+  vim-pin-check vim-pin-check.service vim-pin-check.timer \
   mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target sway-session-save.service sway-session-save.timer \
   waybar-alerts.service yk-pin-watch.service ssh-agent.service llama-router.service \
@@ -995,6 +996,9 @@ fi
 # returns to the last-wired sink. Needs only pipewire-pulse (socket-activated
 # on first use) — no pacman-contrib gate.
 enable_user_unit bt-audio-switch.service
+# vim-pin-check: monthly "upstream moved" nudge for the pinned vim plugins.
+# Needs only git + notify-send — no pacman-contrib gate.
+enable_user_unit vim-pin-check.timer
 
 # Periodic sway window snapshot (session restore across reboots). Only
 # meaningful inside a sway session: the timer is bound to sway-session.target

@@ -78,7 +78,7 @@ register OAuth or install TLS. Never expose the HTTP listener directly.
 | `sway-pin`, `pip-toggle`, `dim-inactive` | Pin a floating window across one output's workspaces, toggle Picture-in-Picture between tile and overlay, and dim inactive windows to 85% except sticky/PiP windows. |
 | `shot-region`, `shot-full`, `rec-region` | Save PNGs in `~/shots/` and copy them. Region recording writes `rec-<timestamp>.mp4`; the stop toggle signals **all** matching `wf-recorder` processes it can signal. |
 | `hermes-follow` | Toggle from the bar or keyboard. Watches `hermes-*` tmux sessions for prompts; queued notifications can move focus after a three-second warning. |
-| `notify-send`, `sway-window` | The Linux Fish wrapper tries to tag notifications with the source workspace via process or tmux client lookup. Unresolved senders can be untagged. |
+| `notify-send`, `sway-window` | The Linux Fish wrapper tries to tag notifications with the source workspace via process or tmux client lookup. Unresolved senders can be untagged. `tmux-agent-state` needs-you toasts are tagged target-side instead: the workspace of the terminal showing the agent pane's tmux session. |
 | `stock-quote` | Enter a symbol, blank to repeat, Ctrl+C to quit. Requires `FINNHUB_API_KEY` or a private `~/.config/stock-quote/finnhub-key`. A fresh lookup makes multiple requests. The 60-second cache is **not an age guarantee**: failed refreshes can show arbitrarily old data labeled `cached ≤ 60s`. Check the quote timestamp. |
 
 ### Idle and locking
@@ -276,6 +276,17 @@ success of every stage. Firmware updates remain manual.
 gaming and AUR lists plus its [allowlist](../bin/arch/pkg-drift.allowlist).
 Report or `--json` exits 1 on strays. `-i` can edit tracked lists or print a
 removal command for review.
+
+### Vim plugin pins
+
+The persistent `vim-pin-check.timer` runs on the 1st at noon plus up to 30
+minutes. [vim-pin-check](systemd/user/vim-pin-check) compares each
+`~/.vim/pack/bundle/start` checkout's HEAD with `git ls-remote origin HEAD`
+and notifies only when upstream moved — it never touches the checkouts. A
+failed `ls-remote` (offline) is skipped silently. Adopt newer commits by
+bumping the SHA in [install](../install) and re-running `./install`; review
+first with `git -C ~/.vim/pack/bundle/start/<plugin> log --oneline
+HEAD..origin/master`.
 
 ### Memory, storage and backups
 
