@@ -55,7 +55,7 @@ if [[ ${FETCH_ONLY:-0} != 1 ]]; then
   # there; rootless containers can't (no owned netns with network for
   # sysfs). No passwordless sudo is required or configured.
   echo "[remote-iso] building ISO (sudo password prompt for the build step)"
-  ssh -t "$REMOTE" "sudo mkarchiso -v -w /tmp/archiso-work-remote '$REMOTE_DIR/arch/iso'"
+  ssh -t "$REMOTE" "cd '$REMOTE_DIR/arch/iso' && sudo mkarchiso -v -w /tmp/archiso-work-remote ."
 fi
 
 # 5. fetch the newest ISO back
