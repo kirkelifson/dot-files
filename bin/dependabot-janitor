@@ -6,7 +6,8 @@
 #   Squash-merge PRs that are trivial: mergeable, no PR-caused CI failure,
 #   and every changed file is a lockfile/dependency manifest or a GitHub
 #   Actions workflow (actions bumps are CI-validated by actionlint + the
-#   PR's own workflow runs).
+#   PR's own workflow runs — an empty check rollup means the repo has no
+#   CI to validate the bump, so it notifies instead of merging).
 #   Notify (mako, via the workspace-tagging wrapper) about everything else:
 #   conflicts, blocked/archived repos, Dockerfile base-image bumps (not
 #   validated by the dashboard's ci.yml), non-.github major-version bumps,
@@ -112,19 +113,29 @@ for full in $REPOS; do
             mergeable=$(gh pr view "$num" -R "$full" --json mergeable -q .mergeable)
         fi
         case "$mss:$mergeable" in
+            # BEHIND-but-mergeable is merged on purpose: squash applies the
+            # diff on top of current master, dependabot auto-rebases the rest,
+            # and a failed merge falls through to the notify below.
             MERGEABLE:*|*:MERGEABLE|CLEAN:*) : ;;
-            *BEHIND*:*) reason="branch is behind (needs update/rebase)" ;;
             *) reason="not mergeable (state=$mss mergeable=$mergeable — conflict or archived/blocked repo)" ;;
         esac
 
+        gh_only=1   # every changed file lives under .github/
         if [ -z "$reason" ]; then
             IFS=',' read -ra file_arr <<< "$files"
             for f in "${file_arr[@]}"; do
+                case "$f" in .github/*) ;; *) gh_only=0 ;; esac
                 if ! trivial_file "$f"; then
                     reason="touches non-dependency file: $f"
                     break
                 fi
             done
+        fi
+
+        # An actions bump in a repo with workflows always triggers at least
+        # one run; an empty rollup means nothing will validate the bump.
+        if [ -z "$reason" ] && [ "$gh_only" = 1 ] && [ -z "$checks" ]; then
+            reason="no CI to validate actions bump"
         fi
 
         if [ -z "$reason" ] && major_bump "$title"; then
