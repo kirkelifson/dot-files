@@ -69,7 +69,7 @@ register OAuth or install TLS. Never expose the HTTP listener directly.
 
 | Helper | Behavior |
 |---|---|
-| `launcher` | fzf picker for apps, files, windows and commands. `= expr` calculates, `web query` searches, `> cmd` runs a shell command. **Enter on an unmatched plain query can also execute it.** |
+| `launcher` | fzf picker for apps, files, windows and commands. `= expr` calculates, `web query` searches, `> cmd` runs a shell command. **Enter on an unmatched plain query can also execute it.** `ctrl-x` forgets the selected entry (drops it from cmds history and blocklists it — covers fish-history lines too — or clears an app's ★ launch marker). |
 | `sway-keys` | Searches top-level bindings in wofi. Selecting a `run:` entry attempts its shell command; this isn't a read-only viewer or a complete list of modes. |
 | `smart-term`, `foot-dup` | Split along the tile's long axis; duplicate a terminal with the foreground command prefilled, not executed. |
 | `foot-font` | `cycle` or a family prefix edits the linked `foot.ini` in the checkout for new windows. |

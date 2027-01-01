@@ -11,6 +11,10 @@
 # descriptions ride along in cyan text after the padded name column so
 # they stay searchable). Type filtering is done by reloading prebuilt lists:
 #   ctrl-a apps · ctrl-f files · ctrl-c commands · ctrl-w windows · ctrl-u all
+# ctrl-x forgets the selected entry: shell-command entries are removed from
+# the launcher history and blocklisted (a line that also lives in fish
+# history disappears from the cmds list and stays gone); app entries lose
+# their launch marker (un-★, back into the sorted gray section).
 #
 # Query prefixes (override whatever is selected):
 #   "> cmd"      run a shell command in this window (output stays)
@@ -25,6 +29,10 @@ set -u
 
 HIST_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-history"
 APP_HIST="${XDG_CACHE_HOME:-$HOME/.cache}/launcher-app-history"
+# Forgotten commands land here: even a line that lives in fish's own history
+# (which we must not edit) is hidden from the cmds list as long as it's in
+# this file. State, not cache — it must survive cache clears.
+BLOCK_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/launcher-blocklist"
 SELF="$(readlink -f "$0")"
 # Cached source lists (apps/files/cmds) live here; wins/sys are rebuilt
 # every launch (~10 ms). A stale cached list is served as-is and refreshed
@@ -258,7 +266,11 @@ build_cmds() {  # fish history + this launcher's own history, deduped, capped
             awk '/^- cmd: /{ sub(/^- cmd: /, ""); print }' \
                 "$HOME/.local/share/fish/fish_history"
         [ -r "$HIST_FILE" ] && cat "$HIST_FILE"
-    } | tac | awk '!seen[$0]++' | head -200 \
+    } | tac | awk '!seen[$0]++' \
+        | awk -v block="$BLOCK_FILE" '
+            BEGIN { while ((getline line < block) > 0) forgotten[line] = 1 }
+            !($0 in forgotten)' \
+        | head -200 \
         | awk '{ printf "\x1b[1;33m>\x1b[0m %s%s\trun:%s\n", substr($0, 1, 58), (length($0) > 58 ? "…" : ""), $0 }' \
         >"$tmp"
     mv "$tmp" "$CACHE/cmds.f"
@@ -286,10 +298,11 @@ files_stale() {  # home contents churn constantly — background refresh, thrott
     [ -s "$CACHE/files.f" ] || return 0
     [ -z "$(find "$CACHE/files.f" -mmin -1 -print -quit 2>/dev/null)" ]
 }
-cmds_stale() {  # fish or launcher history changed since the cached list
+cmds_stale() {  # fish or launcher history or blocklist changed since the cache
     [ -s "$CACHE/cmds.f" ] || return 0
     { [ "$HOME/.local/share/fish/fish_history" -nt "$CACHE/cmds.f" ] \
-        || [ "$HIST_FILE" -nt "$CACHE/cmds.f" ]; } 2>/dev/null
+        || [ "$HIST_FILE" -nt "$CACHE/cmds.f" ] \
+        || [ "$BLOCK_FILE" -nt "$CACHE/cmds.f" ]; } 2>/dev/null
 }
 
 mkdir -p "$CACHE"  # every builder mktemps into it — incl. the --rebuild child
@@ -298,6 +311,66 @@ if [ "${1:-}" = "--rebuild" ]; then
     build_apps
     build_files
     build_cmds
+    exit 0
+fi
+
+# ------------------------------------------------------ ctrl-x forget -----
+# forget_entry payload appid — drop one entry from launcher history:
+#   run:<cmd>  removed from $HIST_FILE AND blocklisted in $BLOCK_FILE (the
+#              blocklist also hides the same line coming from fish history,
+#              which we never edit); capped like the history files.
+#   exec:...   clears the app's launch marker from $APP_HIST (un-★).
+forget_entry() {
+    local payload=${1:-} appid=${2:-}
+    [ -n "$payload" ] || return 0
+    local kind=${payload%%:*} arg=${payload#*:}
+    case "$kind" in
+        run)
+            local state="${XDG_STATE_HOME:-$HOME/.local/state}"
+            mkdir -p "$state"
+            { [ -r "$BLOCK_FILE" ] && grep -Fxv "$arg" "$BLOCK_FILE" | tail -499; } \
+                >"$BLOCK_FILE.new" 2>/dev/null
+            mv "$BLOCK_FILE.new" "$BLOCK_FILE"
+            printf '%s\n' "$arg" >>"$BLOCK_FILE"
+            if [ -r "$HIST_FILE" ]; then
+                { grep -Fxv "$arg" "$HIST_FILE" 2>/dev/null; } >"$HIST_FILE.new"
+                mv "$HIST_FILE.new" "$HIST_FILE"
+            fi
+            ;;
+        exec)
+            [ -n "$appid" ] && [ -r "$APP_HIST" ] || return 0
+            { grep -Fxv "$appid" "$APP_HIST" 2>/dev/null; } >"$APP_HIST.new"
+            mv "$APP_HIST.new" "$APP_HIST"
+            ;;
+    esac
+}
+
+if [ "${1:-}" = "--forget" ]; then  # drop the entry, rebuild both caches
+    forget_entry "${2:-}" "${3:-}"
+    build_cmds
+    build_apps
+    exit 0
+fi
+
+# --forget-action payload appid — runs INSIDE fzf's transform for the ctrl-x
+# bind: prints the reload action that forgets the entry and re-lists the
+# right source (FZF_PROMPT says which mode is live; each mode reload bind
+# below sets it). The parent exports $MODES so the all-view union can include
+# its per-launch wins/sys lists.
+if [ "${1:-}" = "--forget-action" ]; then
+    case "${FZF_PROMPT:-launch ❯ }" in
+        cmds*) list="$CACHE/cmds.f" ;;
+        apps*) list="$CACHE/apps.f" ;;
+        launch*|"")
+            # all.f is a launch-time snapshot — reload the fresh union
+            list="$CACHE/apps.f $MODES/sys.f $MODES/wins.f $CACHE/cmds.f $CACHE/files.f"
+            ;;
+        *)  # files/wins entries carry no history
+            echo "execute-silent(notify-send -u low -t 2000 launcher 'no history entry to forget')"
+            exit 0
+            ;;
+    esac
+    echo "reload($SELF --forget {2} {3}; cat $list)"
     exit 0
 fi
 
@@ -312,6 +385,7 @@ cmds_stale && { [ -s "$CACHE/cmds.f" ] && stale+=(x) || build_cmds; }
 ((${#stale[@]})) && setsid -f "$SELF" --rebuild </dev/null >/dev/null 2>&1
 
 MODES=$(mktemp -d)
+export MODES  # --forget-action (fzf transform child) re-reads it for the union
 trap 'rm -rf "$MODES"' EXIT
 touch "$MODES/wins.f" "$MODES/sys.f"
 
@@ -330,16 +404,17 @@ cat "$CACHE/apps.f" "$MODES/sys.f" "$MODES/wins.f" "$CACHE/cmds.f" "$CACHE/files
 # ----------------------------------------------------------------- pick ----
 out=$(fzf --reverse --ansi --delimiter='\t' --with-nth=1 --nth=1 \
         --prompt='launch ❯ ' \
-        --header='ctrl-a apps · ctrl-f files · ctrl-c cmds · ctrl-w wins · ctrl-u all · tab complete
+        --header='ctrl-a apps · ctrl-f files · ctrl-c cmds · ctrl-w wins · ctrl-u all · tab complete · ctrl-x forget
 ★ launched before · · new app · "> cmd" shell · "= expr" calc · "web query" search · esc quit' \
         --preview="$SELF --preview {}" \
         --preview-window=bottom:45%:wrap:border-top \
         --info=inline --print-query \
-        --bind="ctrl-a:reload(cat $CACHE/apps.f)" \
-        --bind="ctrl-f:reload(cat $CACHE/files.f)" \
-        --bind="ctrl-c:reload(cat $CACHE/cmds.f)" \
-        --bind="ctrl-w:reload(cat $MODES/wins.f)" \
-        --bind="ctrl-u:reload(cat $MODES/all.f)" \
+        --bind="ctrl-a:reload(cat $CACHE/apps.f)+change-prompt(apps ❯ )" \
+        --bind="ctrl-f:reload(cat $CACHE/files.f)+change-prompt(files ❯ )" \
+        --bind="ctrl-c:reload(cat $CACHE/cmds.f)+change-prompt(cmds ❯ )" \
+        --bind="ctrl-w:reload(cat $MODES/wins.f)+change-prompt(wins ❯ )" \
+        --bind="ctrl-u:reload(cat $CACHE/apps.f $MODES/sys.f $MODES/wins.f $CACHE/cmds.f $CACHE/files.f)+change-prompt(launch ❯ )" \
+        --bind="ctrl-x:transform($SELF --forget-action {2} {3})" \
         --bind='tab:transform-query(printf %s "$FZF_CURRENT_ITEM" | cut -f1 | sed -E "s/\x1b\[36m.*$//; s/\x1b\[[0-9;]*m//g; s/^[★·] //; s/ — .*//; s/ +$//")' \
         <"$MODES/all.f")
 fzfrc=$?
