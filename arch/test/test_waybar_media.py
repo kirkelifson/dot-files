@@ -72,6 +72,32 @@ class MediaTests(unittest.TestCase):
             self.assertTrue(any(a.startswith(f"--input-ipc-server={root}/yt-menu.") for a in args))
             self.assertEqual(list(root.glob("yt-menu.*")), [])
 
+    def test_named_playlist_argument_resolves_from_the_playlists_file(self):
+        with tempfile.TemporaryDirectory(prefix="yt-") as tmp:
+            root = Path(tmp)
+            stub = root / "mpv"
+            stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            stub.chmod(0o755)
+            cfg = root / "config" / "yt-menu"
+            cfg.mkdir(parents=True)
+            url = "https://www.youtube.com/playlist?list=PLexample"
+            parked = "https://www.youtube.com/watch?v=parked00000"
+            (cfg / "playlists").write_text(
+                f"distraction {url}\n# parked {parked}\n")
+            env = {**os.environ, "PATH": f"{root}:/usr/bin:/bin",
+                   "XDG_RUNTIME_DIR": tmp, "XDG_CONFIG_HOME": str(root / "config")}
+            # a name argument plays its entry even though the file has the
+            # one-active-at-a-time rule: an explicit request beats it, and
+            # parked entries count too
+            for name, expected in (("distraction", url), ("parked", parked)):
+                result = subprocess.run(
+                    ["bash", str(script.with_name("yt-menu")), name],
+                    env=env, check=True, text=True, capture_output=True,
+                )
+                args = result.stdout.splitlines()
+                self.assertIn("--shuffle", args)
+                self.assertIn(expected, args)
+
     def test_playlist_wins_over_browser_noise_with_radio_open(self):
         streams = [
             stream(1, "Firefox", "Release Notes for DSM| Synology Inc."),

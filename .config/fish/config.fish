@@ -234,6 +234,12 @@ if status is-interactive
     abbr -a gcane git commit --amend --no-edit
 
     abbr -a ts tmux-sessionizer
+    # distraction: play the active yt-menu playlist (shuffled) on the desk;
+    # on the TV the same name runs via `tv distraction` (Sunshine/Moonlight,
+    # premium cookies — resolves from the same yt-menu playlists file)
+    if type -q yt-menu
+        abbr -a distraction 'yt-menu distraction'
+    end
     # terminal scrolling spectrogram (cava raw -> renderer); the GLSL window
     # version is still around: cava -p ~/.config/cava/config-spectrogram
     if type -q cava-spectrogram

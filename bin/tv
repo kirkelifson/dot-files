@@ -38,9 +38,28 @@
 #                      the sway config pins steam windows there); if 8 or 9
 #                      already has windows, just show it, otherwise launch
 #                      Steam Big Picture on it.
+#   tv distraction [name|url]
+#                      premium playlist playback on the TV via Sunshine/
+#                      Moonlight: fullscreen mpv on the TV output with your
+#                      browser's cookies (signed in = ad-free) and the WHOLE
+#                      playlist shuffled — no cast, no per-video "added"
+#                      toasts. Name (default "distraction") resolves from
+#                      yt-menu's playlists file, then tv-streams; rerunning
+#                      reshuffles.
+#   tv ytctl <cmd>     control the tv:yt player over its IPC socket:
+#                      next|prev|pause|play|toggle|stop, vol +N|-N,
+#                      seek +S|-S, song (what's playing), pick TEXT
+#                      (jump to the first title matching TEXT), ls [all]
+#                      (queue with titles), add <url|id|name> (append),
+#                      mv FROM TO, rm INDEX, shuffle, clear, broken (dead
+#                      entries). Dead videos ([Private video]/[Deleted
+#                      video]) are pruned from the queue automatically after
+#                      each launch — gated-but-real videos stay. The queue
+#                      and any injected videos reset on the next `tv distraction`.
 #   tv yt <name|url|id>...
 #                      wake the TV if needed, open YouTube on it, play the
-#                      first stream and queue the rest (names in tv-streams).
+#                      first stream and queue the rest (names in tv-streams;
+#                      playlist entries play a shuffled sample).
 #   tv mute [on|off]   mute/unmute the TV (no arg toggles).
 #   tv wake            WoL the TV (TCL standby is shallow; takes ~15-20s).
 #   tv status          mode, sunshine state, Moonlight session, btm, TV panel.
@@ -219,6 +238,16 @@ print(next((w["output"] for w in json.load(sys.stdin) if w["name"] == ws), ws))
 ' "$1" | { read -r actual; [ "$actual" != "$1" ] && [ "$actual" != "$2" ]; }
 }
 
+reap_auto_workspaces() { # $1 = tv output, $2 = workspace to land back on —
+                         # numbered auto-workspaces created meanwhile are
+                         # reaped by the same-output focus change
+    for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$1"); do
+        case $wsn in (*[!0-9]*) continue ;; esac
+        sway workspace "$wsn" >/dev/null
+        sway workspace "$2" >/dev/null
+    done
+}
+
 launch_btm() { # $1 = tv output name — resource monitor fullscreen on the TV
     # Focus dance rules: switching focus between outputs does NOT repaint the
     # desktop's visible workspace, so focus moves are flicker-free — but a
@@ -257,13 +286,7 @@ launch_btm() { # $1 = tv output name — resource monitor fullscreen on the TV
         i=$((i + 1)); sleep 0.1
     done
     sway '[app_id=tv-btm] fullscreen enable' >/dev/null 2>&1
-    # numbered auto-workspaces created meanwhile are reaped the same way:
-    # focus each, then switch back within the same output
-    for wsn in $(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; [print(w["name"]) for w in json.load(sys.stdin) if w["output"]==sys.argv[1]]' "$1"); do
-        case $wsn in (*[!0-9]*) continue ;; esac
-        sway workspace "$wsn" >/dev/null
-        sway workspace tv:stats >/dev/null
-    done
+    reap_auto_workspaces "$1" tv:stats
     [ -n "$cur" ] && sway workspace "$cur" >/dev/null 2>&1
     echo "btm fullscreen on $1 (workspace tv:stats)"
 }
@@ -334,6 +357,7 @@ walk(json.load(sys.stdin), "", "")')
 
 cmd_mirror() {
     park_btm
+    swaymsg '[workspace="tv:yt" app_id="mpv"] kill' >/dev/null 2>&1
     for o in $(headless_outputs); do
         sway output "$o" unplug
         echo "unplugged $o"
@@ -343,13 +367,11 @@ cmd_mirror() {
     echo "open Moonlight on the TV and connect — it shows the whole desktop"
 }
 
-cmd_extend() { # args: [WxH[@R]] [workspace names...]
+ensure_extend() { # $1 = [WxH[@R]] — create or reuse the HEADLESS output, apply
+                  # drifted mode/position, pin Sunshine's capture to it; sets
+                  # EXTEND_OUT. Shared by tv extend and tv distraction.
     need_sway
-    res=""
-    case "${1:-}" in
-        [0-9]*x[0-9]*) res="$1"; shift ;;
-    esac
-    res="${res:-$EXTEND_RES_DEFAULT}"
+    res="${1:-$EXTEND_RES_DEFAULT}"
     case "$res" in (*x*) ;; (*) die "bad resolution: $res (want WxH[@R], e.g. 3840x2160@60Hz)" ;; esac
 
     before=$(headless_outputs)
@@ -365,6 +387,7 @@ cmd_extend() { # args: [WxH[@R]] [workspace names...]
         [ -n "$new" ] || die "create_output ran but no new HEADLESS-* output appeared"
         echo "created $new"
     fi
+    EXTEND_OUT="$new"
 
     # re-runs must not blip the stream: only touch mode/position when they
     # actually drifted from what the output already shows. sway auto-creates
@@ -380,21 +403,30 @@ cmd_extend() { # args: [WxH[@R]] [workspace names...]
     esac
 
     conf_set_capture "$new"
-    launch_btm "$new"
+}
+
+cmd_extend() { # args: [WxH[@R]] [workspace names...]
+    res=""
+    case "${1:-}" in
+        [0-9]*x[0-9]*) res="$1"; shift ;;
+    esac
+    ensure_extend "$res"
+
+    launch_btm "$EXTEND_OUT"
 
     for ws in "$@"; do
         # runtime form of the `workspace <name> output <output>` directive:
         # the assignment persists, so the workspace (re)creates on the TV
         # output even after sway reaps it while empty — no focus stealing.
-        sway workspace "$ws" output "$new" >/dev/null
+        sway workspace "$ws" output "$EXTEND_OUT" >/dev/null
     done
     if [ $# -gt 0 ]; then
-        echo "workspaces bound to $new: $* (they appear there when created — switch to one, e.g. Mod+tv:1)"
+        echo "workspaces bound to $EXTEND_OUT: $* (they appear there when created — switch to one, e.g. Mod+tv:1)"
     else
-        echo "tip: bind workspaces to it, e.g.: tv extend $res tv:1 tv:2 tv:3"
+        echo "tip: bind workspaces to it, e.g.: tv extend $EXTEND_RES_DEFAULT tv:1 tv:2 tv:3"
     fi
     ensure_awake
-    echo "open Moonlight on the TV and connect — it shows ONLY $new"
+    echo "open Moonlight on the TV and connect — it shows ONLY $EXTEND_OUT"
 }
 
 park_btm() { # scratchpad-park the dashboard so an unplug can't strand it on
@@ -406,11 +438,356 @@ park_btm() { # scratchpad-park the dashboard so an unplug can't strand it on
 
 cmd_off() {
     park_btm
+    # the tv:yt player is ours — stop it rather than letting the unplug
+    # relocate a fullscreen playing mpv onto the desk (mid-song)
+    swaymsg '[workspace="tv:yt" app_id="mpv"] kill' >/dev/null 2>&1
     for o in $(headless_outputs); do
         sway output "$o" unplug
         echo "unplugged $o"
     done
     conf_set_capture ""
+}
+
+# --- distraction: premium playlist playback on the TV output ------------------
+# Plays the playlist in fullscreen mpv on the HEADLESS output — Sunshine
+# streams it, Moonlight on the TV shows and hears it. This (not the cast
+# path) is how long playlists should run on the TV: your browser's cookies
+# ride along (signed in = premium/ad-free), the WHOLE playlist shuffles, and
+# there is no per-video "added" toast like the lounge queue produces.
+
+yt_menu_browser() { # cookie source = yt-menu's browser sniff, so both players
+                    # resolve logged-in content identically. Extracts the
+                    # function straight from bin/arch/yt-menu (single source
+                    # of truth; Arch's /bin/sh is bash, so `local` is fine).
+    [ -r "$HOME/bin/arch/yt-menu" ] || return 0
+    eval "$(sed -n '/^default_browser()/,/^}/p' "$HOME/bin/arch/yt-menu")"
+    default_browser
+}
+
+yt_menu_url() { # <name> -> URL from yt-menu's playlists file (any entry,
+                # parked included), reusing yt-menu's own parser
+    [ -r "$HOME/bin/arch/yt-menu" ] || return 0
+    eval "$(sed -n '/^load_playlists()/,/^}/p' "$HOME/bin/arch/yt-menu")" || return 0
+    PLAYLISTS="$HOME/.config/yt-menu/playlists"
+    [ -f "$PLAYLISTS" ] || return 0
+    load_playlists | awk -F'\t' -v key="$1" 'tolower($2) == tolower(key) { print $3; exit }'
+}
+
+distraction_url() { # <name|url> -> a playlist/video URL. A URL passes
+                    # through; a name resolves from yt-menu's playlists file
+                    # first (the one you edit locally), then tv-streams (the
+                    # tracked backup: a PL id becomes a playlist URL).
+    case "$1" in
+        *://*) printf '%s\n' "$1"; return 0 ;;
+    esac
+    url=$(yt_menu_url "$1")
+    [ -n "$url" ] && { printf '%s\n' "$url"; return 0; }
+    [ -f "$STREAMS_FILE" ] || return 0
+    id=$(awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' "$STREAMS_FILE")
+    case "$id" in
+        PL*) printf 'https://www.youtube.com/playlist?list=%s\n' "$id" ;;
+    esac
+}
+
+mpv_on_output() { # 0 when an mpv window is mapped on output $1
+    swaymsg -t get_tree -r 2>/dev/null | python3 -c '
+import json, sys
+def walk(n, out):
+    if n.get("type") == "output":
+        out = n.get("name", out)
+    if n.get("app_id") == "mpv" and out == sys.argv[1]:
+        sys.exit(0)
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        walk(c, out)
+walk(json.load(sys.stdin), "")
+sys.exit(1)' "$1"
+}
+
+prune_queue() { # $1 = IPC socket — backgrounded queue hygiene: wait for the
+                # ytdl expansion to settle, then drop entries YouTube itself
+                # declared dead ("[Private video]"/"[Deleted video]" flat
+                # titles). Gated-but-real videos (age, members) keep their
+                # titles and are left alone — the user's cookies play them.
+    python3 - "$1" <<'PY'
+import json, re, socket, sys, time
+
+sock = sys.argv[1]
+DEAD = re.compile(r"^\[(private|deleted|unavailable)( video)?\]$", re.I)
+
+def rpc(s, payloads):
+    out, buf = {}, b""
+    for i, p in enumerate(payloads, 1):
+        s.send((json.dumps(dict(p, request_id=i)) + "\n").encode())
+    while len(out) < len(payloads):
+        chunk = s.recv(1 << 16)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("request_id") and m["request_id"] not in out:
+                out[m["request_id"]] = m
+    return [out.get(i) for i in range(1, len(payloads) + 1)]
+
+def count():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(10)
+    s.connect(sock)
+    r = rpc(s, [{"command": ["get_property", "playlist-count"]}])
+    s.close()
+    return (r[0] or {}).get("data")
+
+# the expansion lands in one batch when yt-dlp finishes; settled = count
+# unmoved across two polls (and > 1, so the pre-expansion single entry passes)
+last, stable = -1, 0
+for _ in range(90):  # ~4.5 min hard cap
+    try:
+        n = count()
+    except OSError:
+        sys.exit(0)  # player gone (stopped / bad url) — nothing to prune
+    if n and n > 1 and n == last:
+        stable += 1
+        if stable >= 2:
+            break
+    else:
+        stable = 0
+    last = n
+    time.sleep(3)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(30)
+s.connect(sock)
+r = rpc(s, [{"command": ["get_property", "playlist"]}])
+entries = (r[0] or {}).get("data") or []
+dead = [i for i, e in enumerate(entries)
+        if DEAD.match(e.get("title") or "") and not e.get("current")]
+for i in reversed(dead):  # descending, so the remaining indices stay valid
+    rpc(s, [{"command": ["playlist-remove", i]}])
+s.close()
+PY
+}
+
+launch_mpv() { # $1 = tv output, $2 = playlist url — fullscreen mpv on
+               # workspace tv:yt. Same focus dance as launch_btm: nothing
+               # repaints the desk. A previous tv:yt player is replaced —
+               # rerunning IS the reshuffle (strictly scoped kill: only a
+               # player on tv:yt, never a desk yt-menu mpv).
+    cur=$(swaymsg -t get_workspaces -r 2>/dev/null | python3 -c 'import json,sys; print(next((w["name"] for w in json.load(sys.stdin) if w["focused"]), ""))')
+    sway workspace tv:yt output "$1" >/dev/null
+    if ws_misplaced tv:yt "$1"; then
+        sway workspace tv:yt >/dev/null
+        sway "move workspace to output $1" >/dev/null
+    fi
+    sway '[workspace="tv:yt" app_id="mpv"] kill' >/dev/null 2>&1
+    browser=$(yt_menu_browser)
+    browser=${browser:-firefox}
+    # IPC socket so `tv ytctl` — and waybar's yt-menu tier, which discovers
+    # any $XDG_RUNTIME_DIR/yt-menu.*/mpv.sock — can drive this player; the
+    # fixed dir is safe, the single-instance kill above ran first. yt-menu's
+    # own guard ignores yt-menu.tv so the TV never blocks desk launches.
+    mkdir -p "$runtime/yt-menu.tv"
+    sway workspace tv:yt >/dev/null
+    swaymsg exec "mpv --fullscreen --shuffle --audio-client-name=yt-menu --input-ipc-server=$runtime/yt-menu.tv/mpv.sock --ytdl-raw-options=cookies-from-browser=$browser '$2'" >/dev/null
+    i=0
+    while [ $i -lt 100 ]; do
+        mpv_on_output "$1" && break
+        i=$((i + 1)); sleep 0.1
+    done
+    sway '[workspace="tv:yt" app_id="mpv"] fullscreen enable' >/dev/null 2>&1
+    # queue hygiene runs in the background — never delays the launch
+    ( prune_queue "$runtime/yt-menu.tv/mpv.sock" ) </dev/null >/dev/null 2>&1 &
+    reap_auto_workspaces "$1" tv:yt
+    [ -n "$cur" ] && sway workspace "$cur" >/dev/null 2>&1
+    echo "mpv fullscreen on $1 (workspace tv:yt), shuffled: $2"
+}
+
+cmd_ytctl() { # tv ytctl <cmd> — drive the tv:yt mpv over its IPC socket
+    sock="$runtime/yt-menu.tv/mpv.sock"
+    [ -S "$sock" ] || die "no tv:yt player running (start one with: tv distraction)"
+    case "${1:-}" in
+        next | prev | toggle | pause | play | stop | song | ls | shuffle | clear | broken) ;;
+        vol | seek) [ -n "${2:-}" ] || die "usage: tv ytctl $1 +N|-N" ;;
+        pick) [ -n "${2:-}" ] || die "usage: tv ytctl pick <title text>" ;;
+        mv)
+            [ -n "${3:-}" ] || die "usage: tv ytctl mv <from> <to>"
+            for i in "$2" "$3"; do
+                case $i in (*[!0-9]*) die "ytctl mv: '$i' is not a queue index (see: tv ytctl ls)" ;; esac
+            done ;;
+        rm)
+            [ -n "${2:-}" ] || die "usage: tv ytctl rm <index>"
+            case $2 in (*[!0-9]*) die "ytctl rm: '$2' is not a queue index (see: tv ytctl ls)" ;; esac ;;
+        add)
+            [ -n "${2:-}" ] || die "usage: tv ytctl add <url|id|name>"
+            url=$(distraction_url "$2")
+            [ -n "$url" ] || { vid=$(yt_id "$2"); [ -n "$vid" ] && url="https://www.youtube.com/watch?v=$vid"; }
+            [ -n "$url" ] || die "ytctl add: '$2' is not a URL, video id, or known name"
+            set -- add "$url"
+            ;;
+        *) die "usage: tv ytctl {next|prev|pause|play|toggle|stop|vol +N|-N|seek +S|-S|song|ls|add <url|id|name>|mv FROM TO|rm INDEX|shuffle|clear|pick TEXT}" ;;
+    esac
+    python3 - "$sock" "$@" <<'PY'
+import json, re, socket, sys
+
+sock_path, words = sys.argv[1], sys.argv[2:]
+action = words[0]
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(10)
+s.connect(sock_path)
+
+def run(payloads):  # send all, then collect every response by request_id
+    out, buf = {}, b""
+    for i, p in enumerate(payloads, 1):
+        s.send((json.dumps(dict(p, request_id=i)) + "\n").encode())
+    while len(out) < len(payloads):
+        chunk = s.recv(1 << 16)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            rid = msg.get("request_id")
+            if rid and rid not in out:
+                out[rid] = msg
+    return [out.get(i) for i in range(1, len(payloads) + 1)]
+
+def expect(resps):
+    for r in resps:
+        if r is None or r.get("error") != "success":
+            sys.exit(f"ytctl: mpv rejected {action}: {r}")
+
+if action == "next":
+    expect(run([{"command": ["playlist-next"]}]))
+    print("skipped to the next track (resolving the stream — a few seconds)")
+elif action == "prev":
+    expect(run([{"command": ["playlist-prev"]}]))
+    print("back to the previous track")
+elif action == "toggle":
+    r = run([{"command": ["cycle", "pause"]}])
+    expect(r)
+    print("pause toggled")
+elif action == "pause":
+    expect(run([{"command": ["set_property", "pause", True]}]))
+    print("paused")
+elif action == "play":
+    expect(run([{"command": ["set_property", "pause", False]}]))
+    print("playing")
+elif action == "stop":
+    expect(run([{"command": ["quit"]}]))
+    print("tv:yt player stopped")
+elif action == "vol":
+    v = words[1]
+    cmd = ({"command": ["add", "volume", float(v.replace("+", ""))]}
+           if v[:1] in "+-" else
+           {"command": ["set_property", "volume", float(v)]})
+    expect(run([cmd]))
+    print(f"volume {v}")
+elif action == "seek":
+    expect(run([{"command": ["seek", int(words[1])]}]))
+    print(f"seek {words[1]}s")
+elif action == "song":
+    title, pos, count, pause = run([
+        {"command": ["get_property", "media-title"]},
+        {"command": ["get_property", "playlist-pos"]},
+        {"command": ["get_property", "playlist-count"]},
+        {"command": ["get_property", "pause"]},
+    ])
+    if title is None or title.get("error") != "success":
+        # media-title errors mid-switch too: every track change re-resolves
+        # a YouTube stream, so give it a few seconds after next/prev/pick
+        sys.exit("ytctl: nothing resolved right now (player may be between "
+                 "tracks — retry in a few seconds)")
+    state = "paused" if (pause or {}).get("data") else "playing"
+    print(f"[{state}] {(title.get('data') or '?')}"
+          f"  (track {(pos or {}).get('data', -1) + 1} of {(count or {}).get('data', '?')})")
+elif action == "pick":
+    needle = " ".join(words[1:]).lower()
+    r = run([{"command": ["get_property", "playlist"]}])
+    if r[0] is None or r[0].get("error") != "success":
+        sys.exit("ytctl: could not read the playlist")
+    # match titles AND filenames — entries appended via `add` carry no title
+    # until mpv resolves them (they show their URL)
+    hits = [i for i, e in enumerate(r[0].get("data") or [])
+            if needle in ((e.get("title") or "") + " " + (e.get("filename") or "")).lower()]
+    if not hits:
+        sys.exit(f"ytctl: no playlist title matches '{needle}'")
+    expect(run([
+        {"command": ["set_property", "playlist-pos", hits[0]]},
+        {"command": ["set_property", "pause", False]},
+    ]))
+    print(f"jumped to: {r[0]['data'][hits[0]].get('title', '?')}")
+elif action == "ls":
+    pl, pos = run([
+        {"command": ["get_property", "playlist"]},
+        {"command": ["get_property", "playlist-pos"]},
+    ])
+    entries = (pl or {}).get("data") or []
+    cur = (pos or {}).get("data")
+    cur = cur if isinstance(cur, int) else -1
+    if not entries:
+        sys.exit("ytctl: the queue is empty")
+    all_flag = words[1:2] == ["all"]
+    start, shown = (0, len(entries)) if all_flag else (cur + 1, 15)
+    end = min(len(entries), start + shown)
+    print(f"track {cur + 1} of {len(entries)}"
+          + ("" if all_flag else f" — next {max(0, end - start)} ('ls all' for everything)"))
+    for i in range(max(0, start), end):
+        e = entries[i]
+        print(f"{'>' if i == cur else ' '} {i:4}  {e.get('title') or e.get('filename') or '?'}")
+elif action == "add":
+    expect(run([{"command": ["loadfile", words[1], "append-play"]}]))
+    print(f"appended to the queue: {words[1]}")
+elif action == "mv":
+    frm, to = int(words[1]), int(words[2])
+    # translate to mpv's raw playlist-move: its TO refers to the entry being
+    # displaced, so this makes TO the index the entry lands on afterwards
+    target = to + 1 if frm < to else to
+    expect(run([{"command": ["playlist-move", frm, target]}]))
+    print(f"moved {frm} -> {to}")
+elif action == "rm":
+    expect(run([{"command": ["playlist-remove", int(words[1])]}]))
+    print(f"removed {words[1]}")
+elif action == "shuffle":
+    expect(run([{"command": ["playlist-shuffle"]}]))
+    print("remaining queue shuffled")
+elif action == "clear":
+    expect(run([{"command": ["playlist-clear"]}]))
+    print("queue cleared (current track keeps playing)")
+elif action == "broken":
+    # the playlist expansion marks dead entries at load: yt-dlp's flat
+    # titles become "[Private video]" / "[Deleted video]" placeholders.
+    # mpv still tries each at play time and skips after a failed resolve.
+    r = run([{"command": ["get_property", "playlist"]}])
+    entries = (r[0] or {}).get("data") or []
+    bad = [(i, e.get("title") or e.get("filename") or "?") for i, e in enumerate(entries)
+           if re.match(r"^\[(private|deleted|unavailable)( video)?\]$", (e.get("title") or ""), re.I)]
+    if not bad:
+        print("no unplayable entries in the queue")
+    for i, t in bad:
+        print(f"  {i:4}  {t}")
+    if bad:
+        print(f"{len(bad)} unplayable — they return on the next `tv distraction`; "
+              "rm the indices to purge this session")
+PY
+}
+
+cmd_distraction() { # tv distraction [name|url]
+    command -v mpv >/dev/null 2>&1 || die "mpv is not installed"
+    need_sway
+    url=$(distraction_url "${1:-distraction}")
+    [ -n "$url" ] || die "no playlist named '${1:-distraction}' (add 'Name URL' to ~/.config/yt-menu/playlists or $STREAMS_FILE)"
+    ensure_extend ""
+    launch_mpv "$EXTEND_OUT" "$url"
+    ensure_awake
+    echo "open Moonlight on the TV and connect — it shows $EXTEND_OUT (audio rides the Moonlight session)"
 }
 
 # --- cast plumbing ------------------------------------------------------------
@@ -480,14 +857,24 @@ $(cat)
 EOF
 }
 
-cmd_yt() { # tv yt <name|url|id>... — wake the TV if needed, open YouTube,
-           # play the first id and queue the rest (names in tv-streams).
-    [ $# -ge 1 ] || die "usage: tv yt <name|url|id> [more...]  (names: $(grep -v '^#' "$STREAMS_FILE" 2>/dev/null | awk 'NF { printf "%s ", $1 }'))"
+cmd_yt() { # tv yt <name|url|id|playlist>... — wake the TV if needed, open
+           # YouTube, play the first id and queue the rest (names in
+           # tv-streams; playlist entries expand to a shuffled sample).
+    [ $# -ge 1 ] || die "usage: tv yt <name|url|id|playlist> [more...]  (names: $(grep -v '^#' "$STREAMS_FILE" 2>/dev/null | awk 'NF { printf "%s ", $1 }'))"
     ids=""
     for a in "$@"; do
         id=$(yt_id "$a")
         [ -n "$id" ] || die "unknown stream or bad video id: $a"
-        ids="$ids $id"
+        case $id in
+            PL*) # playlist: resolve a shuffled sample client-side; the cast
+                 # snippet below plays ids[0] and queues the rest unchanged
+                 vids=$(yt-dlp --flat-playlist --get-id \
+                     "https://www.youtube.com/playlist?list=$id" 2>/dev/null | shuf -n 30)
+                 [ -n "$vids" ] || die "playlist $id resolved to no videos"
+                 ids="$ids $vids"
+                 ;;
+            *) ids="$ids $id" ;;
+        esac
     done
     # shellcheck disable=SC2086
     cast_py $ids <<'EOF' || die "youtube cast failed"
@@ -536,7 +923,7 @@ EOF
 
 STREAMS_FILE="${0%/*}/tv-streams"
 
-yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
+yt_id() { # <name|url|video-id|playlist> -> youtube id on stdout ("" if unknown)
     case "$1" in
         *youtube.com/*v=* | *youtu.be/* | *youtube.com/live/*)
             printf '%s\n' "$1" | sed -n \
@@ -544,13 +931,28 @@ yt_id() { # <name|url|video-id> -> youtube video id on stdout ("" if unknown)
                  s/.*youtu\.be\/\([A-Za-z0-9_-]\{11\}\).*/\1/p;
                  s/.*\/live\/\([A-Za-z0-9_-]\{11\}\).*/\1/p'
             ;;
-        ???????????)
-            printf '%s\n' "$1"  # a bare 11-char video id
+        *list=*)
+            # a playlist URL (watch?v=..&list=.. stays a video: the v= case above wins)
+            printf '%s\n' "$1" | sed -n 's/.*[?&]list=\([A-Za-z0-9_-]*\).*/\1/p'
             ;;
         *)
-            [ -f "$STREAMS_FILE" ] && \
-                awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' \
-                    "$STREAMS_FILE"
+            # a tv-streams name wins over the bare-id shapes below — a name
+            # can be exactly 11 chars ("distraction") and look like a video id
+            named=""
+            [ -f "$STREAMS_FILE" ] && named=$(
+                awk -v key="$1" 'tolower($1) == tolower(key) { print $2; exit }' "$STREAMS_FILE")
+            if [ -n "$named" ]; then
+                printf '%s\n' "$named"
+                return 0
+            fi
+            case $1 in
+                PL[A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-][A-Za-z0-9_-]*)
+                    printf '%s\n' "$1" # a bare playlist id
+                    ;;
+                ???????????)
+                    printf '%s\n' "$1" # a bare 11-char video id
+                    ;;
+            esac
             ;;
     esac
 }
@@ -677,8 +1079,10 @@ case "${1:-}" in
     ws)     shift; cmd_ws "$@" ;;
     focus)  shift; cmd_focus "$@" ;;
     game)   shift; cmd_game "$@" ;;
+    distraction) shift; cmd_distraction "$@" ;;
+    ytctl)  shift; cmd_ytctl "$@" ;;
     yt)     shift; cmd_yt "$@" ;;
     mute)   shift; cmd_mute "$@" ;;
     off)    shift; cmd_off ;;
-    *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats [WxH@R] [ws...]|ws <name>|focus <ws> [more...]|game [ws]|yt <name|url|id>...|mute [on|off]|off}" ;;
+    *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; echo; echo "usage: tv {status|wake|mirror|extend [WxH@R] [ws...]|stats [WxH@R] [ws...]|ws <name>|focus <ws> [more...]|game [ws]|distraction [name|url]|ytctl <cmd>|yt <name|url|id>...|mute [on|off]|off}" ;;
 esac

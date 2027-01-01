@@ -5,7 +5,9 @@
 #
 #   yt-menu            play the single ACTIVE playlist right away (shuffled);
 #                      a picker appears only when 0 or 2+ entries are active
-#   yt-menu <url>      skip the menu, play the URL directly
+#   yt-menu <url|name> skip the menu: play the URL directly, or resolve a
+#                      Name from the playlists file (parked entries count —
+#                      an explicit request beats the one-active rule)
 #
 # Playlists: ~/.config/yt-menu/playlists. Exactly ONE entry may be active:
 #   Name URL   (URL = last token; the name may contain spaces, the URL never does)
@@ -74,12 +76,16 @@ import glob, os, socket, sys
 
 alive = False
 for sock in sorted(glob.glob(os.path.join(sys.argv[1], "yt-menu.*", "mpv.sock"))):
+    tv = os.path.basename(os.path.dirname(sock)) == "yt-menu.tv"
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(1)
         s.connect(sock)
         s.close()
-        alive = True
+        # the TV player (tv distraction) lives under the same glob so the
+        # bar can see it — but it must never block a desk launch
+        if not tv:
+            alive = True
         continue
     except OSError:
         pass                      # stale socket — sweep the dead dir below
@@ -204,14 +210,9 @@ subprocess.run(
 PY
 }
 
-menu() {
-    local -a tags=() names=() urls=()
-    local tag nm u i
-    while IFS=$'\t' read -r tag nm u; do
-        tags+=("$tag")
-        names+=("$nm")
-        urls+=("$u")
-    done < <(awk -F'\t' '
+load_playlists() { # tag<TAB>name<TAB>url for every entry in $PLAYLISTS —
+    # the one parser both the menu and name lookup read
+    awk -F'\t' '
         /^[[:space:]]*$/ { next }
         {   line = $0; tag = "a"
             if (line ~ /^[ \t]*#/) { tag = "c"; sub(/^[ \t]*#+[ \t]*/, "", line) }
@@ -221,7 +222,21 @@ menu() {
             name = f[1]; for (j = 2; j < n; j++) name = name " " f[j]
             if (n == 1) name = f[n] # a bare URL line plays too
             print tag "\t" name "\t" f[n]
-        }' "$PLAYLISTS")
+        }' "$PLAYLISTS"
+}
+
+playlist_url() { # <name> -> that entry's URL ("" when unknown)
+    load_playlists | awk -F'\t' -v key="$1" 'tolower($2) == tolower(key) { print $3; exit }'
+}
+
+menu() {
+    local -a tags=() names=() urls=()
+    local tag nm u i
+    while IFS=$'\t' read -r tag nm u; do
+        tags+=("$tag")
+        names+=("$nm")
+        urls+=("$u")
+    done < <(load_playlists)
 
     local -a active_idx=()
     for i in "${!tags[@]}"; do
@@ -285,6 +300,16 @@ case ${1-} in
     *)
         seed_config
         if yt_active; then exit 0; fi
-        play "$1"
+        case $1 in
+            *://*) play "$1" ;;
+            *)
+                url=$(playlist_url "$1")
+                if [[ -n $url ]]; then
+                    play "$url" # exits
+                fi
+                toast "no playlist named '$1' in $PLAYLISTS"
+                exit 1
+                ;;
+        esac
         ;;
 esac
