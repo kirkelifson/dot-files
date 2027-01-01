@@ -982,7 +982,8 @@ for f in check-updates check-updates-notify check-updates.service check-updates.
   mem-watch-notify mem-watch.service mem-watch.timer \
   sway-session.target sway-session-save.service sway-session-save.timer \
   waybar-alerts.service yk-pin-watch.service ssh-agent.service llama-router.service \
-  hermes-proxy.service acme-renew.service acme-renew.timer bt-audio-switch.service; do
+  hermes-proxy.service acme-renew.service acme-renew.timer bt-audio-switch.service \
+  dependabot-janitor.service dependabot-janitor.timer; do
   dst="$USYS/$f"
   link_managed "/home/$TARGET_USER/dot-files/arch/systemd/user/$f" "$dst"
 done
@@ -1003,6 +1004,10 @@ enable_user_unit bt-audio-switch.service
 # vim-pin-check: monthly "upstream moved" nudge for the pinned vim plugins.
 # Needs only git + notify-send — no pacman-contrib gate.
 enable_user_unit vim-pin-check.timer
+
+# dependabot-janitor: daily squash-merge of trivial dependabot PRs, mako
+# notification for the rest. Needs only gh + notify-send — no gate.
+enable_user_unit dependabot-janitor.timer
 
 # Periodic sway window snapshot (session restore across reboots). Only
 # meaningful inside a sway session: the timer is bound to sway-session.target

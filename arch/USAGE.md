@@ -305,6 +305,14 @@ The notification action starts [`sys-update`](../bin/arch/sys-update):
 on this path. Review output: the final message reports paru's status, not
 success of every stage. Firmware updates remain manual.
 
+The persistent `dependabot-janitor.timer` runs
+[`dependabot-janitor`](../../bin/dependabot-janitor) daily at 10:00 (plus up
+to 15 minutes) across the authenticated `gh` account's repos: squash-merges
+trivial dependabot PRs (mergeable, lockfile/manifest or `.github` changes
+only, no PR-caused CI failure) and notifies via mako about everything else
+(conflicts, major bumps, Dockerfile bumps, PR-caused failures). Systemic CI
+failures are ignored so one broken workflow can't hold every PR hostage.
+
 [`pinned-update`](../bin/arch/pinned-update) covers **Sunshine only**:
 
 | Mode | What it checks or changes |

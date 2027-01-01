@@ -1,0 +1,195 @@
+#!/bin/bash
+# dependabot-janitor — daily dependabot PR triage across the authenticated
+# gh account's repos.
+#
+# Policy:
+#   Squash-merge PRs that are trivial: mergeable, no PR-caused CI failure,
+#   and every changed file is a lockfile/dependency manifest or a GitHub
+#   Actions workflow (actions bumps are CI-validated by actionlint + the
+#   PR's own workflow runs).
+#   Notify (mako, via the workspace-tagging wrapper) about everything else:
+#   conflicts, blocked/archived repos, Dockerfile base-image bumps (not
+#   validated by the dashboard's ci.yml), non-.github major-version bumps,
+#   or failures caused by the PR itself (a check that FAILS on the PR while
+#   the same workflow recently SUCCEEDED on the default branch).
+#   Systemic failures (workflow also failing on the default branch) are
+#   ignored so one broken scan job can't hold every PR hostage.
+#
+# Runs daily from dependabot-janitor.timer (systemd --user; enabled by
+# arch/post-install.sh). Logs to ~/.local/state/dependabot-janitor/log.
+
+set -u
+
+bus="unix:path=/run/user/$(id -u)/bus"
+export DBUS_SESSION_BUS_ADDRESS="$bus"
+homedir="$(getent passwd "$(id -u)" | cut -d: -f6)"
+export HOME="${HOME:-$homedir}"
+export PATH="/usr/local/bin:/usr/bin:/bin"
+NOTIFY="$HOME/bin/arch/notify-send"
+STATE_DIR="$HOME/.local/state/dependabot-janitor"
+LOG="$STATE_DIR/log"
+mkdir -p "$STATE_DIR"
+
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+
+gh() { /usr/bin/gh "$@" 2>/dev/null; }
+
+# Allowed file paths for a "trivial" merge: lockfiles, dependency manifests,
+# and GitHub workflow/config files. Everything else (Dockerfile, source
+# trees, docker-compose) needs a human.
+trivial_file() {
+    case "$1" in
+        Cargo.lock|Cargo.toml|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|bun.lockb|bun.lock|Gemfile.lock|requirements.txt|requirements-dev.txt|pyproject.toml|uv.lock|poetry.lock|Pipfile.lock|go.mod|go.sum|composer.lock|packages.lock.json|packages.config|pom.xml|build.gradle|mix.lock|pubspec.yaml|Podfile.lock|vendor/bundle) return 0 ;;
+        .github/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# True when the title's "from X to Y" bump crosses a major boundary
+# (first numeric component differs). Group bumps ("with N updates") have
+# no from/to and pass.
+major_bump() {
+    local title="$1" from to
+    from=$(printf '%s' "$title" | sed -n 's/.*[Ff]rom \([^ ]*\) to .*/\1/p' | tail -1)
+    to=$(printf '%s' "$title" | sed -n 's/.* to \([^ ]*\)$/\1/p' | tail -1)
+    [ -z "$from" ] || [ -z "$to" ] && return 1
+    from=${from#v}; to=${to#v}
+    [ "${from%%.*}" != "${to%%.*}" ]
+}
+
+# True when the workflow that failed on this PR has had ANY success recently
+# on the default branch — i.e. the failure is PR-caused, not systemic.
+pr_caused_failure() {
+    local repo="$1" default="$2" workflow="$3"
+    [ -n "$workflow" ] || return 0   # unknown workflow: treat as PR-caused
+    ! gh run list -R "$repo" -w "$workflow" --branch "$default" --limit 5 \
+        --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -q true
+}
+
+complicated=()
+merged=()
+
+note_complicated() {
+    complicated+=("$1")
+    printf '  COMPLEX: %s\n' "$1"
+}
+
+note_merged() {
+    merged+=("$1")
+    printf '  MERGED:  %s\n' "$1"
+}
+
+REPOS=$(gh repo list --limit 100 --json nameWithOwner,isFork \
+    -q '.[] | select(.isFork | not) | .nameWithOwner')
+[ -n "$REPOS" ] || { echo "$(ts) gh repo list failed" >> "$LOG"; exit 1; }
+
+for full in $REPOS; do
+    repo_name=${full#*/}
+    # One query per repo; skip repos with no open dependabot PRs.
+    rows=$(gh pr list -R "$full" --author app/dependabot --state open \
+        --json number,title,files,mergeable,mergeStateStatus,statusCheckRollup \
+        -q '.[] | [.number, .title, .mergeable, .mergeStateStatus,
+                    ([.files[].path] | join(",")),
+                    ([.statusCheckRollup[]? | ((.name // "?") + "|" + (.workflowName // "?") + "|" + (.conclusion // "?"))] | join(";"))]
+                  | @tsv') || continue
+    [ -n "$rows" ] || continue
+    default=$(gh repo view "$full" --json defaultBranchRef -q .defaultBranchRef.name)
+
+    while IFS=$'\t' read -r num title mergeable mss files checks; do
+        [ -n "$num" ] || continue
+        label="$repo_name#$num"
+        echo "$(ts) $label: $title" >> "$LOG"
+        echo "  files=[$files] mergeable=$mergeable state=$mss" >> "$LOG"
+
+        reason=""
+        if [ "$mss" = "BLOCKED" ]; then
+            reason="merge blocked (archived repo or branch protection)"
+        fi
+        if [ -z "$reason" ] && [ "$mss" = "UNKNOWN" ] && [ "$mergeable" = "UNKNOWN" ]; then
+            # GitHub computes mergeability asynchronously on fresh PRs.
+            sleep 5
+            mss=$(gh pr view "$num" -R "$full" --json mergeStateStatus -q .mergeStateStatus)
+            mergeable=$(gh pr view "$num" -R "$full" --json mergeable -q .mergeable)
+        fi
+        case "$mss:$mergeable" in
+            MERGEABLE:*|*:MERGEABLE|CLEAN:*) : ;;
+            *BEHIND*:*) reason="branch is behind (needs update/rebase)" ;;
+            *) reason="not mergeable (state=$mss mergeable=$mergeable — conflict or archived/blocked repo)" ;;
+        esac
+
+        if [ -z "$reason" ]; then
+            IFS=',' read -ra file_arr <<< "$files"
+            for f in "${file_arr[@]}"; do
+                if ! trivial_file "$f"; then
+                    reason="touches non-dependency file: $f"
+                    break
+                fi
+            done
+        fi
+
+        if [ -z "$reason" ] && major_bump "$title"; then
+            reason="major version bump (CI validates actions bumps, not semver risk)"
+        fi
+
+        if [ -z "$reason" ]; then
+            IFS=';' read -ra check_arr <<< "$checks"
+            for c in "${check_arr[@]}"; do
+                name="${c%%|*}"; rest="${c#*|}"
+                wf="${rest%%|*}"; conc="${rest#*|}"
+                case "$conc" in
+                    FAILURE|STARTUP_FAILURE|TIMED_OUT)
+                        if pr_caused_failure "$full" "$default" "$wf"; then
+                            reason="CI check '$name' failed (passes on $default)"
+                            break
+                        fi
+                        echo "  ignoring systemic failure of '$wf' on $label" >> "$LOG" ;;
+                esac
+            done
+        fi
+
+        if [ -n "$reason" ]; then
+            note_complicated "$label — $reason"
+            continue
+        fi
+
+        # Trivial: squash-merge.
+        if gh pr merge "$num" -R "$full" --squash --delete-branch >/dev/null 2>&1; then
+            state=$(gh pr view "$num" -R "$full" --json state,mergedAt \
+                -q '.state + " " + (.mergedAt // "")')
+            if printf '%s' "$state" | grep -q '^MERGED'; then
+                note_merged "$label"
+                echo "  verified $state" >> "$LOG"
+            else
+                note_complicated "$label — merge command ran but state=$state"
+            fi
+        else
+            note_complicated "$label — squash merge failed (check logs/auth)"
+        fi
+    done <<< "$rows"
+done
+
+body=""
+[ ${#merged[@]} -gt 0 ] && body+="auto-merged: ${merged[*]}. "
+if [ ${#complicated[@]} -gt 0 ]; then
+    body+="NEEDS YOU: ${complicated[*]}"
+fi
+
+echo "$(ts) merged=${#merged[@]} complicated=${#complicated[@]}" >> "$LOG"
+
+if [ ${#complicated[@]} -gt 0 ]; then
+    # Chunk the body: notify-send bodies truncate around ~1000 chars.
+    if [ ${#body} -gt 900 ]; then
+        n=0
+        for item in "${complicated[@]}"; do
+            n=$((n+1))
+            "$NOTIFY" -u normal -a dependabot-janitor \
+                "Dependabot $n/${#complicated[@]} needs you" "$item" || true
+        done
+    else
+        "$NOTIFY" -u normal -a dependabot-janitor \
+            "Dependabot: ${#complicated[@]} PR(s) need you" "$body" || true
+    fi
+elif [ ${#merged[@]} -gt 0 ]; then
+    "$NOTIFY" -u low -a dependabot-janitor \
+        "Dependabot: merged ${#merged[@]} PR(s)" "${merged[*]}" || true
+fi
