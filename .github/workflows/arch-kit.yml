@@ -38,9 +38,29 @@ jobs:
       - name: Check tracked Arch scripts (ShellCheck is on the runner)
         shell: bash
         run: |
-          git ls-files -z 'arch/*.sh' | xargs -0 -n1 bash -n
-          git ls-files -z 'arch/*.sh' | xargs -0 shellcheck --severity=warning --external-sources
-          git ls-files -z 'arch/*.py' | xargs -0 python3 -X "pycache_prefix=$RUNNER_TEMP/pycache" -m py_compile
+          # Extension-less scripts under arch/sway/scripts/ carry bash/sh or
+          # python shebangs; check them beside the .sh/.py files.
+          sh_files=(); py_files=()
+          for f in $(git ls-files 'arch/*.sh' 'arch/*.py' 'arch/sway/scripts/*'); do
+            case "$(head -n1 "$f")" in
+              '#!'*sh*) sh_files+=("$f") ;;
+              '#!'*python*) py_files+=("$f") ;;
+            esac
+          done
+          for f in "${sh_files[@]}"; do bash -n "$f"; done
+          shellcheck --severity=warning --external-sources "${sh_files[@]}"
+      - name: Byte-compile tracked Arch python files
+        shell: bash
+        run: |
+          py_files=()
+          for f in $(git ls-files 'arch/*.py' 'arch/sway/scripts/*'); do
+            case "$(head -n1 "$f")" in
+              '#!'*python*) py_files+=("$f") ;;
+            esac
+          done
+          for f in "${py_files[@]}"; do
+            python3 -X "pycache_prefix=$RUNNER_TEMP/pycache" -m py_compile "$f"
+          done
       - name: Validate source and freshly prepared archinstall inputs
         run: |
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/profile_key" -C profile-check
