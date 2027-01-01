@@ -1,0 +1,34 @@
+#!/bin/bash
+# fido2-local-check — PAM gate for the pam_u2f sudo stack (YubiKey C Bio).
+#
+# POLARITY (do not invert — this bit the first deployment):
+#   exit 0 = sshd ancestor FOUND (remote) -> PAM_SUCCESS
+#            -> [success=3] SKIPS the 3 stacked u2f lines -> password fallback
+#   exit 1 = local session -> module error -> "default=ignore"
+#            -> u2f lines RUN -> fingerprint prompts
+#   success=3 MUST equal the number of u2f lines in the stack.
+#
+# Why a process-tree walk: sudo scrubs SSH_CONNECTION from the environment,
+# and PAM_TTY is a pts for BOTH local terminal emulators and ssh shells, so
+# neither can tell "am I near the machine". The ancestor chain always can —
+# a sudo reached through sshd is remote no matter how it was invoked.
+# OpenSSH >= 9.8 splits the binary: connection processes are comm
+# "sshd-session" (child of the "sshd" listener), so match the WHOLE TREE and
+# never stop at the first sshd* name — walking to PPid 1 covers both names.
+# (Edge: a shell inside a tmux server that was originally started from a
+# LOCAL shell is correctly treated as local, because the server's ancestors
+# have no sshd. That is the desired behavior when the session outlives ssh.)
+#
+# Degrades safe: if this script is missing or fails to run, pam_exec returns
+# an error and "default=ignore" falls through to the fingerprint prompts —
+# the stack behaves exactly as it did before the gate existed.
+
+p=$$
+while [ -n "$p" ] && [ "$p" != "1" ] && [ -r "/proc/$p/status" ]; do
+	comm=$(cat -- "/proc/$p/comm" 2>/dev/null)
+	case $comm in
+	sshd|sshd-session) exit 0 ;;
+	esac
+	p=$(awk '/^PPid:/ { print $2; exit }' "/proc/$p/status" 2>/dev/null)
+done
+exit 1

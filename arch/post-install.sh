@@ -887,13 +887,27 @@ else
     if [[ -s $AUTHFILE ]] && ! grep -q pam_u2f.so "$PAM_SUDO"; then
       # 3-attempt stack: each line is one fingerprint window; the trailing
       # "include system-auth" is the password fallback (remote sudo needs it).
+      # The pam_exec gate line above the u2f lines skips fingerprinting for
+      # SSH sessions (pam_u2f has no remote-session awareness of its own):
+      # fido2-local-check exits 0 when an sshd ancestor is FOUND (remote ->
+      # PAM_SUCCESS -> [success=3] skips the u2f lines, so sudo falls
+      # straight through to the password) and 1 for local sessions (module
+      # error -> "default=ignore" -> the u2f lines run). If the script is
+      # ever missing, pam_exec errors and "default=ignore" degrades to the
+      # plain fingerprint stack. success=3 MUST equal the number of u2f
+      # lines. OpenSSH >= 9.8 connection processes are comm "sshd-session";
+      # the script matches both names while walking to PPid 1.
+      [[ -f "$KIT_DIR/fido2-local-check" ]] || KIT_DIR="/home/$TARGET_USER/dot-files/arch"
+      install -m 755 "$KIT_DIR/fido2-local-check" /usr/local/sbin/fido2-local-check
       cp -f -- "$PAM_SUDO" "$PAM_SUDO.yubikey.bak"
-      { ykline "Scan your finger — attempt 1 of 3"; echo
+      { printf 'auth       [success=3 default=ignore] pam_exec.so quiet /usr/local/sbin/fido2-local-check\n'
+        ykline "Scan your finger — attempt 1 of 3"; echo
         ykline "Try again — attempt 2 of 3"; echo
         ykline "Last chance — attempt 3 of 3"; echo
         cat -- "$PAM_SUDO.yubikey.bak"; } > "$PAM_SUDO"
       chmod 644 -- "$PAM_SUDO"
-      echo "  sudo accepts fingerprint (3 attempts) with password fallback."
+      echo "  sudo accepts fingerprint (3 attempts) with password fallback;"
+      echo "  SSH sessions skip the fingerprint window (pam_exec gate)."
       echo "  TEST in a NEW terminal before closing this one: sudo -k && sudo true"
     elif grep -q pam_u2f.so "$PAM_SUDO"; then
       echo "  /etc/pam.d/sudo already has pam_u2f — leaving it alone."
