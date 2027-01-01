@@ -12,7 +12,7 @@ WALL_DIR="$HOME/.config/sway/wallpapers"
 if [ -n "$1" ]; then
     PICK="$1"
 else
-    PICK=$(ls "$WALL_DIR"/*.png 2>/dev/null | xargs -n1 basename | wofi --dmenu -p "wallpaper")
+    PICK=$(find "$WALL_DIR" -maxdepth 1 -name '*.png' -printf '%f\n' | sort | wofi --dmenu -p "wallpaper")
 fi
 
 [ -z "$PICK" ] && exit 0
