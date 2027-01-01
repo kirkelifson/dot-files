@@ -311,7 +311,8 @@ tui_bin() {   # the rust TUI binary, built lazily on first run (kit ships
     bin="${XDG_CACHE_HOME:-$HOME/.cache}/starlink-tui/release/starlink-tui"
     if command -v cargo >/dev/null 2>&1 \
        && { [[ ! -x $bin ]] || [[ $src/src/main.rs -nt $bin ]] \
-            || [[ $src/src/dish.txt -nt $bin ]] || [[ $src/Cargo.toml -nt $bin ]]; }; then
+            || [[ $src/src/dish.txt -nt $bin ]] || [[ $src/Cargo.toml -nt $bin ]] \
+            || [[ $src/Cargo.lock -nt $bin ]]; }; then
         printf 'building starlink-tui (first run compiles, ~1 min)…\n' >&2
         CARGO_TARGET_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/starlink-tui" \
             cargo build --release --manifest-path "$src/Cargo.toml" --quiet \
