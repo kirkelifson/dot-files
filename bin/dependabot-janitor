@@ -63,8 +63,13 @@ major_bump() {
 pr_caused_failure() {
     local repo="$1" default="$2" workflow="$3"
     [ -n "$workflow" ] || return 0   # unknown workflow: treat as PR-caused
-    ! gh run list -R "$repo" -w "$workflow" --branch "$default" --limit 5 \
-        --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -q true
+    # PR-caused only when the workflow is healthy on the default branch:
+    # its latest non-cancelled run there must not be a failure.
+    local last
+    last=$(gh run list -R "$repo" -w "$workflow" --branch "$default" --limit 10 \
+        --json conclusion \
+        --jq '[.[] | select(.conclusion != null and .conclusion != "cancelled")][0].conclusion // "none"')
+    [ "$last" != "failure" ]
 }
 
 complicated=()
