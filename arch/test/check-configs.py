@@ -161,6 +161,10 @@ if os.path.exists(sway_cfg):
     check("sway-session restore" in sc, "sway config binds sway-session restore")
     check('swaymsg -t subscribe' in sc and 'sway-session" save' in sc,
           "sway shutdown-event subscriber saves the window snapshot")
+    check("import-environment WAYLAND_DISPLAY" in sc,
+          "Sway publishes WAYLAND_DISPLAY for display-less Hermes launches")
+
+check(os.access(repo / "bin/arch/hermes-sway", os.X_OK), "hermes-sway launcher is executable")
 
 # waybar wifi module: script shipped AND wired in the bar config — either one
 # alone ships a module that silently renders nothing

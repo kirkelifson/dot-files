@@ -8,6 +8,12 @@
 # Opt-in for the old behavior: `tai-hermes --resume`.
 set -euo pipefail
 
+# Bash exec bypasses the Fish wrapper. Use the same launcher on Arch.
+launcher=hermes
+if command -v hermes-sway >/dev/null; then
+  launcher=hermes-sway
+fi
+
 if [ "${1:-}" = "--resume" ]; then
   # `hermes --resume latest --in <dir>` looks dir-scoped but silently falls
   # back to the GLOBAL most-recent session when the directory has none
@@ -17,7 +23,7 @@ if [ "${1:-}" = "--resume" ]; then
   # pipefail — SC2337)
   if [ -n "$(hermes sessions list --limit 1 --workspace "$PWD" 2>/dev/null \
       | tr -d '[:space:]')" ]; then
-    exec hermes --resume latest --in "$PWD"
+    exec "$launcher" --resume latest --in "$PWD"
   fi
 fi
-exec hermes
+exec "$launcher"

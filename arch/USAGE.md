@@ -46,6 +46,22 @@ before retrying an interrupted handover. Don't start a second gateway.
   enablement only with `~/.hermes/hermes-agent/.hermes/bin/hermes` present
   and no detected listener on port 8645. It isn't a gateway or webapp.
 
+### Computer use on Sway
+
+`hermes computer-use doctor` checks the calling process, not the running
+gateway. The [Wayland drop-in](systemd/user/hermes-gateway-cua-wayland.conf)
+opts this account into desktop access for both the gateway and the kit's
+Fish `hermes` and `tai-hermes` launchers. Follow its header to install it;
+check the gateway's socket name against `echo $WAYLAND_DISPLAY` in Sway.
+
+[hermes-sway](../bin/arch/hermes-sway) enables native capture for Hermes
+only. With neither display set (e.g. SSH or a detached tmux session), it
+uses the active Sway session's socket from the systemd user manager. This
+means a remote Hermes CLI can operate the local desktop. An explicit X11
+or Wayland target wins. Use `command hermes computer-use doctor` in Fish
+to test the unmodified shell environment. Relaunch existing CLI sessions
+to pick up a changed environment.
+
 ### Webapp, Discord and migration
 
 For a gateway webapp **already enabled** on loopback port 9120, tunnel
